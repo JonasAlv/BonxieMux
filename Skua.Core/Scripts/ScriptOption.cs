@@ -1411,8 +1411,6 @@ public partial class ScriptOption : ObservableRecipient, IScriptOption, IOptionD
         }
     }
 
-    private readonly Dictionary<string, object?> _streamerPropertySnapshots = new(StringComparer.Ordinal);
-
     // Retained for compatibility with BonxieMux's settings interface.
     [ObservableProperty]
     private string _streamerName = string.Empty;
@@ -1424,8 +1422,6 @@ public partial class ScriptOption : ObservableRecipient, IScriptOption, IOptionD
         {
             foreach (var (prop, attr) in overrides)
             {
-                if (!_streamerPropertySnapshots.ContainsKey(prop.Name))
-                    _streamerPropertySnapshots[prop.Name] = prop.GetValue(this);
                 try { prop.SetValue(this, attr.ForcedValue); } catch { }
             }
 
@@ -1451,10 +1447,12 @@ public partial class ScriptOption : ObservableRecipient, IScriptOption, IOptionD
 
             foreach (var (prop, _) in overrides)
             {
-                if (_streamerPropertySnapshots.Remove(prop.Name, out object? original))
+                try
                 {
-                    try { prop.SetValue(this, original); } catch { }
+                    object? offValue = prop.PropertyType == typeof(bool) ? false : null;
+                    prop.SetValue(this, offValue);
                 }
+                catch { }
             }
         }
     }

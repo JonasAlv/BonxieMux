@@ -23,9 +23,6 @@ public class StreamerMode extends Module {
     private static const OVERLAY_NAME:String = "_skuaStreamerName";
     private static const OVERLAY_AREA:String = "_skuaStreamerArea";
 
-    // Snapshot of AQW's native litePreference flags taken once when Streamer Mode turns on.
-    private static var _savedLitePrefs:Object = null;
-
     public function StreamerMode() {
         super("StreamerMode");
         _instance = this;
@@ -141,20 +138,6 @@ public class StreamerMode extends Module {
             }
             var dOpts:* = data.dOptions;
 
-            if (_savedLitePrefs == null) {
-                _savedLitePrefs = {
-                    bHideNames: Boolean(data.bHideNames),
-                    bHidePlayers: Boolean(data.bHidePlayers),
-                    bDisGround: Boolean(data.bDisGround),
-                    bDisHealBubble: Boolean(data.bDisHealBubble),
-                    hideGuild: Boolean(dOpts["hideGuild"]),
-                    hideSelf: Boolean(dOpts["hideSelf"]),
-                    showNames: Boolean(dOpts["showNames"]),
-                    showShadows: Boolean(dOpts["showShadows"]),
-                    groundSelf: Boolean(dOpts["groundSelf"])
-                };
-            }
-
             // Force Hide Player Names, Hide Players, Hide Ground Items & Hide Healing Bubbles ON,
             // with all suboption checkboxes OFF.
             data.bHideNames = true;
@@ -173,44 +156,36 @@ public class StreamerMode extends Module {
     }
 
     private static function restoreLitePreferences(game:*):void {
-        if (_savedLitePrefs == null) return;
-        var saved:Object = _savedLitePrefs;
-        _savedLitePrefs = null;
         try {
-            if (game == null || game.litePreference == null || game.litePreference.data == null) return;
-            var data:* = game.litePreference.data;
-            data.bHideNames = Boolean(saved.bHideNames);
-            data.bHidePlayers = Boolean(saved.bHidePlayers);
-            data.bDisGround = Boolean(saved.bDisGround);
-            data.bDisHealBubble = Boolean(saved.bDisHealBubble);
-            if (data.dOptions != null) {
-                data.dOptions["hideGuild"] = Boolean(saved.hideGuild);
-                data.dOptions["hideSelf"] = Boolean(saved.hideSelf);
-                data.dOptions["showNames"] = Boolean(saved.showNames);
-                data.dOptions["showShadows"] = Boolean(saved.showShadows);
-                data.dOptions["groundSelf"] = Boolean(saved.groundSelf);
+            if (game == null) return;
+            if (game.litePreference != null && game.litePreference.data != null) {
+                var data:* = game.litePreference.data;
+                data.bHideNames = false;
+                data.bHidePlayers = false;
+                data.bDisGround = false;
+                data.bDisHealBubble = false;
             }
-            // Restore other players' visibility immediately if Hide Players was previously off.
+            // Immediately unhide players, nameplates, pets, and ground items in the current room.
             if (game.world != null && game.world.avatars != null) {
                 var myAvt:* = game.world.myAvatar;
                 for (var id:* in game.world.avatars) {
                     var other:* = game.world.avatars[id];
                     if (other == null || other.pMC == null) continue;
-                    if (other != myAvt && !saved.bHidePlayers) {
+                    if (other != myAvt) {
                         other.pMC.visible = true;
                         other.pMC.mouseEnabled = true;
                         other.pMC.mouseChildren = true;
                         if (other.pMC.mcChar != null) other.pMC.mcChar.visible = true;
-                        if (other.pMC.pname != null) other.pMC.pname.visible = !saved.bHideNames;
+                        if (other.pMC.pname != null) other.pMC.pname.visible = true;
                         if (other.pMC.shadow != null) other.pMC.shadow.visible = true;
                         if (other.petMC != null) other.petMC.visible = true;
                     }
-                    if (!saved.bDisGround && other.pMC.cShadow != null) {
+                    if (other.pMC.cShadow != null) {
                         other.pMC.cShadow.visible = true;
                     }
                 }
             }
-            if (!saved.bHideNames && game.world != null && game.world.myAvatar != null &&
+            if (game.world != null && game.world.myAvatar != null &&
                 game.world.myAvatar.pMC != null && game.world.myAvatar.pMC.pname != null) {
                 game.world.myAvatar.pMC.pname.visible = true;
             }
