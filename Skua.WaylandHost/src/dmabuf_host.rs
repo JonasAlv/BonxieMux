@@ -435,8 +435,8 @@ enum FrameCbDecision {
 
 // Tracks monotonic u64 `presented_serial >= frame_serial` (NOT a single AtomicBool, which can
 // allow a stale presentation ack to flush a newer unpresented frame's callback) and enforces a
-// 75% refresh-period floor (`750_000_000 / refresh_mhz`) to tolerate compositor vsync jitter
-// without dropping frame cadence.
+// 95% refresh-period floor (`950_000_000 / refresh_mhz`) so VSync stays tightly locked to the
+// monitor refresh rate while tolerating minor compositor jitter without dropping 24 FPS cadence.
 #[allow(clippy::too_many_arguments)]
 fn decide_frame_cb_action(
     has_pending_cbs: bool,
@@ -466,7 +466,7 @@ fn decide_frame_cb_action(
     }
 
     let clamped_mhz = u64::from(refresh_mhz.max(24_000));
-    let min_cb_interval = Duration::from_micros((750_000_000u64 / clamped_mhz).max(1000));
+    let min_cb_interval = Duration::from_micros((950_000_000u64 / clamped_mhz).max(1000));
     let fallback_timeout = Duration::from_millis((2_500_000u64 / clamped_mhz).clamp(40, 100));
     let is_presented = presented_serial >= frame_serial;
 
@@ -2048,8 +2048,8 @@ mod tests {
     }
 
     #[test]
-    fn vsync_jitter_14ms_on_60hz_flushes_immediately() {
-        // 75% of 16.67ms = 12.5ms, so 14ms early vsync must still flush immediately.
+    fn vsync_jitter_16ms_on_60hz_flushes_immediately() {
+        // 95% of 16.67ms = 15.83ms, so a 16ms early vsync still flushes immediately.
         assert_eq!(
             decide_frame_cb_action(
                 true,
@@ -2058,7 +2058,7 @@ mod tests {
                 60_000,
                 20,
                 20,
-                Duration::from_millis(14),
+                Duration::from_millis(16),
                 Duration::from_millis(6),
             ),
             FrameCbDecision::FlushNow
@@ -2067,8 +2067,8 @@ mod tests {
 
     #[test]
     fn too_early_presented_waits_exact_remaining_ms_then_flushes() {
-        // At 60Hz, min_cb_interval = 12.5ms. At elapsed=4ms, wait ~8ms (not 50ms!),
-        // then flush as soon as elapsed reaches 13ms.
+        // At 60Hz, min_cb_interval = 15.83ms. At elapsed=4ms, wait ~11ms (not 50ms!),
+        // then flush as soon as elapsed reaches 16ms.
         assert_eq!(
             decide_frame_cb_action(
                 true,
@@ -2080,7 +2080,7 @@ mod tests {
                 Duration::from_millis(4),
                 Duration::from_millis(4),
             ),
-            FrameCbDecision::WaitMs(8)
+            FrameCbDecision::WaitMs(11)
         );
         assert_eq!(
             decide_frame_cb_action(
@@ -2090,8 +2090,8 @@ mod tests {
                 60_000,
                 21,
                 21,
-                Duration::from_millis(13),
-                Duration::from_millis(13),
+                Duration::from_millis(16),
+                Duration::from_millis(16),
             ),
             FrameCbDecision::FlushNow
         );

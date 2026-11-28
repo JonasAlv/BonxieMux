@@ -199,21 +199,27 @@ public partial class TabbedHostWindow : Window
         };
         Activated += (s, e) =>
         {
+            Controls.GameHost.ForwardClearKeys();
             _lastActiveHwnd = IntPtr.Zero;
             _lastGridViewState = false;
             ScheduleReposition();
             UpdateTabScrollButtons();
             RefreshHeadlessOverlays();
             if (_isGridViewEnabled)
+            {
                 foreach (var info in _tabs.Values)
                     if (info.ChildHwnd != IntPtr.Zero)
                         PostChildMessage(info.ChildHwnd, (uint)SkuaIpcMessages.Focus, new IntPtr(1), IntPtr.Zero);
+            }
             else if (HotKeys.ActiveChildHwnd != IntPtr.Zero)
+            {
                 PostChildMessage(HotKeys.ActiveChildHwnd, (uint)SkuaIpcMessages.Focus, new IntPtr(1), IntPtr.Zero);
+            }
         };
         StartGridFocusTracking();
         Deactivated += (s, e) =>
         {
+            Controls.GameHost.ForwardClearKeys();
             CloseHostDropdowns();
             RefreshHeadlessOverlays();
             foreach (var info in _tabs.Values)
@@ -754,10 +760,8 @@ public partial class TabbedHostWindow : Window
         try
         {
             var options = Ioc.Default.GetService<IScriptOption>();
-            if (options?.StreamerMode == true)
-                return false;
             var settings = Ioc.Default.GetService<ISettingsService>();
-            return settings?.Get("ShowCharNameOnTabs", true) ?? true;
+            return Skua.Core.Services.StreamerModePolicy.GetEffectiveSetting(settings, options, "ShowCharNameOnTabs", true);
         }
         catch
         {
@@ -961,10 +965,31 @@ public partial class TabbedHostWindow : Window
     private void AttachChildWindow(TabInfo info, IntPtr childHwnd)
     {
         if (info.ChildHwnd != IntPtr.Zero) return;
-        
+        if (info.Process != null)
+            childHwnd = new IntPtr(info.Process.Id);
+
         info.ChildHwnd = childHwnd;
         if (info.Process != null)
+        {
             HotKeys.RegisterSkuaPid((uint)info.Process.Id);
+            try
+            {
+                IScriptOption hostOpts = Ioc.Default.GetRequiredService<IScriptOption>();
+                Skua.Core.Services.OptionSharing.Send(
+                    info.Process.Id,
+                    new Skua.Core.Services.SharedOptionCommand(
+                        "set",
+                        nameof(IScriptOption.AutoHeadless),
+                        hostOpts.AutoHeadless ? "True" : "False"));
+                Skua.Core.Services.OptionSharing.Send(
+                    info.Process.Id,
+                    new Skua.Core.Services.SharedOptionCommand(
+                        "set",
+                        nameof(IScriptOption.StreamerMode),
+                        hostOpts.StreamerMode ? "True" : "False"));
+            }
+            catch { }
+        }
 
         PlatformReparentChild(childHwnd);
 

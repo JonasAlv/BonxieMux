@@ -277,6 +277,7 @@ public partial class TabbedHostWindow
     {
         if (e.Source != InstancesTabControl || _ignoreSelectionChange) return;
 
+        Controls.GameHost.ForwardClearKeys();
         UpdateTabFocusDots();
         CloseHostDropdowns();
 

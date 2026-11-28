@@ -249,9 +249,9 @@ public partial class App : Application
 
                 mainChild.Opened += (s, ev) =>
                 {
-                    IntPtr childHwnd = mainChild.TryGetPlatformHandle()?.Handle ?? IntPtr.Zero;
-                    if (childHwnd == IntPtr.Zero)
-                        childHwnd = new IntPtr(Environment.ProcessId);
+                    // On Wayland, TryGetPlatformHandle()?.Handle is process-local and can collide across child processes.
+                    // Use the OS PID as the globally unique per-tab handle.
+                    IntPtr childHwnd = new IntPtr(Environment.ProcessId);
 
                     mainChild.Opacity = 1;
 

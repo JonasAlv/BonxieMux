@@ -261,6 +261,10 @@ public class FlashUtil : IFlashUtil, IRestartableGamePlayer
             start.Environment["SKUA_EMBEDDED"] = "1";
             start.Environment.Remove("DISPLAY");
         }
+        if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("RUFFLE_INTERP_BUDGET")))
+        {
+            start.Environment["RUFFLE_INTERP_BUDGET"] = "850";
+        }
         string? envGraphics = Environment.GetEnvironmentVariable("MUGETSU_GRAPHICS") ??
                               Environment.GetEnvironmentVariable("SKUA_GRAPHICS");
         if (!string.IsNullOrWhiteSpace(envGraphics))

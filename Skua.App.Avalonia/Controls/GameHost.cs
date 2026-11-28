@@ -916,6 +916,12 @@ public class GameHost : Control, ICustomHitTest
     protected override void OnLostFocus(FocusChangedEventArgs e)
     {
         base.OnLostFocus(e);
+        if (_waylandHost != IntPtr.Zero && _pressedEvdevKeys.Count > 0)
+        {
+            foreach (uint code in _pressedEvdevKeys)
+                BonxieWaylandNative.Key(_waylandHost, code, 0);
+            _pressedEvdevKeys.Clear();
+        }
     }
 
     protected override Size ArrangeOverride(Size finalSize)

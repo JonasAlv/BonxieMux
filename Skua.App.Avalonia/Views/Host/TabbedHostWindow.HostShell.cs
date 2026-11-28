@@ -286,12 +286,13 @@ public partial class TabbedHostWindow : Window
         _manualHeadlessStates[childHwnd] = manual;
         _autoHeadlessStates[childHwnd] = auto;
 
+        bool isHeadless = manual || auto;
+
         if (tab.IsDetached)
         {
             if (_viewports.TryGetValue(childHwnd, out GameHost? detVp) &&
                 _headlessOverlays.TryGetValue(childHwnd, out Border? detOverlay))
             {
-                bool isHeadless = PredictEffectiveHeadless(childHwnd, false, isShownTile: true);
                 detVp.IsVisible = !isHeadless;
                 detOverlay.IsVisible = isHeadless;
                 if (!isHeadless)
@@ -307,7 +308,6 @@ public partial class TabbedHostWindow : Window
             bool shownInHost = viewport.IsVisible || overlay.IsVisible;
             if (shownInHost)
             {
-                bool isHeadless = PredictEffectiveHeadless(childHwnd, _isGridViewEnabled, isShownTile: true);
                 viewport.IsVisible = !isHeadless;
                 overlay.IsVisible = isHeadless;
                 if (!isHeadless)
@@ -346,6 +346,7 @@ public partial class TabbedHostWindow : Window
             IScriptOption hostOpts = Ioc.Default.GetRequiredService<IScriptOption>();
             bool next = !hostOpts.AutoHeadless;
             hostOpts.AutoHeadless = next;
+            hostOpts.Save();
             string val = next ? "True" : "False";
             foreach (TabInfo tab in _tabs.Values)
             {
@@ -438,7 +439,12 @@ public partial class TabbedHostWindow : Window
 
         TabInfo? info = _tabs.Values.FirstOrDefault(t => t.ChildHwnd == childHwnd);
         int childPid = info?.Process?.Id ?? (int)childHwnd;
-        string title = info?.LastCharacterName is { Length: > 0 } lbl
+        bool showDetachedChar = Skua.Core.Services.StreamerModePolicy.GetEffectiveSetting(
+            Ioc.Default.GetService<ISettingsService>(),
+            Ioc.Default.GetService<IScriptOption>(),
+            "ShowCharNameInDetachedTitle",
+            false);
+        string title = showDetachedChar && info?.LastCharacterName is { Length: > 0 } lbl
             ? $"{lbl} — BonxieMux"
             : $"BonxieMux V{Skua.Core.Models.ClientFileSources.DisplayVersion}";
 

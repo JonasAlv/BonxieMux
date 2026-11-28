@@ -55,7 +55,7 @@ public sealed partial class MainViewModel : ObservableObject
     private void UpdateTitle(string? loginUsername = null)
     {
         string baseTitle = $"BonxieMux V{ClientFileSources.DisplayVersion}";
-        bool showCharName = _settings.Get("ShowCharNameInDetachedTitle", false) && !_options.StreamerMode;
+        bool showCharName = Skua.Core.Services.StreamerModePolicy.GetEffectiveSetting(_settings, _options, "ShowCharNameInDetachedTitle", false);
         string username = !string.IsNullOrWhiteSpace(loginUsername) ? loginUsername : _player.Username;
         Title = showCharName && !string.IsNullOrWhiteSpace(username)
             ? $"{baseTitle} - {username}"

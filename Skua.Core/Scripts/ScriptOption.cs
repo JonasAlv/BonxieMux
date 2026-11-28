@@ -814,6 +814,7 @@ public partial class ScriptOption : ObservableRecipient, IScriptOption, IOptionD
 
     private static readonly HashSet<string> GlobalSyncedOptions = new(StringComparer.Ordinal)
     {
+        nameof(StreamerMode),
         nameof(AutoHeadless),
         nameof(AutoHeadlessExcludeFocused),
         nameof(AutoHeadlessExcludeGridView),
@@ -827,8 +828,6 @@ public partial class ScriptOption : ObservableRecipient, IScriptOption, IOptionD
         nameof(CompactNumbers),
         nameof(UnitFrameHealth),
         nameof(MovableTargetFrame),
-        nameof(CustomName),
-        nameof(CustomGuild),
         nameof(AutoRelogin),
         nameof(AutoReloginAny),
         nameof(ReloginFallback),
@@ -1412,7 +1411,7 @@ public partial class ScriptOption : ObservableRecipient, IScriptOption, IOptionD
         }
     }
 
-    private bool _originalHidePlayers = false;
+    private readonly Dictionary<string, object?> _streamerPropertySnapshots = new(StringComparer.Ordinal);
 
     // Retained for compatibility with BonxieMux's settings interface.
     [ObservableProperty]
@@ -1420,10 +1419,15 @@ public partial class ScriptOption : ObservableRecipient, IScriptOption, IOptionD
 
     private void ApplyStreamerMode(bool enabled)
     {
+        var overrides = Skua.Core.Services.StreamerModePolicy.GetPropertyOverrides(GetType());
         if (enabled)
         {
-            _originalHidePlayers = HidePlayers;
-            HidePlayers = true;
+            foreach (var (prop, attr) in overrides)
+            {
+                if (!_streamerPropertySnapshots.ContainsKey(prop.Name))
+                    _streamerPropertySnapshots[prop.Name] = prop.GetValue(this);
+                try { prop.SetValue(this, attr.ForcedValue); } catch { }
+            }
 
             try
             {
@@ -1445,7 +1449,13 @@ public partial class ScriptOption : ObservableRecipient, IScriptOption, IOptionD
             }
             catch { }
 
-            HidePlayers = _originalHidePlayers;
+            foreach (var (prop, _) in overrides)
+            {
+                if (_streamerPropertySnapshots.Remove(prop.Name, out object? original))
+                {
+                    try { prop.SetValue(this, original); } catch { }
+                }
+            }
         }
     }
 

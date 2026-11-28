@@ -202,6 +202,8 @@ public partial class TabbedHostWindow
                         Skua.Core.Services.OptionSharing.Apply(hostOpts, new Skua.Core.Services.SharedOptionCommand("set", name, val));
                         if (name.StartsWith("AutoHeadless", StringComparison.Ordinal))
                             RefreshHeadlessOverlays();
+                        else if (name == nameof(IScriptOption.StreamerMode))
+                            RefreshAllTabTitles();
                     }
                     catch { }
                 });
