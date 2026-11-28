@@ -508,44 +508,30 @@ public partial class TabbedHostWindow
         ScriptOption.RescueAccountInfo? callingAccount = _watchdogAccounts.Values
             .FirstOrDefault(a => string.Equals(a.Status, "Help requested", StringComparison.OrdinalIgnoreCase));
 
+        icon.Kind = CodiconKind.Shield;
+        text.Text = "Watchdog";
+        UiTokens.Bind(text, TextBlock.ForegroundProperty, UiTokens.SkuaMutedTextBrush);
+
         if (callingAccount != null)
         {
-            icon.Kind = CodiconKind.Warning;
-            UiTokens.Bind(icon, Codicon.ForegroundProperty, UiTokens.SkuaDangerBrush);
-            UiTokens.Bind(text, TextBlock.ForegroundProperty, UiTokens.SkuaTextBrush);
-            text.Text = "Help!";
-            ToolTip.SetTip(btn, $"Watch Dog: {callingAccount.Account} requested help in {callingAccount.Map} — click to open");
-        }
-        else if (activeDog != null &&
-                 !string.IsNullOrWhiteSpace(activeDog.Status) &&
-                 !activeDog.Status.Equals("Rescue Allies is off", StringComparison.OrdinalIgnoreCase) &&
-                 !activeDog.Status.Equals("Idle", StringComparison.OrdinalIgnoreCase) &&
-                 !activeDog.Status.Equals("Waiting", StringComparison.OrdinalIgnoreCase) &&
-                 !activeDog.Status.StartsWith("Ready", StringComparison.OrdinalIgnoreCase))
-        {
-            icon.Kind = CodiconKind.Warning;
             UiTokens.Bind(icon, Codicon.ForegroundProperty, UiTokens.SkuaWarningBrush);
-            UiTokens.Bind(text, TextBlock.ForegroundProperty, UiTokens.SkuaTextBrush);
-            text.Text = activeDog.Status;
-            ToolTip.SetTip(btn, $"Watch Dog ({activeDog.Account}): {activeDog.Status} — click to open");
-        }
-        else if (_watchdogEnabled)
-        {
-            icon.Kind = CodiconKind.Shield;
-            UiTokens.Bind(icon, Codicon.ForegroundProperty, UiTokens.SkuaMutedTextBrush);
-            UiTokens.Bind(text, TextBlock.ForegroundProperty, UiTokens.SkuaMutedTextBrush);
-            text.Text = "Watchdog";
-            ToolTip.SetTip(btn, activeDog != null
-                ? $"Watch Dog: {activeDog.Status} ({_watchdogAccounts.Count} account(s)) — click to open"
-                : "Watch Dog: Rescue Allies enabled — click to open");
+            ToolTip.SetTip(btn, $"Watch Dog: {callingAccount.Account} requested help in {callingAccount.Map} — click to open");
         }
         else
         {
-            icon.Kind = CodiconKind.CircleSlash;
             UiTokens.Bind(icon, Codicon.ForegroundProperty, UiTokens.SkuaMutedTextBrush);
-            UiTokens.Bind(text, TextBlock.ForegroundProperty, UiTokens.SkuaMutedTextBrush);
-            text.Text = "Watchdog";
-            ToolTip.SetTip(btn, "Watch Dog: Rescue Allies is off — click to open");
+            if (activeDog != null && !string.IsNullOrWhiteSpace(activeDog.Status))
+            {
+                ToolTip.SetTip(btn, $"Watch Dog ({activeDog.Account}): {activeDog.Status} ({_watchdogAccounts.Count} account(s)) — click to open");
+            }
+            else if (_watchdogEnabled)
+            {
+                ToolTip.SetTip(btn, "Watch Dog: Rescue Allies enabled — click to open");
+            }
+            else
+            {
+                ToolTip.SetTip(btn, "Watch Dog: Rescue Allies is off — click to open");
+            }
         }
     }
 
