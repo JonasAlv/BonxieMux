@@ -26,7 +26,7 @@ For any multi-project UI or architecture change, work **bottom-up by dependency 
 1. **Batch 1 — `Skua.Shared.Avalonia`** *(Foundation first: tokens, styles, `Codicon`, shared shell/primitives — prevents temporary shims in downstream projects)*
 2. **Batch 2 — `Skua.App.Avalonia`** *(Main client shell, Activity Bar, Status Bar, views)*
 3. **Batch 3 — `Skua.Manager.Avalonia`** *(Account manager, Army Queue, Scheduler, Launcher)*
-4. **Batch 4 — Standalone Plugins (`Skua.Plugin.*`)** *(Each plugin individually or as a final pass: `ButlerV5`, `Cosmetics`, `DailyTracker`, `Omniscope`, `PerfRecorder`), followed by a full `Skua.sln` build*
+4. **Batch 4 — Standalone Plugins (`Skua.Plugin.*`)** *(Each plugin individually or as a final pass: `ButlerV5`, `Cosmetics`, `DailyTracker`, `Omniscope`), followed by a full `Skua.sln` build*
 
 *(For backend/core refactors, follow the same bottom-up order: `Skua.Core.*` → `Skua.Backend` → `Skua.App.Avalonia` / `Skua.Manager.Avalonia` / `Skua.Plugin.*`.)*
 

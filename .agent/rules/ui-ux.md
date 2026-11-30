@@ -126,7 +126,7 @@ Apply cross-project UI changes in **bottom-up dependency batches**, verifying ea
 1. `Skua.Shared.Avalonia` (tokens, styles, shared controls, `Codicon`)
 2. `Skua.App.Avalonia`
 3. `Skua.Manager.Avalonia`
-4. `Skua.Plugin.*` (`ButlerV5`, `Cosmetics`, `DailyTracker`, `Omniscope`, `PerfRecorder`), followed by a full `Skua.sln` build
+4. `Skua.Plugin.*` (`ButlerV5`, `Cosmetics`, `DailyTracker`, `Omniscope`), followed by a full `Skua.sln` build
 
 Run after every batch:
 

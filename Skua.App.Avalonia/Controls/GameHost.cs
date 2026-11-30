@@ -8,7 +8,6 @@ using Avalonia.Threading;
 using Skua.Backend.Flash;
 using Skua.Backend.Input;
 using Skua.Backend.Ipc;
-using Skua.Backend.Perf;
 using System;
 using System.Collections.Generic;
 using System.Threading;
@@ -47,7 +46,6 @@ public class GameHost : Control, ICustomHitTest
     private DispatcherTimer? _resizeDebounceTimer;
     private int _pendingResizeW;
     private int _pendingResizeH;
-    private long _lastSeq;
     private uint _lastSentRefreshMhz;
     private int _lastSentWidth;
     private int _lastSentHeight;
@@ -57,7 +55,6 @@ public class GameHost : Control, ICustomHitTest
     private bool _pasteInFlight;
     private bool _pasteReleasePending;
     private readonly HashSet<uint> _pressedEvdevKeys = new();
-    private readonly HostFrameTelemetryRecorder _telemetry = new();
 
     public GameHost() : this(0) { }
 
@@ -84,7 +81,7 @@ public class GameHost : Control, ICustomHitTest
             var dmaVp = new WaylandDmabufViewport(
                 _wayland.Handle,
                 static () => { },
-                seq => OnWaylandViewportRendered(seq, "Wayland DMA-BUF"));
+                OnWaylandViewportRendered);
             _glViewport = dmaVp;
             _hasPendingFrame = dmaVp.HasPendingFrame;
             _requestNextFrame = dmaVp.RequestNextFrameRendering;
@@ -96,20 +93,9 @@ public class GameHost : Control, ICustomHitTest
     private static bool IsTopLevelVisible(TopLevel? tl) =>
         tl is { IsVisible: true } && (tl is not Window w || w.WindowState != WindowState.Minimized);
 
-    private void OnWaylandViewportRendered(ulong seq, string mode)
+    private void OnWaylandViewportRendered(ulong seq)
     {
-        WaylandSessionAdapter? wayland = _wayland;
-        if (wayland is null)
-            return;
-
-        wayland.NotifyPresented(seq);
-
-        if (seq != 0 && (long)seq != Volatile.Read(ref _lastSeq))
-        {
-            Volatile.Write(ref _lastSeq, (long)seq);
-            int targetPid = _remoteChildPid > 0 ? _remoteChildPid : Environment.ProcessId;
-            _telemetry.RecordPresentedFrame(mode, targetPid);
-        }
+        _wayland?.NotifyPresented(seq);
     }
 
     private void SyncPollTimerState()
@@ -137,7 +123,6 @@ public class GameHost : Control, ICustomHitTest
         _flash = null;
         _wayland?.Dispose();
         _wayland = null;
-        HostFrameTelemetryRecorder.TryDeletePerfFile(_remoteChildPid > 0 ? _remoteChildPid : Environment.ProcessId);
     }
 
     private void DispatchInput(object payload)
@@ -268,7 +253,6 @@ public class GameHost : Control, ICustomHitTest
         _resizeDebounceTimer?.Stop();
         _lastSentWidth = -1;
         _lastSentHeight = -1;
-        Volatile.Write(ref _lastSeq, 0);
         SendResizeIfNeeded();
         _requestNextFrame?.Invoke();
     }

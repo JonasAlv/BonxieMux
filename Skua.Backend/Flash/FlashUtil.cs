@@ -55,7 +55,6 @@ public class FlashUtil : IFlashUtil, IRestartableGamePlayer
     private readonly ConcurrentDictionary<int, PendingCall> _pending = new();
     private readonly ConcurrentBag<PendingCall> _pendingPool = new();
     private readonly FlashReadCache _readCache = new();
-    private readonly MugetsuTelemetryTracker _telemetry = new();
     private readonly ArrayBufferWriter<byte> _sendBuffer = new(512);
     private readonly object _sendLock = new();
     private readonly object _playerLock = new();
@@ -210,7 +209,6 @@ public class FlashUtil : IFlashUtil, IRestartableGamePlayer
         string? wlDisplay = !string.IsNullOrWhiteSpace(WaylandDisplay)
             ? WaylandDisplay
             : Environment.GetEnvironmentVariable("BONXIE_WL_DISPLAY");
-        const string transportMode = "Wayland DMA-BUF (AF_UNIX)";
         if (!string.IsNullOrWhiteSpace(wlDisplay))
         {
             start.Environment["WAYLAND_DISPLAY"] = wlDisplay;
@@ -243,7 +241,7 @@ public class FlashUtil : IFlashUtil, IRestartableGamePlayer
             _player = proc;
             _acceptedPlayerPid = 0;
         }
-        StartMugetsuTelemetryReader(proc, transportMode);
+        StartMugetsuLogReader(proc);
     }
 
     private void StopPlayer()
@@ -271,7 +269,6 @@ public class FlashUtil : IFlashUtil, IRestartableGamePlayer
         }
         catch { }
         oldPlayer?.Dispose();
-        TryDeleteMugetsuTelemetryFile();
     }
 
     private async Task AcceptUnixLoopAsync()
@@ -876,13 +873,8 @@ public class FlashUtil : IFlashUtil, IRestartableGamePlayer
         return new FlashObject<T>(Call<int>("lnkCreate", path), this);
     }
 
-    private void StartMugetsuTelemetryReader(Process proc, string transportMode)
+    private void StartMugetsuLogReader(Process proc)
     {
-        int mugetsuPid = 0;
-        try { mugetsuPid = proc.Id; } catch { }
-
-        _telemetry.Start(mugetsuPid, transportMode);
-
         _ = Task.Run(() => PumpMugetsuStreamAsync(proc.StandardOutput, Console.Out));
         _ = Task.Run(() => PumpMugetsuStreamAsync(proc.StandardError, Console.Error));
     }
@@ -895,15 +887,12 @@ public class FlashUtil : IFlashUtil, IRestartableGamePlayer
             {
                 try { echo.WriteLine(line); } catch { }
                 _logger?.MugetsuLog(line);
-                _telemetry.ProcessLogLine(line);
             }
         }
         catch (ObjectDisposedException) { }
         catch (InvalidOperationException) { }
         catch (IOException) { }
     }
-
-    private void TryDeleteMugetsuTelemetryFile() => _telemetry.StopAndDeleteFile();
 
     public void Dispose()
     {

@@ -117,7 +117,7 @@ public class LogService : ObservableRecipient, ILogService, IDisposable
 
     private static bool ShouldPersistMugetsuLine(string line)
     {
-        // Skip repetitive 5-second perf telemetry lines on disk (still parsed in memory for PerfRecorder).
+        // Skip repetitive 5-second perf telemetry lines on disk.
         if (line.Contains("ruffle_aqw_perf:", StringComparison.Ordinal))
             return false;
 
