@@ -5,16 +5,12 @@ using Avalonia.Styling;
 using Avalonia.Threading;
 using Skua.Core.Interfaces;
 using Skua.Core.Models;
+using Skua.Shared.Avalonia.Services.Theming;
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
-using System.Diagnostics;
-using System.Globalization;
-using System.IO;
 using System.Reflection;
 using System.Runtime.CompilerServices;
-using System.Text.Json;
-using System.Text.RegularExpressions;
 
 namespace Skua.Shared.Avalonia.Services;
 
@@ -39,11 +35,8 @@ public class AvaloniaThemeService : IThemeService, INotifyPropertyChanged
     private static bool IsManagerProcess =>
         Assembly.GetEntryAssembly()?.GetName().Name?.Contains("Manager", StringComparison.OrdinalIgnoreCase) ?? false;
 
-    private static string ProcessThemeFilePath => IsManagerProcess
-        ? Path.Combine(ClientFileSources.ManagerDIR, "manager-theme.json")
-        : Path.Combine(ClientFileSources.SkuaDIR, "app-theme.json");
-
     private readonly ISettingsService _settingsService;
+    private readonly ThemeStateStore _stateStore;
     private readonly DispatcherTimer _applyThrottleTimer;
     private readonly DispatcherTimer _saveDebounceTimer;
 
@@ -72,11 +65,11 @@ public class AvaloniaThemeService : IThemeService, INotifyPropertyChanged
     private string? _lightAccentColorHex;
     private string? _lightTextOnAccentColorHex;
 
-    public AvaloniaThemeService(ISettingsService settingsService)
+    public AvaloniaThemeService(ISettingsService settingsService, ThemeStateStore? stateStore = null)
     {
         _settingsService = settingsService;
-        (_availableDarkThemes, _availableLightThemes) = VsCodeThemeLoader.DiscoverThemesByKind();
-        _availableThemes = VsCodeThemeLoader.DiscoverAvailableThemeNames();
+        _stateStore = stateStore ?? new ThemeStateStore();
+        (_availableThemes, _availableDarkThemes, _availableLightThemes) = VsCodeThemeLoader.DiscoverAllThemes();
         _syncThemeWithSystem = _settingsService.Get("SyncThemeWithSystem", true);
         _useSystemAccentColor = _settingsService.Get("UseSystemAccentColor", false);
 
@@ -94,7 +87,7 @@ public class AvaloniaThemeService : IThemeService, INotifyPropertyChanged
             SaveProcessThemeFile();
         };
 
-        bool hasSavedThemeFile = File.Exists(ProcessThemeFilePath);
+        bool hasSavedThemeFile = _stateStore.Exists;
         LoadProcessThemeFile();
         _activeThemeName = _isDarkTheme ? _preferredDarkTheme : _preferredLightTheme;
         _activePalette = VsCodeThemeLoader.LoadByName(_activeThemeName);
@@ -146,9 +139,6 @@ public class AvaloniaThemeService : IThemeService, INotifyPropertyChanged
             _activeThemeName = value ? _preferredDarkTheme : _preferredLightTheme;
             _activePalette = VsCodeThemeLoader.LoadByName(_activeThemeName);
             OnPropertyChanged(nameof(ActiveThemeName));
-
-            if (Application.Current is { } app)
-                ThemeResourceApplicator.ApplyVsCodePalette(app, _activePalette);
 
             if (_useThemeAccentColor && !_useSystemAccentColor)
             {
@@ -255,8 +245,7 @@ public class AvaloniaThemeService : IThemeService, INotifyPropertyChanged
 
     public void RefreshAvailableThemes()
     {
-        (_availableDarkThemes, _availableLightThemes) = VsCodeThemeLoader.DiscoverThemesByKind();
-        _availableThemes = VsCodeThemeLoader.DiscoverAvailableThemeNames();
+        (_availableThemes, _availableDarkThemes, _availableLightThemes) = VsCodeThemeLoader.DiscoverAllThemes();
         OnPropertyChanged(nameof(AvailableThemes));
         OnPropertyChanged(nameof(AvailableDarkThemes));
         OnPropertyChanged(nameof(AvailableLightThemes));
@@ -316,12 +305,6 @@ public class AvaloniaThemeService : IThemeService, INotifyPropertyChanged
         _activePalette = VsCodeThemeLoader.LoadByName(normalized);
         OnPropertyChanged(nameof(ActiveThemeName));
 
-        if (Application.Current is { } app)
-        {
-            ThemeResourceApplicator.ApplyVsCodePalette(app, _activePalette);
-            ThemeResourceApplicator.ApplyUiDensity(app, _isComfortableDensity);
-        }
-
         if (_isDarkTheme != _activePalette.IsDark)
         {
             _isDarkTheme = _activePalette.IsDark;
@@ -343,9 +326,6 @@ public class AvaloniaThemeService : IThemeService, INotifyPropertyChanged
                 return;
 
             _isComfortableDensity = value;
-            if (Application.Current is { } app)
-                ThemeResourceApplicator.ApplyUiDensity(app, value);
-
             OnPropertyChanged();
             ThemeChanged?.Invoke(_primaryColor);
             SaveProcessThemeFile();
@@ -473,7 +453,7 @@ public class AvaloniaThemeService : IThemeService, INotifyPropertyChanged
         if (!_useSystemAccentColor)
             return;
 
-        Color? systemAccent = knownAccent is { A: > 0 } ? knownAccent : ReadSystemAccentColor();
+        Color? systemAccent = knownAccent is { A: > 0 } ? knownAccent : SystemAppearanceProvider.TryGetSystemAccentColor();
         if (systemAccent is not { A: > 0 } accent)
             return;
 
@@ -691,153 +671,61 @@ public class AvaloniaThemeService : IThemeService, INotifyPropertyChanged
         return DefaultAccentColor;
     }
 
-    private static Color? ReadSystemAccentColor()
-    {
-        try
-        {
-            if (Application.Current?.PlatformSettings is { } platformSettings)
-            {
-                Color accent = platformSettings.GetColorValues().AccentColor1;
-                if (accent.A > 0)
-                    return accent;
-            }
-        }
-        catch { }
-
-        return OperatingSystem.IsLinux() ? ReadLinuxPortalAccentColor() : null;
-    }
-
-    private static Color? ReadLinuxPortalAccentColor()
-    {
-        try
-        {
-            using Process? proc = Process.Start(new ProcessStartInfo
-            {
-                FileName = "gdbus",
-                Arguments = "call --session --dest org.freedesktop.portal.Desktop --object-path /org/freedesktop/portal/desktop --method org.freedesktop.portal.Settings.Read org.freedesktop.appearance accent-color",
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                UseShellExecute = false,
-                CreateNoWindow = true
-            });
-            if (proc is null)
-                return null;
-
-            string output = proc.StandardOutput.ReadToEnd();
-            proc.WaitForExit(1000);
-            if (proc.ExitCode != 0 || string.IsNullOrWhiteSpace(output))
-                return null;
-
-            Match match = Regex.Match(output, @"\(([0-9.]+),\s*([0-9.]+),\s*([0-9.]+)\)");
-            if (match.Success &&
-                double.TryParse(match.Groups[1].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out double r) &&
-                double.TryParse(match.Groups[2].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out double g) &&
-                double.TryParse(match.Groups[3].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out double b))
-            {
-                return Color.FromRgb(
-                    (byte)Math.Clamp(Math.Round(r * 255.0), 0, 255),
-                    (byte)Math.Clamp(Math.Round(g * 255.0), 0, 255),
-                    (byte)Math.Clamp(Math.Round(b * 255.0), 0, 255));
-            }
-        }
-        catch { }
-
-        return null;
-    }
-
-    private sealed class ProcessThemeFileState
-    {
-        public bool IsDarkTheme { get; set; }
-        public bool SyncThemeWithSystem { get; set; }
-        public bool UseSystemAccentColor { get; set; }
-        public bool? UseThemeAccentColor { get; set; }
-        public string? ActiveThemeName { get; set; }
-        public string? PreferredDarkTheme { get; set; }
-        public string? PreferredLightTheme { get; set; }
-        public bool IsComfortableDensity { get; set; }
-        public string? PrimaryColor { get; set; }
-        public string? TextOnAccentColor { get; set; }
-        public string? DarkAccentColor { get; set; }
-        public string? DarkTextOnAccentColor { get; set; }
-        public string? LightAccentColor { get; set; }
-        public string? LightTextOnAccentColor { get; set; }
-    }
-
     private void LoadProcessThemeFile()
     {
-        try
+        ProcessThemeFileState? state = _stateStore.Load();
+        if (state is null)
+            return;
+
+        _syncThemeWithSystem = state.SyncThemeWithSystem;
+        _useSystemAccentColor = state.UseSystemAccentColor;
+        _useThemeAccentColor = state.UseThemeAccentColor ?? !_useSystemAccentColor;
+        if (!string.IsNullOrWhiteSpace(state.ActiveThemeName))
+            _activeThemeName = state.ActiveThemeName;
+        if (!string.IsNullOrWhiteSpace(state.PreferredDarkTheme))
+            _preferredDarkTheme = state.PreferredDarkTheme;
+        if (!string.IsNullOrWhiteSpace(state.PreferredLightTheme))
+            _preferredLightTheme = state.PreferredLightTheme;
+        _isComfortableDensity = state.IsComfortableDensity;
+        _isDarkTheme = state.IsDarkTheme;
+        _darkAccentColorHex = state.DarkAccentColor;
+        _darkTextOnAccentColorHex = state.DarkTextOnAccentColor;
+        _lightAccentColorHex = state.LightAccentColor;
+        _lightTextOnAccentColorHex = state.LightTextOnAccentColor;
+
+        if (!string.IsNullOrWhiteSpace(state.PrimaryColor))
         {
-            if (!File.Exists(ProcessThemeFilePath))
-                return;
-
-            ProcessThemeFileState? state = JsonSerializer.Deserialize<ProcessThemeFileState>(File.ReadAllText(ProcessThemeFilePath));
-            if (state is null)
-                return;
-
-            _syncThemeWithSystem = state.SyncThemeWithSystem;
-            _useSystemAccentColor = state.UseSystemAccentColor;
-            _useThemeAccentColor = state.UseThemeAccentColor ?? !_useSystemAccentColor;
-            if (!string.IsNullOrWhiteSpace(state.ActiveThemeName))
-                _activeThemeName = state.ActiveThemeName;
-            if (!string.IsNullOrWhiteSpace(state.PreferredDarkTheme))
-                _preferredDarkTheme = state.PreferredDarkTheme;
-            if (!string.IsNullOrWhiteSpace(state.PreferredLightTheme))
-                _preferredLightTheme = state.PreferredLightTheme;
-            _isComfortableDensity = state.IsComfortableDensity;
-            _isDarkTheme = state.IsDarkTheme;
-            _darkAccentColorHex = state.DarkAccentColor;
-            _darkTextOnAccentColorHex = state.DarkTextOnAccentColor;
-            _lightAccentColorHex = state.LightAccentColor;
-            _lightTextOnAccentColorHex = state.LightTextOnAccentColor;
-
-            if (!string.IsNullOrWhiteSpace(state.PrimaryColor))
-            {
-                Color accent = ResolveAccentColor(state.PrimaryColor);
-                _primaryColor = accent;
-                _secondaryColor = accent;
-            }
-            if (!string.IsNullOrWhiteSpace(state.TextOnAccentColor))
-            {
-                Color fg = ResolveAccentColor(state.TextOnAccentColor);
-                _primaryForegroundColor = fg;
-                _secondaryForegroundColor = fg;
-            }
+            Color accent = ResolveAccentColor(state.PrimaryColor);
+            _primaryColor = accent;
+            _secondaryColor = accent;
         }
-        catch { }
+        if (!string.IsNullOrWhiteSpace(state.TextOnAccentColor))
+        {
+            Color fg = ResolveAccentColor(state.TextOnAccentColor);
+            _primaryForegroundColor = fg;
+            _secondaryForegroundColor = fg;
+        }
     }
 
     private void SaveProcessThemeFile()
     {
-        try
+        _stateStore.Save(new ProcessThemeFileState
         {
-            string? dir = Path.GetDirectoryName(ProcessThemeFilePath);
-            if (!string.IsNullOrEmpty(dir))
-                Directory.CreateDirectory(dir);
-
-            ProcessThemeFileState state = new()
-            {
-                IsDarkTheme = _isDarkTheme,
-                SyncThemeWithSystem = _syncThemeWithSystem,
-                UseSystemAccentColor = _useSystemAccentColor,
-                UseThemeAccentColor = _useThemeAccentColor,
-                ActiveThemeName = _activeThemeName,
-                PreferredDarkTheme = _preferredDarkTheme,
-                PreferredLightTheme = _preferredLightTheme,
-                IsComfortableDensity = _isComfortableDensity,
-                PrimaryColor = PrimaryHex,
-                TextOnAccentColor = ForegroundHex,
-                DarkAccentColor = _darkAccentColorHex,
-                DarkTextOnAccentColor = _darkTextOnAccentColorHex,
-                LightAccentColor = _lightAccentColorHex,
-                LightTextOnAccentColor = _lightTextOnAccentColorHex
-            };
-
-            string json = JsonSerializer.Serialize(state, new JsonSerializerOptions { WriteIndented = true });
-            string tmpPath = ProcessThemeFilePath + $".{Environment.ProcessId}.tmp";
-            File.WriteAllText(tmpPath, json);
-            File.Move(tmpPath, ProcessThemeFilePath, overwrite: true);
-        }
-        catch { }
+            IsDarkTheme = _isDarkTheme,
+            SyncThemeWithSystem = _syncThemeWithSystem,
+            UseSystemAccentColor = _useSystemAccentColor,
+            UseThemeAccentColor = _useThemeAccentColor,
+            ActiveThemeName = _activeThemeName,
+            PreferredDarkTheme = _preferredDarkTheme,
+            PreferredLightTheme = _preferredLightTheme,
+            IsComfortableDensity = _isComfortableDensity,
+            PrimaryColor = PrimaryHex,
+            TextOnAccentColor = ForegroundHex,
+            DarkAccentColor = _darkAccentColorHex,
+            DarkTextOnAccentColor = _darkTextOnAccentColorHex,
+            LightAccentColor = _lightAccentColorHex,
+            LightTextOnAccentColor = _lightTextOnAccentColorHex
+        });
     }
 
     private void OnPropertyChanged([CallerMemberName] string? propertyName = null)

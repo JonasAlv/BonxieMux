@@ -42,7 +42,10 @@ public static class Services
             ScriptRepoViewModel vm = new(
                 s.GetRequiredService<IGetScriptsService>(),
                 s.GetRequiredService<IProcessService>(),
-                s.GetRequiredService<ICustomScriptService>())
+                s.GetRequiredService<ICustomScriptService>(),
+                s.GetRequiredService<ISettingsService>(),
+                s.GetRequiredService<IFileDialogService>(),
+                s.GetRequiredService<IDialogService>())
             {
                 IsManagerMode = true
             };

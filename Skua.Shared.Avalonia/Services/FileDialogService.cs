@@ -1,9 +1,7 @@
-using CommunityToolkit.Mvvm.DependencyInjection;
 using Skua.Core.Interfaces;
 using Skua.Core.Models;
 using System;
 using System.Collections.Generic;
-using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
@@ -17,6 +15,12 @@ namespace Skua.Shared.Avalonia.Services;
 public class FileDialogService : IFileDialogService
 {
     private const string DefaultFilter = "Text Files (*.txt)|*.txt";
+    private readonly IDialogService? _dialogService;
+
+    public FileDialogService(IDialogService? dialogService = null)
+    {
+        _dialogService = dialogService;
+    }
 
     public string? OpenFile() => OpenFile(ClientFileSources.SkuaScriptsDIR, "Skua Scripts (*.cs)|*.cs|All Files (*.*)|*.*");
 
@@ -29,16 +33,10 @@ public class FileDialogService : IFileDialogService
             try { Directory.CreateDirectory(initialDirectory); } catch { }
         }
 
-        bool pickerInvoked = false;
-        bool pickerUnavailable = false;
-        string? result = RunOnUIThread(async provider =>
+        return RunOnUIThread(async provider =>
         {
-            pickerInvoked = true;
             if (!provider.CanOpen)
-            {
-                pickerUnavailable = true;
                 return null;
-            }
 
             try
             {
@@ -52,15 +50,9 @@ public class FileDialogService : IFileDialogService
             }
             catch
             {
-                pickerUnavailable = true;
                 return null;
             }
         });
-
-        if (!string.IsNullOrEmpty(result) || (pickerInvoked && !pickerUnavailable))
-            return result;
-
-        return LinuxNativeFallbackPicker(initialDirectory, filters);
     }
 
     public string? OpenFolder() => OpenFolder(ClientFileSources.SkuaScriptsDIR);
@@ -119,7 +111,7 @@ public class FileDialogService : IFileDialogService
             WriteFile(path, tmp => File.WriteAllLines(tmp, contents));
     }
 
-    private static void WriteFile(string path, Action<string> write)
+    private void WriteFile(string path, Action<string> write)
     {
         string tmp = path + ".tmp";
         try
@@ -130,7 +122,7 @@ public class FileDialogService : IFileDialogService
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             try { File.Delete(tmp); } catch { }
-            Ioc.Default.GetService<IDialogService>()?.ShowMessageBox($"Could not save {path}: {ex.Message}", "Save Error");
+            _dialogService?.ShowMessageBox($"Could not save {path}: {ex.Message}", "Save Error");
         }
     }
 
@@ -192,80 +184,5 @@ public class FileDialogService : IFileDialogService
             });
         }
         return types;
-    }
-
-    private static string? LinuxNativeFallbackPicker(string initialDirectory, string filters)
-    {
-        try
-        {
-            if (File.Exists("/usr/bin/zenity") || FindInPath("zenity") != null)
-            {
-                ProcessStartInfo psi = new("zenity")
-                {
-                    UseShellExecute = false,
-                    RedirectStandardOutput = true,
-                    CreateNoWindow = true
-                };
-                psi.ArgumentList.Add("--file-selection");
-                psi.ArgumentList.Add("--title=Select a Skua Script");
-                if (!string.IsNullOrWhiteSpace(initialDirectory) && Directory.Exists(initialDirectory))
-                {
-                    psi.ArgumentList.Add($"--filename={Path.TrimEndingDirectorySeparator(initialDirectory)}/");
-                }
-                psi.ArgumentList.Add("--file-filter=Skua Scripts (*.cs) | *.cs");
-                psi.ArgumentList.Add("--file-filter=All Files | *");
-
-                using Process? p = Process.Start(psi);
-                if (p != null)
-                {
-                    string output = p.StandardOutput.ReadToEnd().Trim();
-                    p.WaitForExit();
-                    if (p.ExitCode == 0 && File.Exists(output))
-                        return output;
-                }
-            }
-            else if (File.Exists("/usr/bin/kdialog") || FindInPath("kdialog") != null)
-            {
-                ProcessStartInfo psi = new("kdialog")
-                {
-                    UseShellExecute = false,
-                    RedirectStandardOutput = true,
-                    CreateNoWindow = true
-                };
-                psi.ArgumentList.Add("--getopenfilename");
-                psi.ArgumentList.Add(!string.IsNullOrWhiteSpace(initialDirectory) && Directory.Exists(initialDirectory) ? initialDirectory : ".");
-                psi.ArgumentList.Add("*.cs|Skua Scripts (*.cs)");
-
-                using Process? p = Process.Start(psi);
-                if (p != null)
-                {
-                    string output = p.StandardOutput.ReadToEnd().Trim();
-                    p.WaitForExit();
-                    if (p.ExitCode == 0 && File.Exists(output))
-                        return output;
-                }
-            }
-        }
-        catch { }
-        return null;
-    }
-
-    private static string? FindInPath(string binaryName)
-    {
-        string? pathEnv = Environment.GetEnvironmentVariable("PATH");
-        if (string.IsNullOrEmpty(pathEnv))
-            return null;
-
-        foreach (string dir in pathEnv.Split(':', StringSplitOptions.RemoveEmptyEntries))
-        {
-            try
-            {
-                string full = Path.Combine(dir.Trim(), binaryName);
-                if (File.Exists(full))
-                    return full;
-            }
-            catch { }
-        }
-        return null;
     }
 }

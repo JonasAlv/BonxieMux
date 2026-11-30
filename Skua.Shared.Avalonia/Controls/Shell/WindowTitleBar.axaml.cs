@@ -25,8 +25,10 @@ public partial class WindowTitleBar : UserControl
     private static readonly Uri BuiltInIconUri = new(AppIconUri);
     private static IImage? _defaultIconSource;
     private static WindowIcon? _defaultWindowIcon;
+    private static bool _defaultIconHandlerRegistered;
     private static string? _artworkPath;
     private Bitmap? _artworkBitmap;
+    private Window? _attachedWindow;
     private bool _usesInstanceArtwork;
 
     public static WindowIcon? DefaultWindowIcon => _defaultWindowIcon;
@@ -47,7 +49,11 @@ public partial class WindowTitleBar : UserControl
             _defaultIconSource = LoadIcon(uri);
             using var stream = AssetLoader.Open(uri);
             _defaultWindowIcon = new WindowIcon(stream);
-            Window.WindowOpenedEvent.AddClassHandler<Window>((window, _) => window.Icon ??= _defaultWindowIcon);
+            if (!_defaultIconHandlerRegistered)
+            {
+                _defaultIconHandlerRegistered = true;
+                Window.WindowOpenedEvent.AddClassHandler<Window>((window, _) => window.Icon ??= _defaultWindowIcon);
+            }
             return true;
         }
         catch (Exception)
@@ -138,17 +144,25 @@ public partial class WindowTitleBar : UserControl
             if (TopLevel.GetTopLevel(this) is not Window window)
                 return;
 
+            if (!ReferenceEquals(_attachedWindow, window))
+            {
+                if (_attachedWindow is not null)
+                    _attachedWindow.PropertyChanged -= OnWindowPropertyChanged;
+                _attachedWindow = window;
+                _attachedWindow.PropertyChanged += OnWindowPropertyChanged;
+            }
+
             if (!window.CanResize)
                 MaximizeButton.IsVisible = false;
 
             UpdateMaximizeGlyph(window.WindowState);
-            window.PropertyChanged += OnWindowPropertyChanged;
         };
         Unloaded += (_, _) =>
         {
-            if (TopLevel.GetTopLevel(this) is Window window)
+            if (_attachedWindow is not null)
             {
-                window.PropertyChanged -= OnWindowPropertyChanged;
+                _attachedWindow.PropertyChanged -= OnWindowPropertyChanged;
+                _attachedWindow = null;
             }
         };
     }
@@ -162,12 +176,13 @@ public partial class WindowTitleBar : UserControl
     private void UpdateMaximizeGlyph(WindowState state)
     {
         bool maximized = state == WindowState.Maximized;
-        MaximizeButton.Content = new Codicon
+        Codicon icon = new()
         {
-            Kind = maximized ? CodiconKind.ChromeRestore : CodiconKind.ChromeMaximize,
-            Width = 12,
-            Height = 12
+            Kind = maximized ? CodiconKind.ChromeRestore : CodiconKind.ChromeMaximize
         };
+        UiTokens.Bind(icon, WidthProperty, UiTokens.UiIconXs);
+        UiTokens.Bind(icon, HeightProperty, UiTokens.UiIconXs);
+        MaximizeButton.Content = icon;
         ToolTip.SetTip(MaximizeButton, maximized ? "Restore" : "Maximize");
     }
 

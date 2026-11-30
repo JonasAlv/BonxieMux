@@ -6,14 +6,17 @@ using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
 using System;
+using System.ComponentModel;
 using System.Linq;
+using Skua.Shared.Avalonia.Controls.Icons;
+using Skua.Shared.Avalonia.Theming;
 using Skua.Shared.Avalonia.ViewModels.Options;
 
 namespace Skua.Shared.Avalonia.Controls.Options;
 
 public partial class OptionItemControl : UserControl
 {
-    private const double StandardOptionHeight = 32;
+    private static double StandardOptionHeight => UiTokens.GetDouble(UiTokens.UiControlHeight, 32);
     private const double NumberFieldWidth = 124;
 
     public static readonly StyledProperty<bool> CompactTextProperty =
@@ -69,9 +72,9 @@ public partial class OptionItemControl : UserControl
 
     private static Control BuildLabel(DisplayOptionItemViewModelBase vm, bool compactText = false)
     {
-        StackPanel label = new() { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
+        StackPanel label = new() { Spacing = UiTokens.GetDouble(UiTokens.UiGap2xs, 2), VerticalAlignment = VerticalAlignment.Center };
 
-        StackPanel titleLine = new() { Orientation = Orientation.Horizontal, Spacing = 6 };
+        StackPanel titleLine = new() { Orientation = Orientation.Horizontal, Spacing = UiTokens.GetDouble(UiTokens.UiGapSm, 6) };
         titleLine.Children.Add(new TextBlock { Text = vm.Content, Classes = { "option-title" } });
         if (vm.RequiresRestart)
         {
@@ -89,7 +92,12 @@ public partial class OptionItemControl : UserControl
 
     private static Grid BuildRow(DisplayOptionItemViewModelBase vm, Control control, bool compactText = false)
     {
-        Grid grid = new() { ColumnDefinitions = new ColumnDefinitions("*,Auto"), ColumnSpacing = 12, Background = global::Avalonia.Media.Brushes.Transparent };
+        Grid grid = new()
+        {
+            ColumnDefinitions = new ColumnDefinitions("*,Auto"),
+            ColumnSpacing = UiTokens.GetDouble(UiTokens.UiGapLg, 12),
+            Background = global::Avalonia.Media.Brushes.Transparent
+        };
         Control label = BuildLabel(vm, compactText);
         grid.Children.Add(label);
         control.VerticalAlignment = VerticalAlignment.Center;
@@ -128,16 +136,27 @@ public partial class OptionItemControl : UserControl
             firstButton.IsChecked = first;
             secondButton.IsChecked = !first;
         }
-        SyncChoice();
-        firstButton.Click += (_, _) => { vm.Value = true; SyncChoice(); };
-        secondButton.Click += (_, _) => { vm.Value = false; SyncChoice(); };
-        vm.PropertyChanged += (_, e) =>
+        void OnVmPropertyChanged(object? _, PropertyChangedEventArgs e)
         {
             if (e.PropertyName == nameof(DisplayOptionItemViewModelBase.Value))
                 SyncChoice();
-        };
+        }
+        SyncChoice();
+        firstButton.Click += (_, _) => { vm.Value = true; SyncChoice(); };
+        secondButton.Click += (_, _) => { vm.Value = false; SyncChoice(); };
 
-        StackPanel choices = new() { Orientation = Orientation.Horizontal, Spacing = 4 };
+        StackPanel choices = new()
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = UiTokens.GetDouble(UiTokens.UiGapXs, 4)
+        };
+        choices.AttachedToVisualTree += (_, _) =>
+        {
+            vm.PropertyChanged -= OnVmPropertyChanged;
+            vm.PropertyChanged += OnVmPropertyChanged;
+            SyncChoice();
+        };
+        choices.DetachedFromVisualTree += (_, _) => vm.PropertyChanged -= OnVmPropertyChanged;
         choices.Children.Add(firstButton);
         choices.Children.Add(secondButton);
         return BuildRow(vm, choices, compactText);
@@ -281,7 +300,26 @@ public partial class OptionItemControl : UserControl
             bool pending = (textBox.Text ?? string.Empty) != Current();
             set.Classes.Set("pending", pending);
             set.Classes.Set("applied", applied && !pending);
-            set.Content = applied && !pending ? "✓ Set" : "Set";
+            if (applied && !pending)
+            {
+                Codicon check = new() { Kind = CodiconKind.Check };
+                UiTokens.Bind(check, WidthProperty, UiTokens.UiIconXs);
+                UiTokens.Bind(check, HeightProperty, UiTokens.UiIconXs);
+                set.Content = new StackPanel
+                {
+                    Orientation = Orientation.Horizontal,
+                    Spacing = UiTokens.GetDouble(UiTokens.UiGapXs, 4),
+                    Children =
+                    {
+                        check,
+                        new TextBlock { Text = "Set", VerticalAlignment = VerticalAlignment.Center }
+                    }
+                };
+            }
+            else
+            {
+                set.Content = "Set";
+            }
         }
         void Apply()
         {

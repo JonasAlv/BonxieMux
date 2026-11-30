@@ -110,15 +110,14 @@ public class OptionValueEditorControl : ContentControl
 
         if (option.DisplayType == typeof(int))
         {
-            bool isPercentage = option.Tag == "ServerLatencyNearThresholdPercent";
-            int minimum = 50;
-            int maximum = isPercentage ? 95 : 2000;
-            string suffix = isPercentage ? "%" : "ms";
+            int minimum = option.MinValue ?? int.MinValue;
+            int maximum = option.MaxValue ?? int.MaxValue;
+            string suffix = option.SuffixText ?? string.Empty;
 
             TextBox input = new()
             {
                 Text = Convert.ToString(option.Value, CultureInfo.InvariantCulture) ?? string.Empty,
-                PlaceholderText = $"{minimum}–{maximum}",
+                PlaceholderText = option.MinValue.HasValue && option.MaxValue.HasValue ? $"{minimum}–{maximum}" : string.Empty,
                 Width = 104,
                 Padding = new Thickness(8, 4),
                 VerticalContentAlignment = VerticalAlignment.Center,
@@ -145,6 +144,9 @@ public class OptionValueEditorControl : ContentControl
                     value < minimum || value > maximum)
                     input.Text = Convert.ToString(option.Value, CultureInfo.InvariantCulture) ?? string.Empty;
             };
+
+            if (string.IsNullOrEmpty(suffix))
+                return input;
 
             return new StackPanel
             {

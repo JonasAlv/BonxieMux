@@ -49,10 +49,20 @@ public static class WindowPlacementHelper
         return GetFocusedScreen(window);
     }
 
-    public static Screen? GetTargetScreen(Window window, out PixelRect? hostBounds)
+    public static double GetMaxDialogHeight(Window dialog, double minHeight, double fallback = 720)
     {
-        hostBounds = null;
-        return GetFocusedScreen(window);
+        try
+        {
+            Screen? screen = GetTargetScreen(dialog);
+            if (screen != null)
+            {
+                double scale = screen.Scaling > 0 ? screen.Scaling : 1.0;
+                return Math.Max(minHeight, screen.WorkingArea.Height / scale * 0.85);
+            }
+        }
+        catch { }
+
+        return fallback;
     }
 
     public static PixelPoint CalculatePosition(Screen screen, double widthDip, double heightDip)
@@ -75,11 +85,6 @@ public static class WindowPlacementHelper
     }
 
     public static PixelPoint CalculatePosition(Screen screen, int width, int height)
-    {
-        return CalculatePosition(screen, (double)width, (double)height);
-    }
-
-    public static PixelPoint CalculatePosition(Screen screen, PixelRect? hostBounds, int width, int height)
     {
         return CalculatePosition(screen, (double)width, (double)height);
     }

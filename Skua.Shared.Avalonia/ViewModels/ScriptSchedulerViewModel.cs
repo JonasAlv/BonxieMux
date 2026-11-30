@@ -4,37 +4,47 @@ using CommunityToolkit.Mvvm.Input;
 using CommunityToolkit.Mvvm.Messaging;
 using Skua.Core.Interfaces;
 using Skua.Core.Messaging;
-using System.Collections.ObjectModel;
-using System.Threading.Tasks;
-using System.IO;
-using System.Diagnostics;
-using System.Linq;
-using System;
 using Skua.Core.Models;
+using Skua.Shared.Avalonia.Services.Scripts;
+using System;
+using System.Collections.Generic;
+using System.Collections.ObjectModel;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
 
 namespace Skua.Shared.Avalonia.ViewModels;
 
-public partial class ScriptSchedulerViewModel : BotControlViewModelBase
+public partial class ScriptSchedulerViewModel : BotControlViewModelBase, IScriptQueueObserver
 {
     private readonly IScriptManager _manager;
     private readonly IFileDialogService _fileDialog;
-    private readonly ISettingsService _settingsService;
     private readonly IWindowService _windowService;
     private readonly IDialogService _dialogService;
-    private Stopwatch _scriptStopwatch = new();
-    private System.Threading.CancellationTokenSource? _queueCts;
-    
-    public ScriptSchedulerViewModel(IScriptManager manager, IFileDialogService fileDialog, ISettingsService settingsService, IWindowService windowService, IDialogService dialogService) : base("Scheduler")
+    private readonly ScriptQueueRunner _runner;
+    private CancellationTokenSource? _queueCts;
+
+    public ScriptSchedulerViewModel(
+        IScriptManager manager,
+        IFileDialogService fileDialog,
+        IWindowService windowService,
+        IDialogService dialogService,
+        IScriptPlayer? player = null)
+        : base("Scheduler")
     {
         _manager = manager;
         _fileDialog = fileDialog;
-        _settingsService = settingsService;
         _windowService = windowService;
         _dialogService = dialogService;
+        _runner = new ScriptQueueRunner(manager, player);
         _scriptQueue.CollectionChanged += ScriptQueue_CollectionChanged;
 
-        StrongReferenceMessenger.Default.Register<ScriptSchedulerViewModel, ScriptStoppedMessage, int>(this, (int)MessageChannels.ScriptStatus, (r, m) => Dispatcher.UIThread.Post(r.OnScriptStopped));
-        StrongReferenceMessenger.Default.Register<ScriptSchedulerViewModel, QueueScriptMessage, int>(this, (int)MessageChannels.ScriptStatus, (r, m) => r.OnQueueScript(m));
+        StrongReferenceMessenger.Default.Register<ScriptSchedulerViewModel, ScriptStoppedMessage, int>(
+            this, (int)MessageChannels.ScriptStatus, (r, _) => r._runner.NotifyScriptStopped());
+        StrongReferenceMessenger.Default.Register<ScriptSchedulerViewModel, QueueScriptMessage, int>(
+            this, (int)MessageChannels.ScriptStatus, (r, m) => r.OnQueueScript(m));
     }
 
     private void OnQueueScript(QueueScriptMessage message)
@@ -47,11 +57,11 @@ public partial class ScriptSchedulerViewModel : BotControlViewModelBase
 
         if (!string.IsNullOrEmpty(message.Path))
         {
-            var item = new ScriptItemViewModel(message.Path);
+            ScriptItemViewModel item = new(message.Path);
             int count = ScriptQueue.Count(x => x.Path == message.Path);
             if (count > 0)
                 item.Name = $"{Path.GetFileNameWithoutExtension(message.Path)} ({count + 1}){Path.GetExtension(message.Path)}";
-            
+
             ScriptQueue.Add(item);
         }
     }
@@ -95,13 +105,10 @@ public partial class ScriptSchedulerViewModel : BotControlViewModelBase
         => OnPropertyChanged(nameof(QueueSummary));
 
     [ObservableProperty]
-    private int _currentIndex = 0;
+    private int _currentIndex;
 
     [RelayCommand]
-    private void OpenScriptRepo()
-    {
-        _windowService.ShowManagedWindow("Script Repo");
-    }
+    private void OpenScriptRepo() => _windowService.ShowManagedWindow("Script Repo");
 
     [ObservableProperty]
     private ScriptItemViewModel? _selectedScript;
@@ -200,14 +207,14 @@ public partial class ScriptSchedulerViewModel : BotControlViewModelBase
 
     public class ArmySchedulerMessage
     {
-        public System.Collections.Generic.IEnumerable<ScriptItemViewModel> Queue { get; }
-        public bool Handled { get; set; } = false;
-        public ArmySchedulerMessage(System.Collections.Generic.IEnumerable<ScriptItemViewModel> queue) { Queue = queue; }
+        public IEnumerable<ScriptItemViewModel> Queue { get; }
+        public bool Handled { get; set; }
+        public ArmySchedulerMessage(IEnumerable<ScriptItemViewModel> queue) { Queue = queue; }
     }
 
     public class ArmySchedulerStopMessage
     {
-        public bool Handled { get; set; } = false;
+        public bool Handled { get; set; }
     }
 
     [RelayCommand]
@@ -222,29 +229,63 @@ public partial class ScriptSchedulerViewModel : BotControlViewModelBase
     [RelayCommand]
     private void StartQueue()
     {
-        if (ScriptQueue.Count == 0 || IsRunningQueue) return;
-        
-        var msg = new ArmySchedulerMessage(ScriptQueue);
+        if (ScriptQueue.Count == 0 || IsRunningQueue)
+            return;
+
+        ArmySchedulerMessage msg = new(ScriptQueue);
         StrongReferenceMessenger.Default.Send(msg);
-        if (msg.Handled) return;
+        if (msg.Handled)
+            return;
 
         IsRunningQueue = true;
         QueueStartedTime = $"Started at {DateTime.Now:HH:mm:ss}";
-        _queueCts = new System.Threading.CancellationTokenSource();
         CurrentIndex = 0;
-        
-        foreach (var item in ScriptQueue)
+
+        foreach (ScriptItemViewModel item in ScriptQueue)
             item.Status = "Queued";
-            
-        RunNextScript();
+
+        _queueCts?.Dispose();
+        _queueCts = new CancellationTokenSource();
+        CancellationToken token = _queueCts.Token;
+        List<(string Path, string Name, string Storage)> snapshot = ScriptQueue
+            .Select(x => (x.Path, x.Name, x.Storage))
+            .ToList();
+
+        _ = RunQueueLoopAsync(snapshot, token);
+    }
+
+    private async Task RunQueueLoopAsync(List<(string Path, string Name, string Storage)> snapshot, CancellationToken token)
+    {
+        try
+        {
+            await _runner.RunAsync(snapshot, this, token);
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception ex)
+        {
+            Trace.WriteLine($"Script queue loop error: {ex}");
+        }
+        finally
+        {
+            Dispatcher.UIThread.Post(() =>
+            {
+                IsRunningQueue = false;
+                QueueStartedTime = string.Empty;
+                _queueCts?.Dispose();
+                _queueCts = null;
+            });
+        }
     }
 
     [RelayCommand]
     private async Task StopQueue()
     {
-        var msg = new ArmySchedulerStopMessage();
+        ArmySchedulerStopMessage msg = new();
         StrongReferenceMessenger.Default.Send(msg);
-        if (msg.Handled) return;
+        if (msg.Handled)
+            return;
 
         IsRunningQueue = false;
         QueueStartedTime = string.Empty;
@@ -252,7 +293,7 @@ public partial class ScriptSchedulerViewModel : BotControlViewModelBase
         if (CurrentIndex < ScriptQueue.Count)
         {
             ScriptQueue[CurrentIndex].Status = "Stopped";
-            ScriptQueue[CurrentIndex].Duration = GetFormattedDuration();
+            ScriptQueue[CurrentIndex].Duration = _runner.FormattedDuration;
         }
 
         try
@@ -261,7 +302,7 @@ public partial class ScriptSchedulerViewModel : BotControlViewModelBase
         }
         catch (Exception ex)
         {
-            System.Diagnostics.Trace.WriteLine($"Failed to stop the current scheduler script: {ex}");
+            Trace.WriteLine($"Failed to stop the current scheduler script: {ex}");
         }
         finally
         {
@@ -292,8 +333,7 @@ public partial class ScriptSchedulerViewModel : BotControlViewModelBase
 
         try
         {
-            var data = ScriptQueue.Select(x => new SavedScriptItem { Path = x.Path, Id = x.Id, Name = x.Name }).ToList();
-            File.WriteAllText(path, System.Text.Json.JsonSerializer.Serialize(data, new System.Text.Json.JsonSerializerOptions { WriteIndented = true }));
+            ScriptPlaylistStore.Save(path, ScriptQueue);
             _dialogService.ShowMessageBox("Playlist saved successfully.", "Save Playlist");
         }
         catch (Exception ex)
@@ -312,183 +352,33 @@ public partial class ScriptSchedulerViewModel : BotControlViewModelBase
         }
 
         string? path = _fileDialog.OpenFile("JSON Files (*.json)|*.json|All files (*.*)|*.*");
-        if (path != null && File.Exists(path))
-        {
-            try
-            {
-                var data = System.Text.Json.JsonSerializer.Deserialize<System.Collections.Generic.List<SavedScriptItem>>(File.ReadAllText(path));
-                if (data != null)
-                {
-                    ScriptQueue.Clear();
-                    foreach (var item in data)
-                    {
-                        if (File.Exists(item.Path))
-                        {
-                            var vm = new ScriptItemViewModel(item.Path) { Id = item.Id };
-                            if (!string.IsNullOrEmpty(item.Name))
-                                vm.Name = item.Name;
-                            ScriptQueue.Add(vm);
-                        }
-                    }
-                }
-            }
-            catch (Exception ex)
-            {
-                _dialogService.ShowMessageBox($"Failed to load playlist: {ex.Message}", "Load Error");
-            }
-        }
-    }
-
-    private string GetFormattedDuration()
-    {
-        var ts = _scriptStopwatch.Elapsed;
-        return $"{(int)ts.TotalHours:00}:{ts.Minutes:00}:{ts.Seconds:00}";
-    }
-
-    private async void RunNextScript()
-    {
-        if (!IsRunningQueue || _queueCts?.IsCancellationRequested == true) return;
-
-        IScriptPlayer? player = CommunityToolkit.Mvvm.DependencyInjection.Ioc.Default.GetService<IScriptPlayer>();
-
-        if (player != null && !player.LoggedIn)
-        {
-            while (!player.LoggedIn && IsRunningQueue && _queueCts?.IsCancellationRequested != true)
-            {
-                await Task.Delay(1500);
-            }
-            if (!IsRunningQueue || _queueCts?.IsCancellationRequested == true)
-                return;
-            await Task.Delay(3000);
-        }
-
-        if (CurrentIndex >= ScriptQueue.Count)
-        {
-            IsRunningQueue = false;
-            QueueStartedTime = string.Empty;
-            _queueCts?.Dispose();
-            _queueCts = null;
+        if (path == null || !File.Exists(path))
             return;
-        }
 
-        var nextScript = ScriptQueue[CurrentIndex];
-        
-        if (File.Exists(nextScript.Path))
+        try
         {
-            if (_manager.ScriptRunning)
-            {
-                string currentLoaded = _manager.LoadedScript ?? string.Empty;
-                bool isSameScript = false;
-                try
-                {
-                    if (!string.IsNullOrEmpty(currentLoaded))
-                    {
-                        string fullLoaded = Path.GetFullPath(currentLoaded);
-                        string fullNext = Path.GetFullPath(nextScript.Path);
-                        isSameScript = string.Equals(fullLoaded, fullNext, StringComparison.OrdinalIgnoreCase);
-                    }
-                }
-                catch
-                {
-                    isSameScript = string.Equals(currentLoaded, nextScript.Path, StringComparison.OrdinalIgnoreCase);
-                }
-
-                if (isSameScript)
-                {
-                    nextScript.Status = "Running";
-                    _scriptStopwatch.Restart();
-                    return;
-                }
-                else
-                {
-                    System.Diagnostics.Trace.WriteLine($"Stopping lingering script ({currentLoaded}) before launching scheduled script ({nextScript.Name})...");
-                    try { await _manager.StopScript(); } catch { }
-                    await Task.Delay(1500);
-                }
-            }
-
-            nextScript.Status = "Running";
-            _scriptStopwatch.Restart();
-            
-            try
-            {
-                _manager.OverrideStorage = nextScript.Storage;
-                _manager.SetLoadedScript(nextScript.Path);
-                _manager.SilentConfig = true;
-                Exception? startEx;
-                try { startEx = await _manager.StartScript(); }
-                finally { _manager.SilentConfig = false; }
-
-                if (startEx != null)
-                {
-                    _manager.OverrideStorage = null;
-                    nextScript.Status = "Failed";
-                    nextScript.Duration = GetFormattedDuration();
-                    var actualStartEx = startEx is System.Reflection.TargetInvocationException && startEx.InnerException != null ? startEx.InnerException : startEx;
-                    System.Diagnostics.Trace.WriteLine($"Scheduler script failed to start: {actualStartEx.Message}");
-                    CurrentIndex++;
-                    if (!IsRunningQueue || _queueCts?.IsCancellationRequested == true) return;
-                    await Task.Delay(3000);
-                    RunNextScript();
-                }
-            }
-            catch (Exception ex)
-            {
-                _manager.OverrideStorage = null;
-                nextScript.Status = "Crashed";
-                nextScript.Duration = GetFormattedDuration();
-                var actualEx = ex is System.Reflection.TargetInvocationException && ex.InnerException != null ? ex.InnerException : ex;
-                System.Diagnostics.Trace.WriteLine($"Scheduler script crash: {actualEx.Message}");
-                CurrentIndex++;
-                if (!IsRunningQueue || _queueCts?.IsCancellationRequested == true) return;
-                await Task.Delay(3000);
-                RunNextScript();
-            }
+            List<ScriptItemViewModel> loaded = ScriptPlaylistStore.Load(path);
+            ScriptQueue.Clear();
+            foreach (ScriptItemViewModel vm in loaded)
+                ScriptQueue.Add(vm);
         }
-        else
+        catch (Exception ex)
         {
-            nextScript.Status = "File Not Found";
-            CurrentIndex++;
-            if (!IsRunningQueue || _queueCts?.IsCancellationRequested == true) return;
-            await Task.Delay(1500);
-            RunNextScript();
+            _dialogService.ShowMessageBox($"Failed to load playlist: {ex.Message}", "Load Error");
         }
     }
 
-    private void OnScriptStopped()
-    {
-        _manager.OverrideStorage = null;
+    void IScriptQueueObserver.OnIndexChanged(int index)
+        => Dispatcher.UIThread.Post(() => CurrentIndex = index);
 
-        if (!IsRunningQueue || _queueCts?.IsCancellationRequested == true) return;
-
-        if (CurrentIndex < ScriptQueue.Count)
+    void IScriptQueueObserver.OnItemStatus(int index, string status, string? duration)
+        => Dispatcher.UIThread.Post(() =>
         {
-            _scriptStopwatch.Stop();
-            IScriptPlayer? player = CommunityToolkit.Mvvm.DependencyInjection.Ioc.Default.GetService<IScriptPlayer>();
+            if (index < 0 || index >= ScriptQueue.Count)
+                return;
 
-            if (player != null && !player.LoggedIn)
-            {
-                ScriptQueue[CurrentIndex].Status = "Disconnected";
-            }
-            else
-            {
-                ScriptQueue[CurrentIndex].Status = "Completed";
-                ScriptQueue[CurrentIndex].Duration = GetFormattedDuration();
-                CurrentIndex++;
-            }
-        }
-
-        System.Threading.CancellationToken queueToken = _queueCts?.Token ?? System.Threading.CancellationToken.None;
-        _ = Task.Run(async () =>
-        {
-            try
-            {
-                await Task.Delay(2000, queueToken);
-                Dispatcher.UIThread.Post(RunNextScript);
-            }
-            catch (TaskCanceledException)
-            {
-            }
+            ScriptQueue[index].Status = status;
+            if (duration is not null)
+                ScriptQueue[index].Duration = duration;
         });
-    }
 }

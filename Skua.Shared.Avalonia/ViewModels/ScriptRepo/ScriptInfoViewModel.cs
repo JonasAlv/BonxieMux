@@ -1,13 +1,16 @@
+using Avalonia.Media;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using CommunityToolkit.Mvvm.Messaging;
 using Skua.Core.Messaging;
 using Skua.Core.Models;
 using Skua.Core.Models.GitHub;
+using Skua.Shared.Avalonia.Theming;
 using System;
 using System.Collections.ObjectModel;
 using System.IO;
 using System.Linq;
+using System.Threading.Tasks;
 
 namespace Skua.Shared.Avalonia.ViewModels.ScriptRepo;
 
@@ -29,15 +32,14 @@ public partial class ScriptInfoViewModel : ObservableObject
     private readonly string? _localFileOverride;
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(Outdated), nameof(StatusText), nameof(StatusColor), nameof(StatusBackground))]
+    [NotifyPropertyChangedFor(nameof(Outdated), nameof(StatusText), nameof(StatusColor))]
     private int _localSize;
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(PinIcon), nameof(PinColor), nameof(PinToolTip))]
+    [NotifyPropertyChangedFor(nameof(PinIcon), nameof(PinToolTip))]
     private bool _isPinned;
 
     public string PinIcon => IsPinned ? "Pin" : "PinOutline";
-    public string PinColor => IsPinned ? "#F59E0B" : "#9CA3AF";
     public string PinToolTip => IsPinned ? "Unpin script" : "Pin script to top";
     public string ScriptKey => (IsCustom ? LocalFile : FilePath).Replace('\\', '/').Trim();
 
@@ -93,7 +95,7 @@ public partial class ScriptInfoViewModel : ObservableObject
     public ObservableCollection<string> InfoTags => _infoTags ??= new((Info.Tags ?? Array.Empty<string>()).Where(t => !string.IsNullOrWhiteSpace(t)));
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(Outdated), nameof(StatusText), nameof(StatusColor), nameof(StatusBackground), nameof(CanUpdate))]
+    [NotifyPropertyChangedFor(nameof(Outdated), nameof(StatusText), nameof(StatusColor), nameof(CanUpdate))]
     private bool _downloaded;
 
     public bool CanUpdate => Downloaded && !IsCustom;
@@ -116,7 +118,6 @@ public partial class ScriptInfoViewModel : ObservableObject
         OnPropertyChanged(nameof(Outdated));
         OnPropertyChanged(nameof(StatusText));
         OnPropertyChanged(nameof(StatusColor));
-        OnPropertyChanged(nameof(StatusBackground));
     }
 
     public string FormattedSize => Size > 1024 * 1024
@@ -126,8 +127,12 @@ public partial class ScriptInfoViewModel : ObservableObject
             : $"{Size} B";
 
     public string StatusText => IsCustom ? "Local" : Outdated ? "Update Available" : Downloaded ? "Downloaded" : "Available";
-    public string StatusColor => IsCustom ? "#A78BFA" : Outdated ? "#FBBF24" : Downloaded ? "#34D399" : "#9CA3AF";
-    public string StatusBackground => IsCustom ? "#2E1065" : Outdated ? "#451A03" : Downloaded ? "#064E3B" : "#1F2937";
+    public IBrush StatusColor => UiTokens.GetBrush(
+        IsCustom ? UiTokens.SkuaAccentBrush
+        : Outdated ? UiTokens.SkuaWarningBrush
+        : Downloaded ? UiTokens.SkuaSuccessBrush
+        : UiTokens.SkuaMutedTextBrush,
+        Brushes.Transparent);
 
     [RelayCommand]
     private void LoadScript(ScriptInfoViewModel selectedScript)

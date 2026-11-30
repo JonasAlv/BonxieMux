@@ -98,29 +98,20 @@ public static class VsCodeThemeLoader
         return luminance > 0.58 ? Color.Parse("#1F1F1F") : Color.Parse("#FFFFFF");
     }
 
-    public static IReadOnlyList<string> DiscoverAvailableThemeNames()
+    public static (IReadOnlyList<string> AllThemes, IReadOnlyList<string> DarkThemes, IReadOnlyList<string> LightThemes) DiscoverAllThemes()
     {
-        List<string> names = [DarkModernName, LightModernName];
-        HashSet<string> seen = new(names, StringComparer.OrdinalIgnoreCase);
-
-        foreach ((string name, _) in DiscoverThemeFiles())
-        {
-            if (seen.Add(name))
-                names.Add(name);
-        }
-
-        return names;
-    }
-
-    public static (IReadOnlyList<string> DarkThemes, IReadOnlyList<string> LightThemes) DiscoverThemesByKind()
-    {
+        List<string> all = [DarkModernName, LightModernName];
         List<string> dark = [DarkModernName];
         List<string> light = [LightModernName];
+        HashSet<string> seenAll = new(all, StringComparer.OrdinalIgnoreCase);
         HashSet<string> seenDark = new(dark, StringComparer.OrdinalIgnoreCase);
         HashSet<string> seenLight = new(light, StringComparer.OrdinalIgnoreCase);
 
         foreach ((string name, string path) in DiscoverThemeFiles())
         {
+            if (seenAll.Add(name))
+                all.Add(name);
+
             if (TryLoadFromFile(path, name, out VsCodeThemePalette? pal) && pal is not null)
             {
                 if (pal.IsDark)
@@ -136,6 +127,14 @@ public static class VsCodeThemeLoader
             }
         }
 
+        return (all, dark, light);
+    }
+
+    public static IReadOnlyList<string> DiscoverAvailableThemeNames() => DiscoverAllThemes().AllThemes;
+
+    public static (IReadOnlyList<string> DarkThemes, IReadOnlyList<string> LightThemes) DiscoverThemesByKind()
+    {
+        (_, IReadOnlyList<string> dark, IReadOnlyList<string> light) = DiscoverAllThemes();
         return (dark, light);
     }
 
@@ -192,12 +191,17 @@ public static class VsCodeThemeLoader
         }
     }
 
+    private static readonly JsonDocumentOptions s_jsoncOptions = new()
+    {
+        CommentHandling = JsonCommentHandling.Skip,
+        AllowTrailingCommas = true
+    };
+
     private static string ReadThemeDisplayName(string path)
     {
         try
         {
-            string clean = StripJsonCommentsAndTrailingCommas(File.ReadAllText(path));
-            using JsonDocument doc = JsonDocument.Parse(clean);
+            using JsonDocument doc = JsonDocument.Parse(File.ReadAllText(path), s_jsoncOptions);
             if (doc.RootElement.ValueKind == JsonValueKind.Object &&
                 doc.RootElement.TryGetProperty("name", out JsonElement nameEl) &&
                 nameEl.ValueKind == JsonValueKind.String)
@@ -297,8 +301,7 @@ public static class VsCodeThemeLoader
         if (!visited.Add(full) || !File.Exists(full))
             return;
 
-        string clean = StripJsonCommentsAndTrailingCommas(File.ReadAllText(full));
-        using JsonDocument doc = JsonDocument.Parse(clean);
+        using JsonDocument doc = JsonDocument.Parse(File.ReadAllText(full), s_jsoncOptions);
         if (doc.RootElement.ValueKind != JsonValueKind.Object)
             return;
 
@@ -360,7 +363,7 @@ public static class VsCodeThemeLoader
         return Color.TryParse(s, out Color parsed) ? parsed : null;
     }
 
-    private static Color ShiftColor(Color c, double amount)
+    internal static Color ShiftColor(Color c, double amount)
     {
         if (amount >= 0)
         {
@@ -377,71 +380,5 @@ public static class VsCodeThemeLoader
             (byte)Math.Clamp(c.R * f, 0, 255),
             (byte)Math.Clamp(c.G * f, 0, 255),
             (byte)Math.Clamp(c.B * f, 0, 255));
-    }
-
-    private static string StripJsonCommentsAndTrailingCommas(string input)
-    {
-        StringBuilder sb = new(input.Length);
-        bool inString = false;
-        bool escape = false;
-        int i = 0;
-        while (i < input.Length)
-        {
-            char c = input[i];
-            if (inString)
-            {
-                sb.Append(c);
-                if (escape)
-                    escape = false;
-                else if (c == '\\')
-                    escape = true;
-                else if (c == '"')
-                    inString = false;
-                i++;
-                continue;
-            }
-
-            if (c == '"')
-            {
-                inString = true;
-                sb.Append(c);
-                i++;
-                continue;
-            }
-
-            if (c == '/' && i + 1 < input.Length && input[i + 1] == '/')
-            {
-                i += 2;
-                while (i < input.Length && input[i] != '\n')
-                    i++;
-                continue;
-            }
-
-            if (c == '/' && i + 1 < input.Length && input[i + 1] == '*')
-            {
-                i += 2;
-                while (i + 1 < input.Length && !(input[i] == '*' && input[i + 1] == '/'))
-                    i++;
-                i += 2;
-                continue;
-            }
-
-            if (c == ',')
-            {
-                int j = i + 1;
-                while (j < input.Length && char.IsWhiteSpace(input[j]))
-                    j++;
-                if (j < input.Length && (input[j] == '}' || input[j] == ']'))
-                {
-                    i++;
-                    continue;
-                }
-            }
-
-            sb.Append(c);
-            i++;
-        }
-
-        return sb.ToString();
     }
 }

@@ -15,12 +15,21 @@ namespace Skua.Shared.Avalonia.Services;
 
 public class WindowServiceBase : IWindowService
 {
+    private readonly IServiceProvider _serviceProvider;
     protected readonly Dictionary<string, Window> _managedWindows = new(StringComparer.OrdinalIgnoreCase);
     protected readonly Dictionary<string, Func<IManagedWindow>> _managedWindowFactories = new(StringComparer.OrdinalIgnoreCase);
 
+    public WindowServiceBase(IServiceProvider? serviceProvider = null)
+    {
+        _serviceProvider = serviceProvider ?? Ioc.Default;
+    }
+
+    protected T ResolveService<T>() where T : class =>
+        (_serviceProvider.GetService(typeof(T)) as T) ?? throw new InvalidOperationException($"Service {typeof(T).Name} is not registered.");
+
     public virtual void ShowWindow<TViewModel>(int width, int height) where TViewModel : class
     {
-        TViewModel vm = Ioc.Default.GetRequiredService<TViewModel>();
+        TViewModel vm = ResolveService<TViewModel>();
         Window window = CreateHostWindow(vm, typeof(TViewModel).Name, width, height);
         ShowHostWindow(window);
     }
@@ -79,7 +88,7 @@ public class WindowServiceBase : IWindowService
 
     public void RegisterManagedWindow<TViewModel>(string key) where TViewModel : class, IManagedWindow
     {
-        _managedWindowFactories[key] = () => Ioc.Default.GetRequiredService<TViewModel>();
+        _managedWindowFactories[key] = ResolveService<TViewModel>;
     }
 
     public void RegisterManagedWindow(string key, Func<IManagedWindow> factory)

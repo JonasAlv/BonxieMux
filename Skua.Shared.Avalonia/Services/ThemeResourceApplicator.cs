@@ -4,6 +4,7 @@ using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Media;
 using Avalonia.Styling;
 using Avalonia.Threading;
+using Skua.Shared.Avalonia.Theming;
 using System;
 
 namespace Skua.Shared.Avalonia.Services;
@@ -55,22 +56,22 @@ public static class ThemeResourceApplicator
         Color? accentHover = null,
         Color? accentPressed = null)
     {
-        SetOrUpdateColor(app.Resources, "SkuaAccentColor", primary);
-        SetOrUpdateColor(app.Resources, "SkuaAccentForegroundColor", primaryForeground);
-        SetOrUpdateBrush(app.Resources, "SkuaAccentBrush", primary);
-        SetOrUpdateBrush(app.Resources, "SkuaAccentForegroundBrush", primaryForeground);
-        SetOrUpdateBrush(app.Resources, "SkuaAccentHoverBrush", accentHover ?? Lighten(primary, 0.1));
-        SetOrUpdateBrush(app.Resources, "SkuaAccentPressedBrush", accentPressed ?? Darken(primary, 0.12));
+        SetOrUpdateColor(app.Resources, UiTokens.SkuaAccentColor, primary);
+        SetOrUpdateColor(app.Resources, UiTokens.SkuaAccentForegroundColor, primaryForeground);
+        SetOrUpdateBrush(app.Resources, UiTokens.SkuaAccentBrush, primary);
+        SetOrUpdateBrush(app.Resources, UiTokens.SkuaAccentForegroundBrush, primaryForeground);
+        SetOrUpdateBrush(app.Resources, UiTokens.SkuaAccentHoverBrush, accentHover ?? Lighten(primary, 0.1));
+        SetOrUpdateBrush(app.Resources, UiTokens.SkuaAccentPressedBrush, accentPressed ?? Darken(primary, 0.12));
 
         ApplyFluentAccent(app, primary, primaryForeground);
 
         Color selectionLight = Color.FromArgb(0x33, primary.R, primary.G, primary.B);
         Color selectionDark = Color.FromArgb(0x66, primary.R, primary.G, primary.B);
         bool useDarkSelection = isDarkTheme ?? false;
-        SetOrUpdateBrush(app.Resources, "SkuaSelectionBrush", useDarkSelection ? selectionDark : selectionLight);
+        SetOrUpdateBrush(app.Resources, UiTokens.SkuaSelectionBrush, useDarkSelection ? selectionDark : selectionLight);
 
-        SetOrUpdateBrush(app.Resources, "SkuaAccentTintBrush", Color.FromArgb(0x24, primary.R, primary.G, primary.B));
-        SetOrUpdateBrush(app.Resources, "SkuaAccentTintStrongBrush", Color.FromArgb(0x38, primary.R, primary.G, primary.B));
+        SetOrUpdateBrush(app.Resources, UiTokens.SkuaAccentTintBrush, Color.FromArgb(0x24, primary.R, primary.G, primary.B));
+        SetOrUpdateBrush(app.Resources, UiTokens.SkuaAccentTintStrongBrush, Color.FromArgb(0x38, primary.R, primary.G, primary.B));
 
         Color tagBg = Color.FromArgb(0x22, primary.R, primary.G, primary.B);
         Color tagBgHover = Color.FromArgb(0x3B, primary.R, primary.G, primary.B);
@@ -78,29 +79,29 @@ public static class ThemeResourceApplicator
         Color tagBorderHover = Color.FromArgb(0x80, primary.R, primary.G, primary.B);
         Color tagText = (isDarkTheme ?? true) ? Lighten(primary, 0.18) : Darken(primary, 0.18);
 
-        SetOrUpdateBrush(app.Resources, "SkuaTagBackgroundBrush", tagBg);
-        SetOrUpdateBrush(app.Resources, "SkuaTagBackgroundHoverBrush", tagBgHover);
-        SetOrUpdateBrush(app.Resources, "SkuaTagBorderBrush", tagBorder);
-        SetOrUpdateBrush(app.Resources, "SkuaTagBorderHoverBrush", tagBorderHover);
-        SetOrUpdateBrush(app.Resources, "SkuaTagTextBrush", tagText);
+        SetOrUpdateBrush(app.Resources, UiTokens.SkuaTagBackgroundBrush, tagBg);
+        SetOrUpdateBrush(app.Resources, UiTokens.SkuaTagBackgroundHoverBrush, tagBgHover);
+        SetOrUpdateBrush(app.Resources, UiTokens.SkuaTagBorderBrush, tagBorder);
+        SetOrUpdateBrush(app.Resources, UiTokens.SkuaTagBorderHoverBrush, tagBorderHover);
+        SetOrUpdateBrush(app.Resources, UiTokens.SkuaTagTextBrush, tagText);
 
         if (app.Resources.ThemeDictionaries.TryGetValue(ThemeVariant.Light, out IThemeVariantProvider? selLightProvider) && selLightProvider is IResourceDictionary selLightDict)
         {
-            SetOrUpdateBrush(selLightDict, "SkuaSelectionBrush", selectionLight);
-            SetOrUpdateBrush(selLightDict, "SkuaTagBackgroundBrush", Color.FromArgb(0x1F, primary.R, primary.G, primary.B));
-            SetOrUpdateBrush(selLightDict, "SkuaTagBackgroundHoverBrush", Color.FromArgb(0x35, primary.R, primary.G, primary.B));
-            SetOrUpdateBrush(selLightDict, "SkuaTagBorderBrush", Color.FromArgb(0x45, primary.R, primary.G, primary.B));
-            SetOrUpdateBrush(selLightDict, "SkuaTagBorderHoverBrush", Color.FromArgb(0x75, primary.R, primary.G, primary.B));
-            SetOrUpdateBrush(selLightDict, "SkuaTagTextBrush", Darken(primary, 0.20));
+            SetOrUpdateBrush(selLightDict, UiTokens.SkuaSelectionBrush, selectionLight);
+            SetOrUpdateBrush(selLightDict, UiTokens.SkuaTagBackgroundBrush, Color.FromArgb(0x1F, primary.R, primary.G, primary.B));
+            SetOrUpdateBrush(selLightDict, UiTokens.SkuaTagBackgroundHoverBrush, Color.FromArgb(0x35, primary.R, primary.G, primary.B));
+            SetOrUpdateBrush(selLightDict, UiTokens.SkuaTagBorderBrush, Color.FromArgb(0x45, primary.R, primary.G, primary.B));
+            SetOrUpdateBrush(selLightDict, UiTokens.SkuaTagBorderHoverBrush, Color.FromArgb(0x75, primary.R, primary.G, primary.B));
+            SetOrUpdateBrush(selLightDict, UiTokens.SkuaTagTextBrush, Darken(primary, 0.20));
         }
         if (app.Resources.ThemeDictionaries.TryGetValue(ThemeVariant.Dark, out IThemeVariantProvider? selDarkProvider) && selDarkProvider is IResourceDictionary selDarkDict)
         {
-            SetOrUpdateBrush(selDarkDict, "SkuaSelectionBrush", selectionDark);
-            SetOrUpdateBrush(selDarkDict, "SkuaTagBackgroundBrush", Color.FromArgb(0x22, primary.R, primary.G, primary.B));
-            SetOrUpdateBrush(selDarkDict, "SkuaTagBackgroundHoverBrush", Color.FromArgb(0x3B, primary.R, primary.G, primary.B));
-            SetOrUpdateBrush(selDarkDict, "SkuaTagBorderBrush", Color.FromArgb(0x4D, primary.R, primary.G, primary.B));
-            SetOrUpdateBrush(selDarkDict, "SkuaTagBorderHoverBrush", Color.FromArgb(0x80, primary.R, primary.G, primary.B));
-            SetOrUpdateBrush(selDarkDict, "SkuaTagTextBrush", Lighten(primary, 0.18));
+            SetOrUpdateBrush(selDarkDict, UiTokens.SkuaSelectionBrush, selectionDark);
+            SetOrUpdateBrush(selDarkDict, UiTokens.SkuaTagBackgroundBrush, Color.FromArgb(0x22, primary.R, primary.G, primary.B));
+            SetOrUpdateBrush(selDarkDict, UiTokens.SkuaTagBackgroundHoverBrush, Color.FromArgb(0x3B, primary.R, primary.G, primary.B));
+            SetOrUpdateBrush(selDarkDict, UiTokens.SkuaTagBorderBrush, Color.FromArgb(0x4D, primary.R, primary.G, primary.B));
+            SetOrUpdateBrush(selDarkDict, UiTokens.SkuaTagBorderHoverBrush, Color.FromArgb(0x80, primary.R, primary.G, primary.B));
+            SetOrUpdateBrush(selDarkDict, UiTokens.SkuaTagTextBrush, Lighten(primary, 0.18));
         }
     }
 
@@ -113,8 +114,8 @@ public static class ThemeResourceApplicator
         string fallbackAccentHex = "#0078D4",
         bool? isDarkTheme = null)
     {
-        Color primary = ParseColorSafe(accentHex, GetResourceColor(app, "SkuaAccentColor", fallbackAccentHex));
-        Color primaryForeground = ParseColorSafe(accentForegroundHex, GetResourceColor(app, "SkuaAccentForegroundColor", "#FFFFFFFF"));
+        Color primary = ParseColorSafe(accentHex, GetResourceColor(app, UiTokens.SkuaAccentColor, fallbackAccentHex));
+        Color primaryForeground = ParseColorSafe(accentForegroundHex, GetResourceColor(app, UiTokens.SkuaAccentForegroundColor, "#FFFFFFFF"));
         Color secondary = ParseColorSafe(secondaryHex, primary);
         Color secondaryForeground = ParseColorSafe(secondaryForegroundHex, primaryForeground);
 
@@ -166,16 +167,10 @@ public static class ThemeResourceApplicator
     }
 
     private static Color Lighten(Color color, double amount)
-    {
-        byte L(byte c) => (byte)Math.Clamp(c + (255 - c) * amount, 0, 255);
-        return Color.FromArgb(color.A, L(color.R), L(color.G), L(color.B));
-    }
+        => VsCodeThemeLoader.ShiftColor(color, amount);
 
     private static Color Darken(Color color, double amount)
-    {
-        byte D(byte c) => (byte)Math.Clamp(c * (1 - amount), 0, 255);
-        return Color.FromArgb(color.A, D(color.R), D(color.G), D(color.B));
-    }
+        => VsCodeThemeLoader.ShiftColor(color, -amount);
 
     public static void ApplyVsCodePalette(Application app, VsCodeThemePalette palette)
     {
@@ -186,35 +181,35 @@ public static class ThemeResourceApplicator
         }
 
         ThemeVariant targetVariant = palette.IsDark ? ThemeVariant.Dark : ThemeVariant.Light;
-        SetOrUpdateThemeBrush(app, targetVariant, "SkuaPageBrush", palette.Page);
-        SetOrUpdateThemeBrush(app, targetVariant, "SkuaSurfaceBrush", palette.Surface);
-        SetOrUpdateThemeBrush(app, targetVariant, "SkuaSurfaceAltBrush", palette.SurfaceAlt);
-        SetOrUpdateThemeBrush(app, targetVariant, "SkuaSurfaceSubtleBrush", palette.SurfaceSubtle);
-        SetOrUpdateThemeBrush(app, targetVariant, "SkuaNavHoverBrush", palette.NavHover);
-        SetOrUpdateThemeBrush(app, targetVariant, "SkuaPressedBrush", palette.Pressed);
-        SetOrUpdateThemeBrush(app, targetVariant, "SkuaSelectionBrush", palette.Selection);
-        SetOrUpdateThemeBrush(app, targetVariant, "SkuaBorderBrush", palette.Border);
-        SetOrUpdateThemeBrush(app, targetVariant, "SkuaBorderStrongBrush", palette.BorderStrong);
-        SetOrUpdateThemeBrush(app, targetVariant, "SkuaWindowBorderBrush", palette.WindowBorder);
-        SetOrUpdateThemeBrush(app, targetVariant, "SkuaTextBrush", palette.Text);
-        SetOrUpdateThemeBrush(app, targetVariant, "SkuaMutedTextBrush", palette.MutedText);
-        SetOrUpdateThemeBrush(app, targetVariant, "SkuaSuccessBrush", palette.Success);
-        SetOrUpdateThemeBrush(app, targetVariant, "SkuaWarningBrush", palette.Warning);
-        SetOrUpdateThemeBrush(app, targetVariant, "SkuaScrollThumbBrush", palette.ScrollThumb);
-        SetOrUpdateThemeBrush(app, targetVariant, "SkuaScrollThumbHoverBrush", palette.ScrollThumbHover);
-        SetOrUpdateThemeBrush(app, targetVariant, "SkuaScrollThumbPressedBrush", palette.ScrollThumbPressed);
+        SetOrUpdateThemeBrush(app, targetVariant, UiTokens.SkuaPageBrush, palette.Page);
+        SetOrUpdateThemeBrush(app, targetVariant, UiTokens.SkuaSurfaceBrush, palette.Surface);
+        SetOrUpdateThemeBrush(app, targetVariant, UiTokens.SkuaSurfaceAltBrush, palette.SurfaceAlt);
+        SetOrUpdateThemeBrush(app, targetVariant, UiTokens.SkuaSurfaceSubtleBrush, palette.SurfaceSubtle);
+        SetOrUpdateThemeBrush(app, targetVariant, UiTokens.SkuaNavHoverBrush, palette.NavHover);
+        SetOrUpdateThemeBrush(app, targetVariant, UiTokens.SkuaPressedBrush, palette.Pressed);
+        SetOrUpdateThemeBrush(app, targetVariant, UiTokens.SkuaSelectionBrush, palette.Selection);
+        SetOrUpdateThemeBrush(app, targetVariant, UiTokens.SkuaBorderBrush, palette.Border);
+        SetOrUpdateThemeBrush(app, targetVariant, UiTokens.SkuaBorderStrongBrush, palette.BorderStrong);
+        SetOrUpdateThemeBrush(app, targetVariant, UiTokens.SkuaWindowBorderBrush, palette.WindowBorder);
+        SetOrUpdateThemeBrush(app, targetVariant, UiTokens.SkuaTextBrush, palette.Text);
+        SetOrUpdateThemeBrush(app, targetVariant, UiTokens.SkuaMutedTextBrush, palette.MutedText);
+        SetOrUpdateThemeBrush(app, targetVariant, UiTokens.SkuaSuccessBrush, palette.Success);
+        SetOrUpdateThemeBrush(app, targetVariant, UiTokens.SkuaWarningBrush, palette.Warning);
+        SetOrUpdateThemeBrush(app, targetVariant, UiTokens.SkuaScrollThumbBrush, palette.ScrollThumb);
+        SetOrUpdateThemeBrush(app, targetVariant, UiTokens.SkuaScrollThumbHoverBrush, palette.ScrollThumbHover);
+        SetOrUpdateThemeBrush(app, targetVariant, UiTokens.SkuaScrollThumbPressedBrush, palette.ScrollThumbPressed);
 
-        SetOrUpdateBrush(app.Resources, "SkuaDangerBrush", palette.Danger);
-        SetOrUpdateBrush(app.Resources, "SkuaDangerHoverBrush", Darken(palette.Danger, 0.12));
-        SetOrUpdateBrush(app.Resources, "SkuaDangerPressedBrush", Darken(palette.Danger, 0.22));
-        SetOrUpdateBrush(app.Resources, "SkuaDangerForegroundBrush", VsCodeThemeLoader.GetContrastForeground(palette.Danger));
-        SetOrUpdateBrush(app.Resources, "SkuaDangerTintBrush", Color.FromArgb(0x1F, palette.Danger.R, palette.Danger.G, palette.Danger.B));
-        SetOrUpdateBrush(app.Resources, "SkuaDangerTintStrongBrush", Color.FromArgb(0x33, palette.Danger.R, palette.Danger.G, palette.Danger.B));
-        SetOrUpdateBrush(app.Resources, "SkuaDangerSoftBorderBrush", Color.FromArgb(0x73, palette.Danger.R, palette.Danger.G, palette.Danger.B));
-        SetOrUpdateBrush(app.Resources, "SkuaSuccessTintBrush", Color.FromArgb(0x1F, palette.Success.R, palette.Success.G, palette.Success.B));
-        SetOrUpdateBrush(app.Resources, "SkuaSuccessTintBorderBrush", Color.FromArgb(0x59, palette.Success.R, palette.Success.G, palette.Success.B));
-        SetOrUpdateBrush(app.Resources, "SkuaWarningTintBrush", Color.FromArgb(0x1F, palette.Warning.R, palette.Warning.G, palette.Warning.B));
-        SetOrUpdateBrush(app.Resources, "SkuaWarningTintBorderBrush", Color.FromArgb(0x59, palette.Warning.R, palette.Warning.G, palette.Warning.B));
+        SetOrUpdateBrush(app.Resources, UiTokens.SkuaDangerBrush, palette.Danger);
+        SetOrUpdateBrush(app.Resources, UiTokens.SkuaDangerHoverBrush, Darken(palette.Danger, 0.12));
+        SetOrUpdateBrush(app.Resources, UiTokens.SkuaDangerPressedBrush, Darken(palette.Danger, 0.22));
+        SetOrUpdateBrush(app.Resources, UiTokens.SkuaDangerForegroundBrush, VsCodeThemeLoader.GetContrastForeground(palette.Danger));
+        SetOrUpdateBrush(app.Resources, UiTokens.SkuaDangerTintBrush, Color.FromArgb(0x1F, palette.Danger.R, palette.Danger.G, palette.Danger.B));
+        SetOrUpdateBrush(app.Resources, UiTokens.SkuaDangerTintStrongBrush, Color.FromArgb(0x33, palette.Danger.R, palette.Danger.G, palette.Danger.B));
+        SetOrUpdateBrush(app.Resources, UiTokens.SkuaDangerSoftBorderBrush, Color.FromArgb(0x73, palette.Danger.R, palette.Danger.G, palette.Danger.B));
+        SetOrUpdateBrush(app.Resources, UiTokens.SkuaSuccessTintBrush, Color.FromArgb(0x1F, palette.Success.R, palette.Success.G, palette.Success.B));
+        SetOrUpdateBrush(app.Resources, UiTokens.SkuaSuccessTintBorderBrush, Color.FromArgb(0x59, palette.Success.R, palette.Success.G, palette.Success.B));
+        SetOrUpdateBrush(app.Resources, UiTokens.SkuaWarningTintBrush, Color.FromArgb(0x1F, palette.Warning.R, palette.Warning.G, palette.Warning.B));
+        SetOrUpdateBrush(app.Resources, UiTokens.SkuaWarningTintBorderBrush, Color.FromArgb(0x59, palette.Warning.R, palette.Warning.G, palette.Warning.B));
     }
 
     private static void SetOrUpdateThemeBrush(Application app, ThemeVariant variant, string key, Color color)
@@ -310,39 +305,39 @@ public static class ThemeResourceApplicator
 
         double titleBarHeight = comfortable ? 35.0 : 30.0;
         IResourceDictionary res = app.Resources;
-        res["UiTitleBarHeight"] = titleBarHeight;
-        res["UiTabBarHeight"] = comfortable ? 35.0 : 25.0;
-        res["UiActivityBarWidth"] = comfortable ? 48.0 : 36.0;
-        res["UiActivityItemSize"] = comfortable ? 40.0 : 30.0;
-        res["UiActivityIconSize"] = comfortable ? 24.0 : 18.0;
-        res["UiControlHeight"] = comfortable ? 32.0 : 28.0;
-        res["UiSmallControlHeight"] = comfortable ? 28.0 : 24.0;
-        res["UiChipHeight"] = comfortable ? 24.0 : 20.0;
-        res["UiMenuItemHeight"] = comfortable ? 28.0 : 26.0;
-        res["UiListItemMinHeight"] = comfortable ? 28.0 : 26.0;
-        res["UiScrollbarSize"] = comfortable ? 8.0 : 6.0;
+        res[UiTokens.UiTitleBarHeight] = titleBarHeight;
+        res[UiTokens.UiTabBarHeight] = comfortable ? 35.0 : 25.0;
+        res[UiTokens.UiActivityBarWidth] = comfortable ? 48.0 : 36.0;
+        res[UiTokens.UiActivityItemSize] = comfortable ? 40.0 : 30.0;
+        res[UiTokens.UiActivityIconSize] = comfortable ? 24.0 : 18.0;
+        res[UiTokens.UiControlHeight] = comfortable ? 32.0 : 28.0;
+        res[UiTokens.UiSmallControlHeight] = comfortable ? 28.0 : 24.0;
+        res[UiTokens.UiChipHeight] = comfortable ? 24.0 : 20.0;
+        res[UiTokens.UiMenuItemHeight] = comfortable ? 28.0 : 26.0;
+        res[UiTokens.UiListItemMinHeight] = comfortable ? 28.0 : 26.0;
+        res[UiTokens.UiScrollbarSize] = comfortable ? 8.0 : 6.0;
 
-        res["UiFontMicro"] = 10.0;
-        res["UiFontSmall"] = comfortable ? 12.0 : 11.0;
-        res["UiFontBody"] = comfortable ? 13.0 : 12.0;
-        res["UiFontHeading"] = 14.0;
-        res["UiFontDisplay"] = 18.0;
+        res[UiTokens.UiFontMicro] = 10.0;
+        res[UiTokens.UiFontSmall] = comfortable ? 12.0 : 11.0;
+        res[UiTokens.UiFontBody] = comfortable ? 13.0 : 12.0;
+        res[UiTokens.UiFontHeading] = 14.0;
+        res[UiTokens.UiFontDisplay] = 18.0;
 
-        res["UiGap2xs"] = comfortable ? 4.0 : 2.0;
-        res["UiGapXs"] = comfortable ? 6.0 : 4.0;
-        res["UiGapSm"] = comfortable ? 8.0 : 6.0;
-        res["UiGapMd"] = comfortable ? 10.0 : 8.0;
-        res["UiGapBase"] = comfortable ? 12.0 : 10.0;
-        res["UiGapLg"] = comfortable ? 16.0 : 12.0;
-        res["UiGapXl"] = comfortable ? 20.0 : 16.0;
+        res[UiTokens.UiGap2xs] = comfortable ? 4.0 : 2.0;
+        res[UiTokens.UiGapXs] = comfortable ? 6.0 : 4.0;
+        res[UiTokens.UiGapSm] = comfortable ? 8.0 : 6.0;
+        res[UiTokens.UiGapMd] = comfortable ? 10.0 : 8.0;
+        res[UiTokens.UiGapBase] = comfortable ? 12.0 : 10.0;
+        res[UiTokens.UiGapLg] = comfortable ? 16.0 : 12.0;
+        res[UiTokens.UiGapXl] = comfortable ? 20.0 : 16.0;
 
-        res["UiPaddingXs"] = comfortable ? new Thickness(6) : new Thickness(4);
-        res["UiPaddingSm"] = comfortable ? new Thickness(8) : new Thickness(6);
-        res["UiCardPadding"] = comfortable ? new Thickness(14) : new Thickness(10);
-        res["UiCardCompactPadding"] = comfortable ? new Thickness(14, 12) : new Thickness(12, 10);
-        res["UiPaddingLg"] = comfortable ? new Thickness(16) : new Thickness(12);
-        res["UiControlPadding"] = comfortable ? new Thickness(12, 0) : new Thickness(10, 0);
-        res["UiButtonPadding"] = comfortable ? new Thickness(12, 0) : new Thickness(8, 0);
+        res[UiTokens.UiPaddingXs] = comfortable ? new Thickness(6) : new Thickness(4);
+        res[UiTokens.UiPaddingSm] = comfortable ? new Thickness(8) : new Thickness(6);
+        res[UiTokens.UiCardPadding] = comfortable ? new Thickness(14) : new Thickness(10);
+        res[UiTokens.UiCardCompactPadding] = comfortable ? new Thickness(14, 12) : new Thickness(12, 10);
+        res[UiTokens.UiPaddingLg] = comfortable ? new Thickness(16) : new Thickness(12);
+        res[UiTokens.UiControlPadding] = comfortable ? new Thickness(12, 0) : new Thickness(10, 0);
+        res[UiTokens.UiButtonPadding] = comfortable ? new Thickness(12, 0) : new Thickness(8, 0);
 
         if (app.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {

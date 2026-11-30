@@ -168,14 +168,7 @@ public abstract class DialogServiceBase : IDialogService
         dialog.MinHeight = 420;
         dialog.CanResize = true;
 
-        double maxScreenHeight = 720;
-        try
-        {
-            var screen = WindowPlacementHelper.GetTargetScreen(dialog);
-            if (screen != null)
-                maxScreenHeight = Math.Max(420, screen.WorkingArea.Height * 0.85);
-        }
-        catch { }
+        double maxScreenHeight = WindowPlacementHelper.GetMaxDialogHeight(dialog, 420);
         dialog.MaxHeight = maxScreenHeight;
         dialog.Height = Math.Min(560, maxScreenHeight);
 
@@ -222,10 +215,7 @@ public abstract class DialogServiceBase : IDialogService
         dialog.SizeToContent = SizeToContent.Manual;
         dialog.CanResize = true;
 
-        double maxScreenHeight = 720;
-        var screen = WindowPlacementHelper.GetTargetScreen(dialog);
-        if (screen != null)
-            maxScreenHeight = Math.Max(160, screen.WorkingArea.Height / screen.Scaling * 0.85);
+        double maxScreenHeight = WindowPlacementHelper.GetMaxDialogHeight(dialog, 160);
         dialog.MinHeight = 160;
         dialog.MaxHeight = maxScreenHeight;
 

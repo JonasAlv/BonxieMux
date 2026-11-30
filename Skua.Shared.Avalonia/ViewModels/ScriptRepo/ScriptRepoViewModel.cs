@@ -1,5 +1,5 @@
+using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
-using CommunityToolkit.Mvvm.DependencyInjection;
 using CommunityToolkit.Mvvm.Input;
 using CommunityToolkit.Mvvm.Messaging;
 using Skua.Core.Interfaces;
@@ -9,10 +9,10 @@ using Skua.Core.Models;
 using Skua.Core.Models.GitHub;
 using Skua.Core.Models.Scripts;
 using Skua.Core.Utils;
+using Skua.Shared.Avalonia.Services.Scripts;
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
-using System.Collections.Specialized;
 using System.IO;
 using System.Linq;
 using System.Threading;
@@ -25,12 +25,19 @@ public partial class ScriptRepoViewModel : BotControlViewModelBase
     public ScriptRepoViewModel(
         IGetScriptsService getScripts,
         IProcessService processService,
-        ICustomScriptService customScripts)
+        ICustomScriptService customScripts,
+        ISettingsService settingsService,
+        IFileDialogService fileDialogService,
+        IDialogService dialogService,
+        IScriptManager? scriptManager = null)
         : base("Search Scripts", 969, 500)
     {
         _getScriptsService = getScripts;
         _processService = processService;
-        _customScripts = customScripts;
+        _fileDialogService = fileDialogService;
+        _dialogService = dialogService;
+        _scriptManager = scriptManager;
+        _catalogIndex = new ScriptCatalogIndex(settingsService, customScripts);
         OpenScriptFolderCommand = new RelayCommand(_processService.OpenVSC);
     }
 
@@ -92,13 +99,16 @@ public partial class ScriptRepoViewModel : BotControlViewModelBase
 
     private readonly IGetScriptsService _getScriptsService;
     private readonly IProcessService _processService;
-    private readonly ICustomScriptService _customScripts;
+    private readonly IFileDialogService _fileDialogService;
+    private readonly IDialogService _dialogService;
+    private readonly IScriptManager? _scriptManager;
+    private readonly ScriptCatalogIndex _catalogIndex;
 
     [ObservableProperty]
     private bool _isManagerMode;
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(ScriptQuantity), nameof(BotScriptQuantity), nameof(PinnedQuantity))]
+    [NotifyPropertyChangedFor(nameof(ScriptQuantity), nameof(PinnedQuantity))]
     private RangedObservableCollection<ScriptInfoViewModel> _scripts = new();
 
     [ObservableProperty]
@@ -150,7 +160,6 @@ public partial class ScriptRepoViewModel : BotControlViewModelBase
     };
 
     public int ScriptQuantity => _scripts.Count;
-    public int BotScriptQuantity => _scripts.Count;
     public int PinnedQuantity => _scripts.Count(s => s.IsPinned);
     public bool ShowStartButton => !IsManagerMode;
     public IRelayCommand OpenScriptFolderCommand { get; }
@@ -266,30 +275,7 @@ public partial class ScriptRepoViewModel : BotControlViewModelBase
     {
         bool byDate = IsSortedByDate;
         bool descending = SortDescending;
-        return (a, b) => CompareScripts(a, b, byDate, descending);
-    }
-
-    private static int CompareScripts(ScriptInfoViewModel a, ScriptInfoViewModel b, bool byDate, bool descending)
-    {
-        if (a.IsPinned != b.IsPinned)
-            return a.IsPinned ? -1 : 1;
-
-        if (byDate)
-        {
-            if (a.HasCreationDate != b.HasCreationDate)
-                return a.HasCreationDate ? -1 : 1;
-
-            int dateCmp = a.HasCreationDate
-                ? a.Info.CreationDate!.Value.ToUniversalTime().CompareTo(b.Info.CreationDate!.Value.ToUniversalTime())
-                : 0;
-            if (dateCmp != 0)
-                return descending ? -dateCmp : dateCmp;
-
-            return string.Compare(a.FileName, b.FileName, StringComparison.OrdinalIgnoreCase);
-        }
-
-        int cmp = string.Compare(a.FileName, b.FileName, StringComparison.OrdinalIgnoreCase);
-        return descending ? -cmp : cmp;
+        return (a, b) => ScriptCatalogIndex.CompareScripts(a, b, byDate, descending);
     }
 
     [RelayCommand]
@@ -300,56 +286,23 @@ public partial class ScriptRepoViewModel : BotControlViewModelBase
             return;
 
         target.IsPinned = !target.IsPinned;
-
-        ISettingsService? settingsService = Ioc.Default.GetService<ISettingsService>();
-        if (settingsService != null)
-        {
-            StringCollection? pinnedList = settingsService.Get<StringCollection>("UserPinnedScripts")
-                                           ?? settingsService.GetShared()?.UserPinnedScripts
-                                           ?? new StringCollection();
-
-            string key = target.ScriptKey;
-            for (int i = pinnedList.Count - 1; i >= 0; i--)
-            {
-                if (string.Equals(pinnedList[i]?.Replace('\\', '/').Trim(), key, StringComparison.OrdinalIgnoreCase))
-                {
-                    pinnedList.RemoveAt(i);
-                }
-            }
-
-            if (target.IsPinned)
-            {
-                pinnedList.Add(key);
-            }
-
-            settingsService.Set("UserPinnedScripts", pinnedList);
-        }
+        _catalogIndex.SetPinned(target.ScriptKey, target.IsPinned);
 
         OnPropertyChanged(nameof(PinnedQuantity));
 
         if (string.Equals(FilterBy, "Pinned", StringComparison.OrdinalIgnoreCase))
-        {
             await RefreshScriptsList();
-        }
         else
-        {
             ApplySort();
-        }
     }
 
     [RelayCommand]
     private async Task AddCustomFolder()
     {
-        IFileDialogService? fileDialog = Ioc.Default.GetService<IFileDialogService>();
-        if (fileDialog == null)
-            return;
-
-        string? folder = await fileDialog.OpenFolderAsync(ClientFileSources.SkuaScriptsDIR);
+        string? folder = await _fileDialogService.OpenFolderAsync(ClientFileSources.SkuaScriptsDIR);
         if (!string.IsNullOrEmpty(folder))
         {
-            ISettingsService? settings = Ioc.Default.GetService<ISettingsService>();
-            settings?.Set("UserCustomScriptsFolder", folder);
-            _customScripts.SetCustomFolder(folder);
+            _catalogIndex.SetCustomFolder(folder);
             FilterBy = "Local";
             await RefreshScriptsList();
         }
@@ -358,35 +311,19 @@ public partial class ScriptRepoViewModel : BotControlViewModelBase
     [RelayCommand]
     private async Task ClearCustomFolder()
     {
-        ISettingsService? settings = Ioc.Default.GetService<ISettingsService>();
-        settings?.Set("UserCustomScriptsFolder", string.Empty);
-        _customScripts.SetCustomFolder(string.Empty);
+        _catalogIndex.SetCustomFolder(string.Empty);
         await RefreshScriptsList();
     }
 
     [RelayCommand]
     private async Task LoadLocalScript()
     {
-        IFileDialogService? fileDialog = Ioc.Default.GetService<IFileDialogService>();
-        if (fileDialog == null)
-            return;
-
-        string? path = fileDialog.OpenFile(ClientFileSources.SkuaScriptsDIR, "Skua Scripts (*.cs)|*.cs");
+        string? path = _fileDialogService.OpenFile(ClientFileSources.SkuaScriptsDIR, "Skua Scripts (*.cs)|*.cs");
         if (!string.IsNullOrEmpty(path))
         {
-            ISettingsService? settings = Ioc.Default.GetService<ISettingsService>();
-            if (settings != null)
-            {
-                StringCollection? list = settings.Get<StringCollection>("UserCustomScriptsList") ?? settings.GetShared()?.UserCustomScriptsList ?? new StringCollection();
-                if (!list.Contains(path))
-                {
-                    list.Add(path);
-                    settings.Set("UserCustomScriptsList", list);
-                    _customScripts.AddCustomFile(path);
-                    FilterBy = "Local";
-                    await RefreshScriptsList();
-                }
-            }
+            _catalogIndex.AddCustomScriptFile(path);
+            FilterBy = "Local";
+            await RefreshScriptsList();
 
             StrongReferenceMessenger.Default.Send<LoadScriptMessage, int>(new(path), (int)MessageChannels.ScriptStatus);
         }
@@ -485,185 +422,13 @@ public partial class ScriptRepoViewModel : BotControlViewModelBase
         IsLoadingScripts = true;
         try
         {
+            string filterBy = FilterBy;
+            bool sortByDate = IsSortedByDate;
             string sortBy = SortBy;
             bool sortDescending = SortDescending;
-            Comparison<ScriptInfoViewModel> sortOrder = CurrentSortOrder();
 
             List<ScriptInfoViewModel> scriptViewModels = await Task.Run(() =>
-            {
-                ISettingsService? settingsService = Ioc.Default.GetService<ISettingsService>();
-                settingsService?.ReloadSettings();
-
-                StringCollection? pinnedList = settingsService?.Get<StringCollection>("UserPinnedScripts")
-                                               ?? settingsService?.GetShared()?.UserPinnedScripts;
-                HashSet<string> pinnedSet = new(
-                    pinnedList?.Cast<string>().Where(s => !string.IsNullOrWhiteSpace(s)).Select(s => s.Replace('\\', '/').Trim()) ?? Enumerable.Empty<string>(),
-                    StringComparer.OrdinalIgnoreCase
-                );
-
-                Dictionary<string, long> existingLocalFiles = new(StringComparer.OrdinalIgnoreCase);
-                try
-                {
-                    if (Directory.Exists(ClientFileSources.SkuaScriptsDIR))
-                    {
-                        foreach (string filePath in Directory.EnumerateFiles(ClientFileSources.SkuaScriptsDIR, "*.cs", SearchOption.AllDirectories))
-                        {
-                            try
-                            {
-                                existingLocalFiles[Path.GetFullPath(filePath)] = new FileInfo(filePath).Length;
-                            }
-                            catch
-                            {
-                                existingLocalFiles[Path.GetFullPath(filePath)] = 0;
-                            }
-                        }
-                    }
-                }
-                catch { }
-
-                List<ScriptInfoViewModel> viewModels = new();
-                string filter = FilterBy;
-                bool isAllFilter = string.Equals(filter, "All", StringComparison.OrdinalIgnoreCase);
-                bool isPinnedFilter = string.Equals(filter, "Pinned", StringComparison.OrdinalIgnoreCase);
-                bool isLocalFilter = string.Equals(filter, "Local", StringComparison.OrdinalIgnoreCase);
-
-                if (!isLocalFilter && _getScriptsService?.Scripts != null)
-                {
-                    foreach (ScriptInfo script in _getScriptsService.Scripts)
-                    {
-                        string repoKey = script.FilePath.Replace('\\', '/').Trim();
-                        bool isPinned = pinnedSet.Contains(repoKey) || pinnedSet.Contains(script.LocalFile.Replace('\\', '/').Trim());
-
-                        if (isPinnedFilter)
-                        {
-                            if (!isPinned) continue;
-                        }
-                        else if (!isAllFilter)
-                        {
-                            bool matches = false;
-                            string[] parts = script.FilePath.Split('/', '\\');
-                            for (int i = 0; i < parts.Length; i++)
-                            {
-                                if (parts[i].StartsWith(filter, StringComparison.OrdinalIgnoreCase))
-                                {
-                                    matches = true;
-                                    break;
-                                }
-                            }
-                            if (!matches) continue;
-                        }
-
-                        if (string.IsNullOrWhiteSpace(script.Name) || script.Name.Equals("null", StringComparison.OrdinalIgnoreCase))
-                            script.Name = !string.IsNullOrWhiteSpace(script.FileName) && !script.FileName.Equals("null", StringComparison.OrdinalIgnoreCase)
-                                ? Path.GetFileNameWithoutExtension(script.FileName)
-                                : Path.GetFileNameWithoutExtension(script.FilePath);
-
-                        if (string.IsNullOrWhiteSpace(script.Description) || script.Description.Equals("null", StringComparison.OrdinalIgnoreCase))
-                            script.Description = "No description provided.";
-
-                        if (script.Tags == null || script.Tags.Length == 0 || (script.Tags.Length == 1 && script.Tags[0] == "null"))
-                            script.Tags = new[] { "no-tags" };
-
-                        string localPath = Path.GetFullPath(script.LocalFile);
-                        bool downloaded = existingLocalFiles.TryGetValue(localPath, out long size) || (existingLocalFiles.Count == 0 && File.Exists(localPath));
-                        int localSize = downloaded ? (int)(size > 0 ? size : (File.Exists(localPath) ? new FileInfo(localPath).Length : 0)) : 0;
-                        script.CachedDownloaded = downloaded;
-                        script.CachedLocalSize = localSize;
-
-                        viewModels.Add(new ScriptInfoViewModel(script, null, false, downloaded, localSize, isPinned));
-                    }
-                }
-
-                if (isAllFilter || isLocalFilter || isPinnedFilter)
-                {
-                    try
-                    {
-                        string? localFolder = settingsService?.Get<string>("UserCustomScriptsFolder");
-                        if (string.IsNullOrWhiteSpace(localFolder))
-                            localFolder = settingsService?.GetShared()?.UserCustomScriptsFolder;
-                        if (string.IsNullOrWhiteSpace(localFolder))
-                            localFolder = settingsService?.GetClient()?.UserCustomScriptsFolder;
-                        if (string.IsNullOrWhiteSpace(localFolder))
-                            localFolder = settingsService?.GetManager()?.UserCustomScriptsFolder;
-                        if (string.IsNullOrWhiteSpace(localFolder) && _customScripts != null)
-                        {
-                            var roots = _customScripts.GetSearchRoots();
-                            if (roots != null && roots.Count > 0)
-                                localFolder = roots[0];
-                        }
-
-                        if (!string.IsNullOrEmpty(localFolder) && Directory.Exists(localFolder))
-                        {
-                            foreach (string filePath in Directory.EnumerateFiles(localFolder, "*.cs", SearchOption.AllDirectories))
-                            {
-                                string customKey = Path.GetFullPath(filePath).Replace('\\', '/').Trim();
-                                bool isPinned = pinnedSet.Contains(customKey);
-                                if (isPinnedFilter && !isPinned) continue;
-
-                                FileInfo file = new(filePath);
-                                ScriptInfo info = new()
-                                {
-                                    Name = Path.GetFileNameWithoutExtension(file.Name),
-                                    FileName = file.Name,
-                                    FilePath = file.FullName,
-                                    Description = "Local Custom Script",
-                                    Tags = new[] { "Local" },
-                                    CreationDate = file.CreationTime,
-                                    Size = (int)file.Length,
-                                    Sha256 = null,
-                                    CachedDownloaded = true,
-                                    CachedLocalSize = (int)file.Length
-                                };
-                                viewModels.Add(new ScriptInfoViewModel(info, file.FullName, isCustom: true, isDownloaded: true, localSize: (int)file.Length, isPinned: isPinned));
-                            }
-                        }
-
-                        StringCollection? scriptList = settingsService?.Get<StringCollection>("UserCustomScriptsList");
-                        if (scriptList == null || scriptList.Count == 0)
-                            scriptList = settingsService?.GetShared()?.UserCustomScriptsList;
-                        if (scriptList == null || scriptList.Count == 0)
-                            scriptList = settingsService?.GetClient()?.UserCustomScriptsList;
-                        if (scriptList == null || scriptList.Count == 0)
-                            scriptList = settingsService?.GetManager()?.UserCustomScriptsList;
-
-                        if (scriptList != null && scriptList.Count > 0)
-                        {
-                            HashSet<string> seenPaths = new(viewModels.Select(v => v.LocalFile), StringComparer.OrdinalIgnoreCase);
-                            foreach (string? filePath in scriptList)
-                            {
-                                if (string.IsNullOrEmpty(filePath) || !File.Exists(filePath)) continue;
-                                if (seenPaths.Contains(filePath)) continue;
-
-                                string singleKey = filePath.Replace('\\', '/').Trim();
-                                bool isPinned = pinnedSet.Contains(singleKey);
-                                if (isPinnedFilter && !isPinned) continue;
-
-                                FileInfo file = new(filePath);
-                                ScriptInfo info = new()
-                                {
-                                    Name = Path.GetFileNameWithoutExtension(file.Name),
-                                    FileName = file.Name,
-                                    FilePath = file.FullName,
-                                    Description = "Local Single Script",
-                                    Tags = new[] { "Local", "Single" },
-                                    CreationDate = file.CreationTime,
-                                    Size = (int)file.Length,
-                                    Sha256 = null,
-                                    CachedDownloaded = true,
-                                    CachedLocalSize = (int)file.Length
-                                };
-                                seenPaths.Add(filePath);
-                                viewModels.Add(new ScriptInfoViewModel(info, filePath, isCustom: true, isDownloaded: true, localSize: (int)file.Length, isPinned: isPinned));
-                            }
-                        }
-                    }
-                    catch { }
-                }
-
-                viewModels.Sort(sortOrder);
-
-                return viewModels;
-            });
+                _catalogIndex.BuildCatalog(_getScriptsService?.Scripts, filterBy, sortByDate, sortDescending));
 
             if (sortBy != SortBy || sortDescending != SortDescending)
                 scriptViewModels.Sort(CurrentSortOrder());
@@ -673,7 +438,6 @@ public partial class ScriptRepoViewModel : BotControlViewModelBase
             ApplySearchFilter();
             OnPropertyChanged(nameof(Scripts));
             OnPropertyChanged(nameof(ScriptQuantity));
-            OnPropertyChanged(nameof(BotScriptQuantity));
             OnPropertyChanged(nameof(PinnedQuantity));
             if (_updateDatesCts == null || _updateDatesCts.IsCancellationRequested)
                 IsBusy = false;
@@ -702,9 +466,8 @@ public partial class ScriptRepoViewModel : BotControlViewModelBase
 
     private void OnScriptStarted()
     {
-        IScriptManager? manager = Ioc.Default.GetService<IScriptManager>();
-        string? path = manager?.LoadedScript;
-        if (manager is null || !manager.ScriptRunning || string.IsNullOrEmpty(path))
+        string? path = _scriptManager?.LoadedScript;
+        if (_scriptManager is null || !_scriptManager.ScriptRunning || string.IsNullOrEmpty(path))
             return;
 
         string fullPath = Path.GetFullPath(path);
@@ -717,12 +480,15 @@ public partial class ScriptRepoViewModel : BotControlViewModelBase
     public void ProgressHandler(string message)
     {
         int id = Interlocked.Increment(ref _messageId);
-        ProgressReportMessage = message;
+        Dispatcher.UIThread.Post(() => ProgressReportMessage = message);
         _ = Task.Delay(3000).ContinueWith(_ =>
         {
-            if (Volatile.Read(ref _messageId) == id && ProgressReportMessage == message)
-                ProgressReportMessage = string.Empty;
-        });
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (Volatile.Read(ref _messageId) == id && ProgressReportMessage == message)
+                    ProgressReportMessage = string.Empty;
+            });
+        }, TaskScheduler.Default);
     }
 
     [RelayCommand]
@@ -736,11 +502,9 @@ public partial class ScriptRepoViewModel : BotControlViewModelBase
 
         if (target.Info.Tags.Contains("Local"))
         {
-            IDialogService? dialogService = Ioc.Default.GetService<IDialogService>();
-
             if (target.Info.Tags.Contains("Single"))
             {
-                DialogResult? result = dialogService?.ShowMessageBox(
+                DialogResult? result = _dialogService.ShowMessageBox(
                     $"Do you want to permanently delete {target.FileName} from your computer, or just remove it from the Custom Scripts list?",
                     "Remove Custom Script", "Cancel", "Remove from List", "Delete File");
 
@@ -751,28 +515,18 @@ public partial class ScriptRepoViewModel : BotControlViewModelBase
                 }
 
                 if (result.Text == "Delete File")
-                {
                     await _getScriptsService.DeleteScriptAsync(target.Info);
-                }
 
-                ISettingsService? settings = Ioc.Default.GetService<ISettingsService>();
-                StringCollection? list = settings?.Get<StringCollection>("UserCustomScriptsList");
-                if (list != null && list.Contains(target.Info.FilePath))
-                {
-                    list.Remove(target.Info.FilePath);
-                    settings?.Set("UserCustomScriptsList", list);
-                }
+                _catalogIndex.RemoveCustomScriptFile(target.Info.FilePath);
             }
             else
             {
-                DialogResult? result = dialogService?.ShowMessageBox(
+                DialogResult? result = _dialogService.ShowMessageBox(
                     $"This script is inside your Custom Scripts Folder.\r\nDo you want to permanently delete {target.FileName} from your computer?",
                     "Delete Local Script", "No", "Yes");
 
                 if (result != null && result.Text == "Yes")
-                {
                     await _getScriptsService.DeleteScriptAsync(target.Info);
-                }
                 else
                 {
                     IsBusy = false;
@@ -786,18 +540,14 @@ public partial class ScriptRepoViewModel : BotControlViewModelBase
             return;
         }
 
-        IDialogService? repoDialog = Ioc.Default.GetService<IDialogService>();
-        if (repoDialog != null)
-        {
-            DialogResult? result = repoDialog.ShowMessageBox(
-                $"Are you sure you want to delete {target.FileName} from your downloaded scripts?",
-                "Delete Script", "No", "Yes");
+        DialogResult? repoResult = _dialogService.ShowMessageBox(
+            $"Are you sure you want to delete {target.FileName} from your downloaded scripts?",
+            "Delete Script", "No", "Yes");
 
-            if (result == null || result.Text != "Yes")
-            {
-                IsBusy = false;
-                return;
-            }
+        if (repoResult == null || repoResult.Text != "Yes")
+        {
+            IsBusy = false;
+            return;
         }
 
         ProgressReportMessage = $"Deleting {target.FileName}.";
@@ -808,7 +558,6 @@ public partial class ScriptRepoViewModel : BotControlViewModelBase
         target.Info.CachedDownloaded = false;
         target.Info.CachedLocalSize = 0;
         OnPropertyChanged(nameof(ScriptQuantity));
-        OnPropertyChanged(nameof(BotScriptQuantity));
         await UpdateCountsAsync();
         IsBusy = false;
     }
@@ -842,7 +591,6 @@ public partial class ScriptRepoViewModel : BotControlViewModelBase
             IsBusy = false;
         }
         OnPropertyChanged(nameof(ScriptQuantity));
-        OnPropertyChanged(nameof(BotScriptQuantity));
         await UpdateCountsAsync();
     }
 
@@ -960,17 +708,7 @@ public partial class ScriptRepoViewModel : BotControlViewModelBase
     }
 
     private List<ScriptInfoViewModel> FindMatches(string? text, string scope)
-    {
-        string query = (text ?? string.Empty).Trim();
-        if (query.Length == 0)
-            return _scripts.ToList();
-
-        return _scripts.Select(s => (Script: s, Rank: s.SearchRank(query, scope)))
-            .Where(m => m.Rank.HasValue)
-            .OrderBy(m => m.Rank)
-            .Select(m => m.Script)
-            .ToList();
-    }
+        => ScriptCatalogIndex.FilterMatches(_scripts, text, scope);
 
     private void ApplySearchFilter()
     {

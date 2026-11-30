@@ -67,6 +67,10 @@ public partial class DisplayOptionItemViewModelBase : ObservableObject
 
     public string? ActionText { get; init; }
 
+    public int? MinValue { get; init; }
+
+    public int? MaxValue { get; init; }
+
     [ObservableProperty]
     private object? _value;
 

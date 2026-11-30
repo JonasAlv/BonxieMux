@@ -37,22 +37,31 @@ internal class SkuaManager
 
     internal static ManagerOptionsViewModel CreateOptionsViewModel(IServiceProvider s)
     {
+        ISettingsService settings = s.GetRequiredService<ISettingsService>();
         List<DisplayOptionItemViewModelBase> options = new()
         {
             new CommandOptionItemViewModel<int>("High Latency Threshold", "Servers at or above this ping are marked high latency in the Manager server list (default: 200 ms).", "ServerLatencyThresholdMs", "ms", new RelayCommand<string>(value =>
             {
                 if (!int.TryParse(value, out int result) || result < 50 || result > 2000)
                     return;
-                Ioc.Default.GetRequiredService<ISettingsService>().Set("ServerLatencyThresholdMs", result);
-            }), s.GetRequiredService<ISettingsService>().Get<int>("ServerLatencyThresholdMs", 200)),
+                settings.Set("ServerLatencyThresholdMs", result);
+            }), settings.Get<int>("ServerLatencyThresholdMs", 200))
+            {
+                MinValue = 50,
+                MaxValue = 2000
+            },
             new CommandOptionItemViewModel<int>("Approaching Latency Threshold", "The warning indicator starts at this percentage of the high-latency threshold (default: 75%).", "ServerLatencyNearThresholdPercent", "%", new RelayCommand<string>(value =>
             {
                 if (!int.TryParse(value, out int result) || result < 50 || result > 95)
                     return;
-                Ioc.Default.GetRequiredService<ISettingsService>().Set("ServerLatencyNearThresholdPercent", result);
-            }), s.GetRequiredService<ISettingsService>().Get<int>("ServerLatencyNearThresholdPercent", 75))
+                settings.Set("ServerLatencyNearThresholdPercent", result);
+            }), settings.Get<int>("ServerLatencyNearThresholdPercent", 75))
+            {
+                MinValue = 50,
+                MaxValue = 95
+            }
         };
 
-        return new(options, s.GetRequiredService<ISettingsService>(), s.GetRequiredService<IFileDialogService>());
+        return new(options, settings, s.GetRequiredService<IFileDialogService>());
     }
 }
