@@ -79,20 +79,7 @@ public partial class MainWindow : Window
 
     public static void RequestDockToHost()
     {
-        Task.Run(async () =>
-        {
-            try
-            {
-                using var client = new System.IO.Pipes.NamedPipeClientStream(".", App.HostPipeName, System.IO.Pipes.PipeDirection.Out);
-                await client.ConnectAsync(500);
-                using var writer = new System.IO.StreamWriter(client) { AutoFlush = true };
-                await writer.WriteLineAsync($"DOCK|{Environment.ProcessId}");
-            }
-            catch (Exception ex)
-            {
-                Trace.WriteLine($"Failed to send dock request: {ex.Message}");
-            }
-        });
+        HostChildBus.SendToHost(App.HostPipeName, new DockRequestMessage(Environment.ProcessId));
     }
 
     private bool _gameOnly;
@@ -251,7 +238,7 @@ public partial class MainWindow : Window
                         if (prop is not null)
                         {
                             string valStr = Convert.ToString(prop.GetValue(_options), System.Globalization.CultureInfo.InvariantCulture) ?? string.Empty;
-                            SendPipeToHost($"GLOBAL_OPT|{e.PropertyName}|{valStr}");
+                            HostChildBus.SendToHost(App.HostPipeName, new GlobalOptionMessage(e.PropertyName!, valStr));
                         }
                     }
                     catch { }
@@ -377,7 +364,8 @@ public partial class MainWindow : Window
             HandleHostCommand,
             (msg, wp, lp) => HandleIpcMessage(msg, wp, lp),
             action => Dispatcher.UIThread.Post(action),
-            _ipcCancelCts.Token);
+            _ipcCancelCts.Token,
+            HandleBusMessage);
 
         _ = Task.Run(() => RunBackgroundTabSyncLoopAsync(_ipcCancelCts.Token));
         _ = Task.Run(() => RunOptionCommandLoopAsync(_ipcCancelCts.Token));

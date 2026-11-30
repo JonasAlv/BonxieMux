@@ -182,6 +182,15 @@ public partial class TabbedHostWindow : Window
         }
     }
 
+    private void PostChildBusMessage(IntPtr hWnd, HostToChildMessage message)
+    {
+        var tab = _tabs.Values.FirstOrDefault(t => t.ChildHwnd == hWnd);
+        if (tab?.Process != null && !tab.Process.HasExited)
+        {
+            TabIpc.SendBusMessage(tab.Process.Id, message);
+        }
+    }
+
     private void PlatformReparentChild(IntPtr childHwnd)
     {
         EnsureHostLayout();
@@ -324,15 +333,22 @@ public partial class TabbedHostWindow : Window
         try
         {
             IScriptOption options = Ioc.Default.GetRequiredService<IScriptOption>();
-            if (options.AutoHeadless)
-            {
-                bool isWindowFocused = IsActive && WindowState != WindowState.Minimized && IsVisible;
-                bool isFocusedGridTile = isWindowFocused && isGrid;
-                bool isFocusedTab = isWindowFocused && (isGrid ? childHwnd == HotKeys.ActiveChildHwnd : isShownTile);
-                bool excluded = (options.AutoHeadlessExcludeFocused && isFocusedTab)
-                    || (options.AutoHeadlessExcludeGridView && isFocusedGridTile);
-                auto = !excluded;
-            }
+            bool isWindowVisible = WindowState != WindowState.Minimized && IsVisible;
+            Skua.Core.Services.TabVisibilityMode mode = isGrid
+                ? (childHwnd == HotKeys.ActiveChildHwnd
+                    ? Skua.Core.Services.TabVisibilityMode.GridActive
+                    : Skua.Core.Services.TabVisibilityMode.GridInactive)
+                : (isShownTile
+                    ? Skua.Core.Services.TabVisibilityMode.DockedActive
+                    : Skua.Core.Services.TabVisibilityMode.DockedBackground);
+
+            var ctx = new Skua.Core.Services.TabPresentationContext(
+                mode,
+                IsStandaloneOrDetached: _detachedWindows.ContainsKey(childHwnd),
+                IsWindowVisible: isWindowVisible,
+                IsWindowFocused: IsActive && isWindowVisible,
+                ManualHeadless: manual);
+            auto = Skua.Core.Services.TabPresentationPolicy.Evaluate(ctx, options).AutoHeadless;
         }
         catch { }
         _autoHeadlessStates[childHwnd] = auto;

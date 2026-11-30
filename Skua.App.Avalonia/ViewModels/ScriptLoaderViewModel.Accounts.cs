@@ -172,15 +172,16 @@ public partial class ScriptLoaderViewModel
             _dialogService.ShowMessageBox($"No script is loaded on {_selectedAccount.Name}. Load one first.", "Scripts");
             return;
         }
-        Skua.Backend.Ipc.TabIpc.SendMessage(_selectedAccount.ProcessId, Skua.Backend.Ipc.SkuaIpcMessages.SetOption, new IntPtr(99), new IntPtr(_remoteRunning ? 0 : 1));
+        Skua.Backend.Ipc.TabIpc.SendBusMessage(
+            _selectedAccount.ProcessId,
+            new Skua.Backend.Ipc.SetHostOptionMessage(Skua.Backend.Ipc.HostOptionKind.ToggleScriptRun, !_remoteRunning));
         _remoteRunning = !_remoteRunning;
         RaiseShown();
     }
 
     private void SendLoadToAccount(string path)
     {
-        File.WriteAllText(Path.Combine(Skua.Core.Models.ClientFileSources.TabsDIR, "skua_global_script.txt"), path);
-        Skua.Backend.Ipc.TabIpc.SendMessage(_selectedAccount.ProcessId, Skua.Backend.Ipc.SkuaIpcMessages.LoadScript, IntPtr.Zero, IntPtr.Zero);
+        Skua.Backend.Ipc.TabIpc.SendBusMessage(_selectedAccount.ProcessId, new Skua.Backend.Ipc.LoadScriptBusMessage(path));
         _remoteScriptPath = path;
         RaiseShown();
     }

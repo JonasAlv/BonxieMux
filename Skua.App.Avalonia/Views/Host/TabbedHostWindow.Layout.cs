@@ -374,29 +374,30 @@ public partial class TabbedHostWindow
         var options = sender as IScriptOption;
         if (options == null) return;
         
-        int optionId = -1;
+        HostOptionKind? optionKind = null;
         bool val = false;
         
         switch (e.PropertyName)
         {
-            case "LagKiller": optionId = 1; val = options.LagKiller; break;
-            case "HeadlessMode": optionId = 2; val = options.HeadlessMode; break;
-            case "HidePlayers": optionId = 3; val = options.HidePlayers; break;
-            case "DisableFX": optionId = 4; val = options.DisableFX; break;
-            case "InfiniteRange": optionId = 5; val = options.InfiniteRange; break;
+            case "LagKiller": optionKind = HostOptionKind.LagKiller; val = options.LagKiller; break;
+            case "HeadlessMode": optionKind = HostOptionKind.HeadlessMode; val = options.HeadlessMode; break;
+            case "HidePlayers": optionKind = HostOptionKind.HidePlayers; val = options.HidePlayers; break;
+            case "DisableFX": optionKind = HostOptionKind.DisableFX; val = options.DisableFX; break;
+            case "InfiniteRange": optionKind = HostOptionKind.InfiniteRange; val = options.InfiniteRange; break;
             case "StreamerMode":
-                optionId = 9;
+                optionKind = HostOptionKind.StreamerMode;
                 val = options.StreamerMode;
                 Dispatcher.UIThread.Post(RefreshAllTabTitles);
                 break;
-            case "AggroMonsters": optionId = 10; val = options.AggroMonsters; break;
+            case "AggroMonsters": optionKind = HostOptionKind.AggroMonsters; val = options.AggroMonsters; break;
         }
         
-        if (optionId != -1)
+        if (optionKind.HasValue)
         {
+            var optMsg = new SetHostOptionMessage(optionKind.Value, val);
             foreach (var info in _tabs.Values)
                 if (info.ChildHwnd != IntPtr.Zero)
-                    PostChildMessage(info.ChildHwnd, SkuaIpcMessages.SetOption, new IntPtr(optionId), new IntPtr(val ? 1 : 0));
+                    PostChildBusMessage(info.ChildHwnd, optMsg);
         }
     }
 
@@ -540,10 +541,10 @@ public partial class TabbedHostWindow
                     if (info.ChildHwnd != IntPtr.Zero && !info.IsDetached)
                     {
                         PlatformHideChild(info.ChildHwnd);
-                        if (!info.IsLoaded || info.LastVisibility != 4)
+                        if (!info.IsLoaded || info.LastVisibility != Skua.Core.Services.TabVisibilityMode.HostMinimized)
                         {
-                            info.LastVisibility = 4;
-                            PostChildMessage(info.ChildHwnd, SkuaIpcMessages.Visibility, new IntPtr(4), IntPtr.Zero);
+                            info.LastVisibility = Skua.Core.Services.TabVisibilityMode.HostMinimized;
+                            PostChildMessage(info.ChildHwnd, SkuaIpcMessages.Visibility, new IntPtr((int)Skua.Core.Services.TabVisibilityMode.HostMinimized), IntPtr.Zero);
                         }
                     }
                 }
@@ -758,20 +759,25 @@ public partial class TabbedHostWindow
         for (int i = 0; i < activeWindows.Count; i++)
         {
             TabInfo info = activeWindows[i];
-            int visibility;
+            Skua.Core.Services.TabVisibilityMode visibility;
             if (_isGridViewEnabled)
             {
                 bool isSelectedTile = i == selectedGridIndex;
-                visibility = isSelectedTile ? 2 : 3;
+                visibility = isSelectedTile
+                    ? Skua.Core.Services.TabVisibilityMode.GridActive
+                    : Skua.Core.Services.TabVisibilityMode.GridInactive;
             }
             else
             {
-                visibility = selectedTab != null && _tabs.TryGetValue(selectedTab, out TabInfo? activeInfo) && ReferenceEquals(info, activeInfo) ? 0 : 1;
+                bool isActive = selectedTab != null && _tabs.TryGetValue(selectedTab, out TabInfo? activeInfo) && ReferenceEquals(info, activeInfo);
+                visibility = isActive
+                    ? Skua.Core.Services.TabVisibilityMode.DockedActive
+                    : Skua.Core.Services.TabVisibilityMode.DockedBackground;
             }
             if (!info.IsLoaded || info.LastVisibility != visibility)
             {
                 info.LastVisibility = visibility;
-                PostChildMessage(info.ChildHwnd, SkuaIpcMessages.Visibility, new IntPtr(visibility), IntPtr.Zero);
+                PostChildMessage(info.ChildHwnd, SkuaIpcMessages.Visibility, new IntPtr((int)visibility), IntPtr.Zero);
             }
         }
     }

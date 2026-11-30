@@ -34,45 +34,6 @@ public class FlashUtil : IFlashUtil, IRestartableGamePlayer
     /// </summary>
     public static Action<Action> UiPost { get; set; } = static action => action();
     private static readonly TimeSpan CallTimeout = TimeSpan.FromSeconds(10);
-    private static readonly long ShortReadCacheTtlTicks = (long)(Stopwatch.Frequency * 0.025);
-    private static readonly long StaticReadCacheTtlTicks = (long)(Stopwatch.Frequency * 0.250);
-
-    private static readonly HashSet<string> ShortReadCacheFunctions = new(StringComparer.Ordinal)
-    {
-        "isNull",
-        "isTrue",
-        "isLoggedIn",
-        "getGameObject",
-        "getGameObjectKey",
-        "getTargetMonster",
-        "availableMonsters",
-        "getMonsters",
-        "getSubjectAuras",
-        "GetAuraSnapshots",
-        "GetAuraRuleStacks",
-        "HasAnyActiveAura",
-        "getAvatar",
-        "hasInventoryCategories",
-        "inventoryBagUsedSlots",
-        "inventoryMiscSlots",
-        "inventoryMiscUsedSlots"
-    };
-
-    private static readonly HashSet<string> StaticReadCacheFunctions = new(StringComparer.Ordinal)
-    {
-        "getGameObjectS",
-        "gender"
-    };
-
-    private static readonly string[] VolatileReadPathMarkers =
-    [
-        "mcConnDetail",
-        "mcLogin",
-        "ui.mcPopup",
-        "world.mapLoadInProgress",
-        "artLoaded",
-        "isKicked"
-    ];
 
     private sealed class PendingCall
     {
@@ -88,24 +49,20 @@ public class FlashUtil : IFlashUtil, IRestartableGamePlayer
         }
     }
 
-    private readonly record struct ReadCacheKey(string Function, string Arg0, string Arg1);
-    private readonly record struct CachedReadValue(long Epoch, long ExpiresTimestamp, string? RawResult);
-
     private readonly IMessenger _messenger;
     private readonly Lazy<IScriptManager> _lazyManager;
     private readonly ILogService? _logger;
     private readonly ConcurrentDictionary<int, PendingCall> _pending = new();
     private readonly ConcurrentBag<PendingCall> _pendingPool = new();
-    private readonly ConcurrentDictionary<ReadCacheKey, CachedReadValue> _readCache = new();
+    private readonly FlashReadCache _readCache = new();
+    private readonly MugetsuTelemetryTracker _telemetry = new();
     private readonly ArrayBufferWriter<byte> _sendBuffer = new(512);
     private readonly object _sendLock = new();
     private readonly object _playerLock = new();
-    private readonly object _telemetryLock = new();
     private Socket? _unixListener;
     private string? _unixSocketPath;
     private Process? _player;
     private int _acceptedPlayerPid;
-    private MugetsuPerfSnapshot? _telemetry;
     private NetworkStream? _bridgeStream;
     private byte[]? _lastVisiblePayloadBytes;
     private byte[]? _lastMutedPayloadBytes;
@@ -113,7 +70,6 @@ public class FlashUtil : IFlashUtil, IRestartableGamePlayer
     private byte[]? _pendingFreeMemoryPayloadBytes;
     private volatile bool _deferHiddenUntilLoaded;
     private readonly Dictionary<string, byte[]> _lastMugetsuSettings = new(StringComparer.Ordinal);
-    private long _cacheEpoch;
     private int _nextId;
     private readonly BridgeStats _stats = new();
 
@@ -583,11 +539,10 @@ public class FlashUtil : IFlashUtil, IRestartableGamePlayer
         catch { }
     }
 
-    private void InvalidateReadCache() => Interlocked.Increment(ref _cacheEpoch);
+    private void InvalidateReadCache() => _readCache.Invalidate();
 
     private void FailPending()
     {
-        InvalidateReadCache();
         _readCache.Clear();
         foreach (int id in _pending.Keys)
         {
@@ -659,72 +614,6 @@ public class FlashUtil : IFlashUtil, IRestartableGamePlayer
         }
     }
 
-    private static bool TryGetReadCacheKey(string function, object[] args, out ReadCacheKey key, out long ttlTicks)
-    {
-        ttlTicks = 0;
-        if (StaticReadCacheFunctions.Contains(function))
-            ttlTicks = StaticReadCacheTtlTicks;
-        else if (ShortReadCacheFunctions.Contains(function))
-            ttlTicks = ShortReadCacheTtlTicks;
-        else
-        {
-            key = default;
-            return false;
-        }
-
-        if (args.Length > 2)
-        {
-            key = default;
-            return false;
-        }
-
-        string arg0 = string.Empty;
-        string arg1 = string.Empty;
-        if (args.Length >= 1)
-        {
-            if (!TryFormatCacheArg(args[0], out arg0))
-            {
-                key = default;
-                return false;
-            }
-            for (int i = 0; i < VolatileReadPathMarkers.Length; i++)
-            {
-                if (arg0.Contains(VolatileReadPathMarkers[i], StringComparison.Ordinal))
-                {
-                    key = default;
-                    return false;
-                }
-            }
-        }
-        if (args.Length == 2 && !TryFormatCacheArg(args[1], out arg1))
-        {
-            key = default;
-            return false;
-        }
-
-        key = new ReadCacheKey(function, arg0, arg1);
-        return true;
-    }
-
-    private static bool TryFormatCacheArg(object? arg, out string formatted)
-    {
-        switch (arg)
-        {
-            case string s:
-                formatted = s;
-                return true;
-            case int i:
-                formatted = i.ToString(CultureInfo.InvariantCulture);
-                return true;
-            case bool b:
-                formatted = b ? "1" : "0";
-                return true;
-            default:
-                formatted = string.Empty;
-                return false;
-        }
-    }
-
     private PendingCall RentPendingCall()
     {
         if (_pendingPool.TryTake(out PendingCall? pending))
@@ -757,25 +646,22 @@ public class FlashUtil : IFlashUtil, IRestartableGamePlayer
             return false;
 
         long startTimestamp = Stopwatch.GetTimestamp();
-        bool cacheable = TryGetReadCacheKey(function, args, out ReadCacheKey cacheKey, out long cacheTtlTicks);
+        bool cacheable = FlashReadCache.TryGetKey(function, args, out FlashReadCacheKey cacheKey, out long cacheTtlTicks);
         if (cacheable)
         {
-            long curEpoch = Volatile.Read(ref _cacheEpoch);
-            if (_readCache.TryGetValue(cacheKey, out CachedReadValue cached) &&
-                cached.Epoch == curEpoch &&
-                startTimestamp < cached.ExpiresTimestamp)
+            if (_readCache.TryGet(cacheKey, startTimestamp, out string? cachedRaw))
             {
                 if (_stats.Enabled)
                 {
                     string statKey = function.StartsWith("getGameObject", StringComparison.Ordinal) && args.Length > 0 && args[0] is string path
                         ? $"{function} {path}"
                         : function;
-                    _stats.RecordCall(statKey, startTimestamp, cached.RawResult?.Length ?? 0);
+                    _stats.RecordCall(statKey, startTimestamp, cachedRaw?.Length ?? 0);
                 }
 
                 try
                 {
-                    value = cached.RawResult is null ? default : Convert.ChangeType(cached.RawResult, type, CultureInfo.InvariantCulture);
+                    value = cachedRaw is null ? default : Convert.ChangeType(cachedRaw, type, CultureInfo.InvariantCulture);
                     return true;
                 }
                 catch when (!throwOnTimeout)
@@ -790,7 +676,7 @@ public class FlashUtil : IFlashUtil, IRestartableGamePlayer
             InvalidateReadCache();
         }
 
-        long callEpoch = cacheable ? Volatile.Read(ref _cacheEpoch) : 0;
+        long callEpoch = cacheable ? _readCache.CurrentEpoch : 0;
         int id = Interlocked.Increment(ref _nextId);
         PendingCall pending = RentPendingCall();
         _pending[id] = pending;
@@ -855,11 +741,9 @@ public class FlashUtil : IFlashUtil, IRestartableGamePlayer
         {
             InvalidateReadCache();
         }
-        else if (Volatile.Read(ref _cacheEpoch) == callEpoch)
+        else
         {
-            if (_readCache.Count > 256)
-                _readCache.Clear();
-            _readCache[cacheKey] = new CachedReadValue(callEpoch, Stopwatch.GetTimestamp() + cacheTtlTicks, result);
+            _readCache.StoreIfEpochMatches(cacheKey, callEpoch, cacheTtlTicks, result);
         }
 
         if (_stats.Enabled)
@@ -992,44 +876,12 @@ public class FlashUtil : IFlashUtil, IRestartableGamePlayer
         return new FlashObject<T>(Call<int>("lnkCreate", path), this);
     }
 
-    private static readonly Regex AnsiEscapeRegex = new(@"\x1B\[[0-9;]*[A-Za-z]", RegexOptions.Compiled);
-    private static readonly Regex BackendRegex = new(@"Using (?:preferred|fallback) backend (.+)", RegexOptions.Compiled);
-    private static readonly Regex GraphicsApiRegex = new(@"Using graphics API (\S+) on (.+?) \(type:\s*([^)]+)\)", RegexOptions.Compiled);
-    private static readonly Regex SurfaceFormatRegex = new(@"Using surface format (.+)", RegexOptions.Compiled);
-    private static readonly Regex InterpToggleRegex = new(@"Frame interpolation turned (on|off)", RegexOptions.Compiled);
-    private static readonly Regex MonitorHzRegex = new(@"monitor refreshes at ([0-9.]+)\s*Hz", RegexOptions.Compiled);
-    private static readonly Regex PerfSummaryRegex = new(
-        @"game fps ([0-9.]+), drawn ([0-9.]+), presented ([0-9.]+) \| frame avg ([0-9.]+)ms max ([0-9.]+)ms \| worst gap ([0-9.]+)ms, hitches ([0-9]+) \| render avg ([0-9.]+)ms max ([0-9.]+)ms",
-        RegexOptions.Compiled);
-    private static readonly Regex PerDrawnRegex = new(@"per drawn frame:\s*(.+)", RegexOptions.Compiled);
-    private static readonly Regex RenderBreakdownRegex = new(@"render time per drawn frame \(ms\):\s*(.+)", RegexOptions.Compiled);
-    private static readonly Regex InterpInlineRegex = new(@";\s*interpolation\s+(.+)$", RegexOptions.Compiled);
-    private static readonly Regex InterpReplayRegex = new(@"interpolation replay:\s*(.+)", RegexOptions.Compiled);
-    private static readonly Regex ObjectsRegex = new(@"^objects:\s*(.+)", RegexOptions.Compiled);
-    private static readonly Regex MemoryRegex = new(@"^memory:\s*(.+)", RegexOptions.Compiled);
-    private static readonly Regex MemNumbersRegex = new(@"process commit ([0-9]+) MB,\s*rust heap ([0-9]+) MB", RegexOptions.Compiled);
-    private static readonly Regex SlowFrameRegex = new(@"slow frame\b(.*)", RegexOptions.Compiled);
-    private static readonly Regex SlowRenderRegex = new(@"slow render\b(.*)", RegexOptions.Compiled);
-
-    private static string GetMugetsuPerfPath(int childPid) =>
-        Path.Combine(Directory.Exists("/dev/shm") ? "/dev/shm" : Path.GetTempPath(), $"skua-mugetsu-perf-{childPid}.json");
-
     private void StartMugetsuTelemetryReader(Process proc, string transportMode)
     {
         int mugetsuPid = 0;
         try { mugetsuPid = proc.Id; } catch { }
 
-        lock (_telemetryLock)
-        {
-            _telemetry = new MugetsuPerfSnapshot
-            {
-                ChildPid = Environment.ProcessId,
-                MugetsuPid = mugetsuPid,
-                TransportMode = transportMode,
-                StartedAtUtc = DateTime.UtcNow
-            };
-            WriteMugetsuTelemetrySnapshotLocked();
-        }
+        _telemetry.Start(mugetsuPid, transportMode);
 
         _ = Task.Run(() => PumpMugetsuStreamAsync(proc.StandardOutput, Console.Out));
         _ = Task.Run(() => PumpMugetsuStreamAsync(proc.StandardError, Console.Error));
@@ -1043,7 +895,7 @@ public class FlashUtil : IFlashUtil, IRestartableGamePlayer
             {
                 try { echo.WriteLine(line); } catch { }
                 _logger?.MugetsuLog(line);
-                ParseMugetsuLogLine(line);
+                _telemetry.ProcessLogLine(line);
             }
         }
         catch (ObjectDisposedException) { }
@@ -1051,211 +903,7 @@ public class FlashUtil : IFlashUtil, IRestartableGamePlayer
         catch (IOException) { }
     }
 
-    private void ParseMugetsuLogLine(string rawLine)
-    {
-        string clean = AnsiEscapeRegex.Replace(rawLine, string.Empty).Trim();
-        if (string.IsNullOrEmpty(clean))
-            return;
-
-        lock (_telemetryLock)
-        {
-            MugetsuPerfSnapshot? snap = _telemetry;
-            if (snap == null)
-                return;
-
-            bool dirty = false;
-            Match m;
-
-            if ((m = BackendRegex.Match(clean)).Success)
-            {
-                snap.PreferredBackend = m.Groups[1].Value.Trim();
-                dirty = true;
-            }
-            if ((m = GraphicsApiRegex.Match(clean)).Success)
-            {
-                string api = m.Groups[1].Value.Trim();
-                snap.GraphicsApi = api.Equals("gl", StringComparison.OrdinalIgnoreCase)
-                    ? "OpenGL"
-                    : api.Equals("vulkan", StringComparison.OrdinalIgnoreCase)
-                        ? "Vulkan"
-                        : api;
-                snap.GpuAdapter = m.Groups[2].Value.Trim();
-                snap.GpuType = m.Groups[3].Value.Trim();
-                dirty = true;
-            }
-            if ((m = SurfaceFormatRegex.Match(clean)).Success)
-            {
-                snap.SurfaceFormat = m.Groups[1].Value.Trim();
-                dirty = true;
-            }
-            if ((m = InterpToggleRegex.Match(clean)).Success)
-            {
-                snap.InterpolationState = m.Groups[1].Value.Trim();
-                dirty = true;
-            }
-            if ((m = MonitorHzRegex.Match(clean)).Success)
-            {
-                int hz = (int)Math.Round(ParseDoubleInvariant(m.Groups[1].Value));
-                if (hz > 0)
-                {
-                    snap.MonitorRefreshHz = hz;
-                    dirty = true;
-                }
-            }
-
-            string perfPayload = string.Empty;
-            if (clean.Contains("ruffle_aqw_perf", StringComparison.Ordinal))
-            {
-                int colonIdx = clean.IndexOf("ruffle_aqw_perf:", StringComparison.Ordinal);
-                perfPayload = colonIdx >= 0
-                    ? clean[(colonIdx + "ruffle_aqw_perf:".Length)..].Trim()
-                    : clean;
-
-                snap.RecentPerfLogs.Add($"[{DateTime.Now:HH:mm:ss}] {perfPayload}");
-                if (snap.RecentPerfLogs.Count > 60)
-                    snap.RecentPerfLogs.RemoveAt(0);
-                dirty = true;
-            }
-
-            if ((m = PerfSummaryRegex.Match(clean)).Success)
-            {
-                snap.GameFps = ParseDoubleInvariant(m.Groups[1].Value);
-                snap.DrawnFps = ParseDoubleInvariant(m.Groups[2].Value);
-                snap.PresentedFps = ParseDoubleInvariant(m.Groups[3].Value);
-                snap.FrameAvgMs = ParseDoubleInvariant(m.Groups[4].Value);
-                snap.FrameMaxMs = ParseDoubleInvariant(m.Groups[5].Value);
-                snap.WorstGapMs = ParseDoubleInvariant(m.Groups[6].Value);
-                snap.Hitches = int.TryParse(m.Groups[7].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out int h) ? h : 0;
-                snap.RenderAvgMs = ParseDoubleInvariant(m.Groups[8].Value);
-                snap.RenderMaxMs = ParseDoubleInvariant(m.Groups[9].Value);
-                snap.WindowCount++;
-                snap.LastPerfUpdateUtc = DateTime.UtcNow;
-                dirty = true;
-            }
-            else if ((m = PerDrawnRegex.Match(clean)).Success)
-            {
-                snap.PerDrawnFrameCounters = m.Groups[1].Value.Trim();
-                dirty = true;
-            }
-            else if ((m = RenderBreakdownRegex.Match(clean)).Success)
-            {
-                string breakdown = m.Groups[1].Value.Trim();
-                snap.RenderTimeBreakdown = breakdown;
-                Match im = InterpInlineRegex.Match(breakdown);
-                if (im.Success)
-                    snap.InterpolationState = im.Groups[1].Value.Trim();
-                dirty = true;
-            }
-            else if ((m = InterpReplayRegex.Match(clean)).Success)
-            {
-                snap.InterpolationReplay = m.Groups[1].Value.Trim();
-                dirty = true;
-            }
-            else if (!string.IsNullOrEmpty(perfPayload) && (m = ObjectsRegex.Match(perfPayload)).Success)
-            {
-                snap.ObjectsReport = m.Groups[1].Value.Trim();
-                dirty = true;
-            }
-            else if (!string.IsNullOrEmpty(perfPayload) && (m = MemoryRegex.Match(perfPayload)).Success)
-            {
-                string memText = m.Groups[1].Value.Trim();
-                snap.MemoryReport = memText;
-                Match nm = MemNumbersRegex.Match(memText);
-                if (nm.Success)
-                {
-                    if (long.TryParse(nm.Groups[1].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out long commitMb))
-                        snap.ProcessCommitMb = commitMb;
-                    if (long.TryParse(nm.Groups[2].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out long heapMb))
-                        snap.RustHeapMb = heapMb;
-                }
-                dirty = true;
-            }
-            else if ((m = SlowFrameRegex.Match(clean)).Success)
-            {
-                snap.SlowFrameCount++;
-                snap.LastSlowEvent = $"[{DateTime.Now:HH:mm:ss}] slow frame{m.Groups[1].Value}";
-                dirty = true;
-            }
-            else if ((m = SlowRenderRegex.Match(clean)).Success)
-            {
-                snap.SlowRenderCount++;
-                snap.LastSlowEvent = $"[{DateTime.Now:HH:mm:ss}] slow render{m.Groups[1].Value}";
-                dirty = true;
-            }
-
-            if (dirty)
-                WriteMugetsuTelemetrySnapshotLocked();
-        }
-    }
-
-    private static double ParseDoubleInvariant(string text) =>
-        double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out double v) ? v : 0;
-
-    private void WriteMugetsuTelemetrySnapshotLocked()
-    {
-        if (_telemetry == null)
-            return;
-        try
-        {
-            string path = GetMugetsuPerfPath(Environment.ProcessId);
-            string tmp = path + ".tmp";
-            File.WriteAllText(tmp, JsonConvert.SerializeObject(_telemetry));
-            File.Move(tmp, path, overwrite: true);
-        }
-        catch { }
-    }
-
-    private void TryDeleteMugetsuTelemetryFile()
-    {
-        lock (_telemetryLock)
-        {
-            _telemetry = null;
-        }
-        try
-        {
-            string path = GetMugetsuPerfPath(Environment.ProcessId);
-            if (File.Exists(path))
-                File.Delete(path);
-        }
-        catch { }
-    }
-
-    private sealed class MugetsuPerfSnapshot
-    {
-        public int ChildPid { get; set; }
-        public int MugetsuPid { get; set; }
-        public string TransportMode { get; set; } = string.Empty;
-        public DateTime StartedAtUtc { get; set; }
-        public DateTime? LastPerfUpdateUtc { get; set; }
-        public string? PreferredBackend { get; set; }
-        public string? GraphicsApi { get; set; }
-        public string? GpuAdapter { get; set; }
-        public string? GpuType { get; set; }
-        public string? SurfaceFormat { get; set; }
-        public string? InterpolationState { get; set; }
-        public int MonitorRefreshHz { get; set; } = 60;
-        public double GameFps { get; set; }
-        public double DrawnFps { get; set; }
-        public double PresentedFps { get; set; }
-        public double FrameAvgMs { get; set; }
-        public double FrameMaxMs { get; set; }
-        public double WorstGapMs { get; set; }
-        public int Hitches { get; set; }
-        public double RenderAvgMs { get; set; }
-        public double RenderMaxMs { get; set; }
-        public int WindowCount { get; set; }
-        public string? PerDrawnFrameCounters { get; set; }
-        public string? RenderTimeBreakdown { get; set; }
-        public string? InterpolationReplay { get; set; }
-        public string? ObjectsReport { get; set; }
-        public string? MemoryReport { get; set; }
-        public long ProcessCommitMb { get; set; }
-        public long RustHeapMb { get; set; }
-        public int SlowFrameCount { get; set; }
-        public int SlowRenderCount { get; set; }
-        public string? LastSlowEvent { get; set; }
-        public List<string> RecentPerfLogs { get; } = new();
-    }
+    private void TryDeleteMugetsuTelemetryFile() => _telemetry.StopAndDeleteFile();
 
     public void Dispose()
     {

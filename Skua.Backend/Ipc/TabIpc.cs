@@ -84,6 +84,14 @@ public static class TabIpc
         SendRaw(childPid, "CMD|" + command);
     }
 
+    public static void SendBusMessage(int childPid, HostToChildMessage message)
+    {
+        if (childPid <= 0)
+            return;
+
+        SendRaw(childPid, HostChildBus.Encode(message));
+    }
+
     public static void SendRaw(int childPid, string payload)
     {
         if (childPid <= 0 || string.IsNullOrEmpty(payload))
@@ -182,7 +190,8 @@ public static class TabIpc
         Action<string> onHostCommand,
         Action<uint, IntPtr, IntPtr> onIpcMessage,
         Action<Action> postToUi,
-        CancellationToken ct)
+        CancellationToken ct,
+        Action<HostToChildMessage>? onBusMessage = null)
     {
         string pipeName = GetChildPipeName(pid);
         Task.Run(async () =>
@@ -214,6 +223,13 @@ public static class TabIpc
                                 string? line = await reader.ReadLineAsync();
                                 if (line == null) break;
                                 if (string.IsNullOrWhiteSpace(line)) continue;
+
+                                if (HostChildBus.TryDecodeHostToChild(line, out HostToChildMessage? busMsg) && busMsg is not null)
+                                {
+                                    if (onBusMessage is not null)
+                                        postToUi(() => onBusMessage(busMsg));
+                                    continue;
+                                }
 
                                 if (line.StartsWith("INPUT|", StringComparison.Ordinal))
                                 {

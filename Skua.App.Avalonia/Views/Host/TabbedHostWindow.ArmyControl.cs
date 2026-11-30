@@ -51,13 +51,12 @@ public partial class TabbedHostWindow
                 return;
             }
 
-            string tempFile = System.IO.Path.Combine(ClientFileSources.TabsDIR, "skua_global_playlist.json");
             var data = m.Queue.Select(x => new ScriptSchedulerViewModel.SavedScriptItem { Path = x.Path, Id = x.Id, Name = x.Name }).ToList();
-            System.IO.File.WriteAllText(tempFile, System.Text.Json.JsonSerializer.Serialize(data));
+            var playlistMsg = new ArmyPlaylistMessage(System.Text.Json.JsonSerializer.Serialize(data));
             
             foreach (var info in _tabs.Values)
                 if (info.ChildHwnd != IntPtr.Zero)
-                    PostChildMessage(info.ChildHwnd, SkuaIpcMessages.ArmyScheduler, IntPtr.Zero, IntPtr.Zero);
+                    PostChildBusMessage(info.ChildHwnd, playlistMsg);
                     
             dialogService.ShowMessageBox("Army Scheduler payload has been broadcasted. All active accounts will now seamlessly rebuild their queues and begin executing the playlist.", "Army Scheduler Started");
         }
@@ -101,7 +100,7 @@ public partial class TabbedHostWindow
         
         foreach (var info in _tabs.Values)
             if (info.ChildHwnd != IntPtr.Zero)
-                PostChildMessage(info.ChildHwnd, SkuaIpcMessages.SetOption, new IntPtr(99), new IntPtr(1));
+                PostChildBusMessage(info.ChildHwnd, new SetHostOptionMessage(HostOptionKind.ToggleScriptRun, true));
         
         await Task.Delay(2000);
         
@@ -116,7 +115,7 @@ public partial class TabbedHostWindow
         
         foreach (var info in _tabs.Values)
             if (info.ChildHwnd != IntPtr.Zero)
-                PostChildMessage(info.ChildHwnd, SkuaIpcMessages.SetOption, new IntPtr(99), new IntPtr(0));
+                PostChildBusMessage(info.ChildHwnd, new SetHostOptionMessage(HostOptionKind.ToggleScriptRun, false));
         
         await Task.Delay(4000);
         
@@ -154,18 +153,16 @@ public partial class TabbedHostWindow
         if (MenuStopAutoAttack != null) MenuStopAutoAttack.IsEnabled = true;
     }
 
-    private void BroadcastScriptAction(string scriptPath, int msg)
+    private void BroadcastScriptAction(string scriptPath)
     {
         try
         {
-            string tempFile = System.IO.Path.Combine(ClientFileSources.TabsDIR, "skua_global_script.txt");
-            System.IO.File.WriteAllText(tempFile, scriptPath);
-
+            var msg = new LoadScriptBusMessage(scriptPath);
             foreach (var info in _tabs.Values)
             {
                 if (info.ChildHwnd != IntPtr.Zero)
                 {
-                    PostChildMessage(info.ChildHwnd, (uint)msg, IntPtr.Zero, IntPtr.Zero);
+                    PostChildBusMessage(info.ChildHwnd, msg);
                 }
             }
         }
@@ -308,12 +305,12 @@ public partial class TabbedHostWindow
 
         _armyJumpStore.Save();
         string mapToJoin = string.IsNullOrWhiteSpace(_armyJumpStore.LastJumpRoom) ? _armyJumpStore.LastJumpMap : $"{_armyJumpStore.LastJumpMap}-{_armyJumpStore.LastJumpRoom}";
-        string tempFile = Path.Combine(ClientFileSources.TabsDIR, "skua_global_jump.txt");
-        File.WriteAllLines(tempFile, new[] { mapToJoin, _armyJumpStore.LastJumpCell, string.IsNullOrWhiteSpace(destination.Pad) ? "Spawn" : destination.Pad.Trim() });
+        string pad = string.IsNullOrWhiteSpace(destination.Pad) ? "Spawn" : destination.Pad.Trim();
+        var jumpMsg = new JumpMapMessage(mapToJoin, _armyJumpStore.LastJumpCell, pad);
 
         foreach (var info in _tabs.Values)
             if (info.ChildHwnd != IntPtr.Zero)
-                PostChildMessage(info.ChildHwnd, SkuaIpcMessages.JumpMap, IntPtr.Zero, IntPtr.Zero);
+                PostChildBusMessage(info.ChildHwnd, jumpMsg);
     }
 
     private async Task<(bool Confirmed, int SelectedIndex, string SelectedText)> ShowArmyComboDialogAsync(
@@ -617,12 +614,11 @@ public partial class TabbedHostWindow
 
         _armyJumpStore.LastJumpPlayer = targetPlayer;
         _armyJumpStore.Save();
-        string tempFile = Path.Combine(ClientFileSources.TabsDIR, "skua_global_jump_player.txt");
-        File.WriteAllText(tempFile, targetPlayer);
+        var jumpPlayerMsg = new JumpPlayerMessage(targetPlayer);
 
         foreach (var info in _tabs.Values)
             if (info.ChildHwnd != IntPtr.Zero)
-                PostChildMessage(info.ChildHwnd, SkuaIpcMessages.JumpPlayer, IntPtr.Zero, IntPtr.Zero);
+                PostChildBusMessage(info.ChildHwnd, jumpPlayerMsg);
     }
 
     private string GetTabTitle(TabItem tab)
@@ -696,14 +692,13 @@ public partial class TabbedHostWindow
 
         try
         {
-            string tempFile = Path.Combine(ClientFileSources.TabsDIR, "skua_global_change_server.txt");
-            File.WriteAllText(tempFile, targetServer);
+            var serverMsg = new ChangeServerMessage(targetServer);
             int sentCount = 0;
             foreach (var info in _tabs.Values)
             {
                 if (info.ChildHwnd != IntPtr.Zero)
                 {
-                    PostChildMessage(info.ChildHwnd, SkuaIpcMessages.ChangeServer, IntPtr.Zero, IntPtr.Zero);
+                    PostChildBusMessage(info.ChildHwnd, serverMsg);
                     sentCount++;
                 }
             }
@@ -726,15 +721,14 @@ public partial class TabbedHostWindow
         if (Ioc.Default.GetRequiredService<IDialogService>().ShowDialog(vm) == true)
         {
             string questId = vm.DialogTextInput?.Trim() ?? "";
-            if (!string.IsNullOrWhiteSpace(questId))
+            if (int.TryParse(questId, out int parsedQuestId) && parsedQuestId > 0)
             {
                 _lastAcceptQuestId = questId;
-                string tempFile = System.IO.Path.Combine(ClientFileSources.TabsDIR, "skua_global_accept_quest.txt");
-                System.IO.File.WriteAllLines(tempFile, new[] { questId, "-1" });
+                var questMsg = new AcceptQuestMessage(parsedQuestId, -1);
                 
                 foreach (var info in _tabs.Values)
                     if (info.ChildHwnd != IntPtr.Zero)
-                        PostChildMessage(info.ChildHwnd, SkuaIpcMessages.AcceptQuest, IntPtr.Zero, IntPtr.Zero);
+                        PostChildBusMessage(info.ChildHwnd, questMsg);
             }
         }
     }

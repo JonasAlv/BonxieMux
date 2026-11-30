@@ -536,27 +536,7 @@ public partial class App : Application
         if (_parentHostProcessId <= 0)
             return;
 
-        string encodedPath = Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(path ?? string.Empty));
-        _ = Task.Run(() =>
-        {
-            for (int attempt = 0; attempt < 5; attempt++)
-            {
-                try
-                {
-                    using System.IO.Pipes.NamedPipeClientStream pipe = new(".", HostPipeName, System.IO.Pipes.PipeDirection.Out);
-                    pipe.Connect(500);
-                    using System.IO.StreamWriter writer = new(pipe);
-                    writer.WriteLine("ARTWORK|" + encodedPath);
-                    writer.Flush();
-                    return;
-                }
-                catch
-                {
-                    if (attempt < 4)
-                        System.Threading.Thread.Sleep(100);
-                }
-            }
-        });
+        Skua.Backend.Ipc.HostChildBus.SendToHost(HostPipeName, new Skua.Backend.Ipc.ArtworkSyncMessage(path));
     }
 
     private void QueueHostThemeSync(AvaloniaThemeService themeService)
@@ -588,27 +568,14 @@ public partial class App : Application
     {
         try
         {
-            string message = $"THEME|{themeService.IsDarkTheme}|{themeService.PrimaryHex}|{themeService.ForegroundHex}|{themeService.ActiveThemeName}|{themeService.IsComfortableDensity}";
-            _ = Task.Run(() =>
-            {
-                for (int attempt = 0; attempt < 5; attempt++)
-                {
-                    try
-                    {
-                        using System.IO.Pipes.NamedPipeClientStream pipe = new(".", HostPipeName, System.IO.Pipes.PipeDirection.Out);
-                        pipe.Connect(500);
-                        using System.IO.StreamWriter writer = new(pipe);
-                        writer.WriteLine(message);
-                        writer.Flush();
-                        return;
-                    }
-                    catch
-                    {
-                        if (attempt < 4)
-                            System.Threading.Thread.Sleep(100);
-                    }
-                }
-            });
+            Skua.Backend.Ipc.HostChildBus.SendToHost(
+                HostPipeName,
+                new Skua.Backend.Ipc.ThemeSyncMessage(
+                    themeService.IsDarkTheme,
+                    themeService.PrimaryHex,
+                    themeService.ForegroundHex,
+                    themeService.ActiveThemeName,
+                    themeService.IsComfortableDensity));
         }
         catch
         {

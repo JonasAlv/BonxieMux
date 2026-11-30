@@ -58,7 +58,7 @@ public partial class TabbedHostWindow : Window
         public Process Process { get; set; } = null!;
         public IntPtr ChildHwnd { get; set; } = IntPtr.Zero;
         public bool IsThrottled { get; set; } = false;
-        public int LastVisibility { get; set; } = -1;
+        public Skua.Core.Services.TabVisibilityMode? LastVisibility { get; set; }
         public bool IsCustomNamed { get; set; } = false;
         public int ClientNumber { get; set; } = 1;
         public string LastCharacterName { get; set; } = string.Empty;
@@ -192,7 +192,7 @@ public partial class TabbedHostWindow : Window
                 _lastH = int.MinValue;
                 _lastActiveHwnd = IntPtr.Zero;
                 foreach (var info in _tabs.Values)
-                    info.LastVisibility = -1;
+                    info.LastVisibility = null;
             }
 
             ScheduleReposition();
@@ -231,7 +231,7 @@ public partial class TabbedHostWindow : Window
         Closing += OnWindowClosing;
         Closed += OnWindowClosed;
 
-        StrongReferenceMessenger.Default.Register<TabbedHostWindow, LoadScriptMessage, int>(this, (int)MessageChannels.ScriptStatus, (r, m) => r.BroadcastScriptAction(m.Path, SkuaIpcMessages.LoadScript));
+        StrongReferenceMessenger.Default.Register<TabbedHostWindow, LoadScriptMessage, int>(this, (int)MessageChannels.ScriptStatus, (r, m) => r.BroadcastScriptAction(m.Path));
         StrongReferenceMessenger.Default.Register<TabbedHostWindow, ScriptSchedulerViewModel.ArmySchedulerMessage>(this, (r, m) => r.OnArmySchedulerStart(m));
         StrongReferenceMessenger.Default.Register<TabbedHostWindow, ScriptSchedulerViewModel.ArmySchedulerStopMessage>(this, (r, m) => r.OnArmySchedulerStop(m));
         StrongReferenceMessenger.Default.Register<TabbedHostWindow, Skua.App.Avalonia.AppStartup.AppSettingChangedMessage>(this, (r, m) =>
@@ -240,9 +240,10 @@ public partial class TabbedHostWindow : Window
                 Dispatcher.UIThread.Post(r.RefreshAllTabTitles);
             else if (m.Key == "ShowCharNameInDetachedTitle" && m.Value is bool b)
             {
+                var optMsg = new SetHostOptionMessage(HostOptionKind.ShowCharNameInDetachedTitle, b);
                 foreach (var info in r._tabs.Values)
                     if (info.ChildHwnd != IntPtr.Zero)
-                        r.PostChildMessage(info.ChildHwnd, SkuaIpcMessages.SetOption, new IntPtr(11), new IntPtr(b ? 1 : 0));
+                        r.PostChildBusMessage(info.ChildHwnd, optMsg);
             }
         });
 
