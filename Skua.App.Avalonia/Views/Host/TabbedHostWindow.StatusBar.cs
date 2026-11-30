@@ -15,12 +15,48 @@ using Skua.Shared.Avalonia.Theming;
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Runtime.CompilerServices;
 
 namespace Skua.App.Avalonia.Views;
 
 public partial class TabbedHostWindow
 {
     private readonly record struct ChildScriptState(string ScriptName, bool IsRunning, bool IsPaused);
+
+    private static readonly ConditionalWeakTable<AvaloniaObject, Dictionary<AvaloniaProperty, string>> s_boundTokenKeys = new();
+
+    private static void BindTokenIfChanged(AvaloniaObject target, AvaloniaProperty property, string tokenKey)
+    {
+        Dictionary<AvaloniaProperty, string> map = s_boundTokenKeys.GetOrCreateValue(target);
+        if (map.TryGetValue(property, out string? existing) && string.Equals(existing, tokenKey, StringComparison.Ordinal))
+            return;
+        map[property] = tokenKey;
+        UiTokens.Bind(target, property, tokenKey);
+    }
+
+    private static void SetTextIfChanged(TextBlock tb, string text)
+    {
+        if (!string.Equals(tb.Text, text, StringComparison.Ordinal))
+            tb.Text = text;
+    }
+
+    private static void SetTipIfChanged(Control target, string? tip)
+    {
+        if (!string.Equals(ToolTip.GetTip(target) as string, tip, StringComparison.Ordinal))
+            ToolTip.SetTip(target, tip);
+    }
+
+    private static void SetKindIfChanged(Codicon icon, CodiconKind kind)
+    {
+        if (icon.Kind != kind)
+            icon.Kind = kind;
+    }
+
+    private static void SetVisibleIfChanged(Visual visual, bool visible)
+    {
+        if (visual.IsVisible != visible)
+            visual.IsVisible = visible;
+    }
 
     private readonly Dictionary<int, ChildScriptState> _childScriptStates = new();
     private readonly Dictionary<string, ScriptOption.RescueAccountInfo> _watchdogAccounts = new(StringComparer.OrdinalIgnoreCase);
@@ -44,18 +80,18 @@ public partial class TabbedHostWindow
             int pid = info.Process?.Id ?? 0;
             if (pid > 0 && _childScriptStates.TryGetValue(pid, out ChildScriptState st) && (st.IsRunning || st.IsPaused))
             {
-                info.ScriptDot.IsVisible = true;
-                UiTokens.Bind(
+                SetVisibleIfChanged(info.ScriptDot, true);
+                BindTokenIfChanged(
                     info.ScriptDot,
                     Border.BackgroundProperty,
                     st.IsPaused ? UiTokens.SkuaWarningBrush : UiTokens.SkuaSuccessBrush);
                 string label = string.IsNullOrWhiteSpace(st.ScriptName) ? "Script" : st.ScriptName;
-                ToolTip.SetTip(info.ScriptDot, st.IsPaused ? $"Paused: {label}" : $"Running: {label}");
+                SetTipIfChanged(info.ScriptDot, st.IsPaused ? $"Paused: {label}" : $"Running: {label}");
             }
             else
             {
-                info.ScriptDot.IsVisible = false;
-                ToolTip.SetTip(info.ScriptDot, null);
+                SetVisibleIfChanged(info.ScriptDot, false);
+                SetTipIfChanged(info.ScriptDot, null);
             }
         }
     }
@@ -94,7 +130,7 @@ public partial class TabbedHostWindow
         UpdateLocationStatusItem(activeInfo);
         UpdateScriptStatusItem(activeInfo);
 
-        StatusAutoButton.IsVisible = _activeTabAutoRunning;
+        SetVisibleIfChanged(StatusAutoButton, _activeTabAutoRunning);
 
         bool autoHeadless = false;
         try { autoHeadless = Ioc.Default.GetService<IScriptOption>()?.AutoHeadless == true; } catch { }
@@ -104,17 +140,17 @@ public partial class TabbedHostWindow
             && PredictEffectiveHeadless(activeInfo.ChildHwnd, _isGridViewEnabled, isShownTile: true);
         UpdateHeadlessStatusItemCore(activeInfo != null, autoHeadless, isHeadless, StatusHeadlessButton, StatusHeadlessIcon, StatusHeadlessText);
 
-        StatusGridLayoutButton.IsVisible = _isGridViewEnabled;
-        StatusGridLayoutText.Text = _gridLayout switch
+        SetVisibleIfChanged(StatusGridLayoutButton, _isGridViewEnabled);
+        SetTextIfChanged(StatusGridLayoutText, _gridLayout switch
         {
             "vertical" => "Grid: Stack",
             "horizontal" => "Grid: Side",
             _ => "Grid: Auto"
-        };
+        });
 
-        StatusGameSizeButton.IsVisible = !_isGridViewEnabled;
-        StatusGameSizeText.Text = _stretchGame ? "Stretch" : "Fit";
-        ToolTip.SetTip(
+        SetVisibleIfChanged(StatusGameSizeButton, !_isGridViewEnabled);
+        SetTextIfChanged(StatusGameSizeText, _stretchGame ? "Stretch" : "Fit");
+        SetTipIfChanged(
             StatusGameSizeButton,
             _stretchGame
                 ? "Viewport: Stretch (fills window) — click for Fit"
@@ -286,7 +322,7 @@ public partial class TabbedHostWindow
                 UpdateScriptStatusItemCore(tabInfo, ctx.ScriptButton, ctx.ScriptIcon, ctx.ScriptText);
 
             if (ctx.AutoButton != null)
-                ctx.AutoButton.IsVisible = ctx.QuickBar.AutoActiveDot?.IsVisible == true;
+                SetVisibleIfChanged(ctx.AutoButton, ctx.QuickBar.AutoActiveDot?.IsVisible == true);
 
             if (ctx.HeadlessButton != null && ctx.HeadlessIcon != null && ctx.HeadlessText != null)
             {
@@ -296,8 +332,8 @@ public partial class TabbedHostWindow
 
             if (ctx.GameSizeButton != null && ctx.GameSizeText != null)
             {
-                ctx.GameSizeText.Text = ctx.StretchGame ? "Stretch" : "Fit";
-                ToolTip.SetTip(
+                SetTextIfChanged(ctx.GameSizeText, ctx.StretchGame ? "Stretch" : "Fit");
+                SetTipIfChanged(
                     ctx.GameSizeButton,
                     ctx.StretchGame
                         ? "Viewport: Stretch (fills window) — click for Fit"
@@ -314,27 +350,27 @@ public partial class TabbedHostWindow
         Codicon icon,
         TextBlock text)
     {
-        btn.IsVisible = isVisible;
+        SetVisibleIfChanged(btn, isVisible);
         if (autoHeadless)
         {
-            UiTokens.Bind(icon, Codicon.ForegroundProperty, UiTokens.SkuaTextBrush);
-            UiTokens.Bind(text, TextBlock.ForegroundProperty, UiTokens.SkuaTextBrush);
-            text.Text = "Auto Headless";
-            ToolTip.SetTip(btn, "Auto Headless enabled (follows AutoHeadless rules) — click to disable");
+            BindTokenIfChanged(icon, Codicon.ForegroundProperty, UiTokens.SkuaTextBrush);
+            BindTokenIfChanged(text, TextBlock.ForegroundProperty, UiTokens.SkuaTextBrush);
+            SetTextIfChanged(text, "Auto Headless");
+            SetTipIfChanged(btn, "Auto Headless enabled (follows AutoHeadless rules) — click to disable");
         }
         else if (isHeadless)
         {
-            UiTokens.Bind(icon, Codicon.ForegroundProperty, UiTokens.SkuaTextBrush);
-            UiTokens.Bind(text, TextBlock.ForegroundProperty, UiTokens.SkuaTextBrush);
-            text.Text = "Headless";
-            ToolTip.SetTip(btn, "Headless active on current tab — click to enable Auto Headless");
+            BindTokenIfChanged(icon, Codicon.ForegroundProperty, UiTokens.SkuaTextBrush);
+            BindTokenIfChanged(text, TextBlock.ForegroundProperty, UiTokens.SkuaTextBrush);
+            SetTextIfChanged(text, "Headless");
+            SetTipIfChanged(btn, "Headless active on current tab — click to enable Auto Headless");
         }
         else
         {
-            UiTokens.Bind(icon, Codicon.ForegroundProperty, UiTokens.SkuaMutedTextBrush);
-            UiTokens.Bind(text, TextBlock.ForegroundProperty, UiTokens.SkuaMutedTextBrush);
-            text.Text = "Auto Headless";
-            ToolTip.SetTip(btn, "Auto Headless off — click to enable");
+            BindTokenIfChanged(icon, Codicon.ForegroundProperty, UiTokens.SkuaMutedTextBrush);
+            BindTokenIfChanged(text, TextBlock.ForegroundProperty, UiTokens.SkuaMutedTextBrush);
+            SetTextIfChanged(text, "Auto Headless");
+            SetTipIfChanged(btn, "Auto Headless off — click to enable");
         }
     }
 
@@ -345,10 +381,10 @@ public partial class TabbedHostWindow
     {
         if (activeInfo == null)
         {
-            UiTokens.Bind(icon, Codicon.ForegroundProperty, UiTokens.SkuaMutedTextBrush);
-            UiTokens.Bind(text, TextBlock.ForegroundProperty, UiTokens.SkuaMutedTextBrush);
-            text.Text = "No tab";
-            ToolTip.SetTip(btn, "No active tab");
+            BindTokenIfChanged(icon, Codicon.ForegroundProperty, UiTokens.SkuaMutedTextBrush);
+            BindTokenIfChanged(text, TextBlock.ForegroundProperty, UiTokens.SkuaMutedTextBrush);
+            SetTextIfChanged(text, "No tab");
+            SetTipIfChanged(btn, "No active tab");
             return;
         }
 
@@ -364,24 +400,19 @@ public partial class TabbedHostWindow
             string mapDisplay = string.IsNullOrWhiteSpace(loc.Room)
                 ? loc.Map
                 : $"{loc.Map}-{loc.Room}";
-            text.Text = $"{title} · {mapDisplay}";
-            ToolTip.SetTip(btn, $"{title} in {mapDisplay} (click to open Omniscope)");
+            SetTextIfChanged(text, $"{title} · {mapDisplay}");
+            SetTipIfChanged(btn, $"{title} in {mapDisplay} (click to open Omniscope)");
         }
         else
         {
-            text.Text = title;
-            ToolTip.SetTip(btn, $"{title} (click to open Omniscope)");
+            SetTextIfChanged(text, title);
+            SetTipIfChanged(btn, $"{title} (click to open Omniscope)");
         }
 
         bool isStarting = !activeInfo.IsLoaded && string.IsNullOrWhiteSpace(activeInfo.LastCharacterName);
-        UiTokens.Bind(
-            icon,
-            Codicon.ForegroundProperty,
-            isStarting ? UiTokens.SkuaMutedTextBrush : UiTokens.SkuaTextBrush);
-        UiTokens.Bind(
-            text,
-            TextBlock.ForegroundProperty,
-            isStarting ? UiTokens.SkuaMutedTextBrush : UiTokens.SkuaTextBrush);
+        string fgToken = isStarting ? UiTokens.SkuaMutedTextBrush : UiTokens.SkuaTextBrush;
+        BindTokenIfChanged(icon, Codicon.ForegroundProperty, fgToken);
+        BindTokenIfChanged(text, TextBlock.ForegroundProperty, fgToken);
     }
 
     private void UpdateScriptStatusItem(TabInfo? activeInfo)
@@ -389,7 +420,7 @@ public partial class TabbedHostWindow
 
     private void UpdateScriptStatusItemCore(TabInfo? activeInfo, Button btn, Codicon icon, TextBlock text)
     {
-        btn.IsVisible = activeInfo != null;
+        SetVisibleIfChanged(btn, activeInfo != null);
         int activePid = activeInfo?.Process?.Id ?? 0;
         if (activePid > 0 &&
             _childScriptStates.TryGetValue(activePid, out ChildScriptState script) &&
@@ -397,36 +428,36 @@ public partial class TabbedHostWindow
         {
             if (script.IsPaused)
             {
-                icon.Kind = CodiconKind.DebugPause;
-                UiTokens.Bind(icon, Codicon.ForegroundProperty, UiTokens.SkuaTextBrush);
-                UiTokens.Bind(text, TextBlock.ForegroundProperty, UiTokens.SkuaTextBrush);
-                text.Text = script.ScriptName;
-                ToolTip.SetTip(btn, $"Paused: {script.ScriptName} (click to open Script Loader)");
+                SetKindIfChanged(icon, CodiconKind.DebugPause);
+                BindTokenIfChanged(icon, Codicon.ForegroundProperty, UiTokens.SkuaTextBrush);
+                BindTokenIfChanged(text, TextBlock.ForegroundProperty, UiTokens.SkuaTextBrush);
+                SetTextIfChanged(text, script.ScriptName);
+                SetTipIfChanged(btn, $"Paused: {script.ScriptName} (click to open Script Loader)");
             }
             else if (script.IsRunning)
             {
-                icon.Kind = CodiconKind.PlayCircle;
-                UiTokens.Bind(icon, Codicon.ForegroundProperty, UiTokens.SkuaTextBrush);
-                UiTokens.Bind(text, TextBlock.ForegroundProperty, UiTokens.SkuaTextBrush);
-                text.Text = script.ScriptName;
-                ToolTip.SetTip(btn, $"Running: {script.ScriptName} (click to open Script Loader)");
+                SetKindIfChanged(icon, CodiconKind.PlayCircle);
+                BindTokenIfChanged(icon, Codicon.ForegroundProperty, UiTokens.SkuaTextBrush);
+                BindTokenIfChanged(text, TextBlock.ForegroundProperty, UiTokens.SkuaTextBrush);
+                SetTextIfChanged(text, script.ScriptName);
+                SetTipIfChanged(btn, $"Running: {script.ScriptName} (click to open Script Loader)");
             }
             else
             {
-                icon.Kind = CodiconKind.FileCode;
-                UiTokens.Bind(icon, Codicon.ForegroundProperty, UiTokens.SkuaMutedTextBrush);
-                UiTokens.Bind(text, TextBlock.ForegroundProperty, UiTokens.SkuaMutedTextBrush);
-                text.Text = script.ScriptName;
-                ToolTip.SetTip(btn, $"Loaded: {script.ScriptName} (click to open Script Loader)");
+                SetKindIfChanged(icon, CodiconKind.FileCode);
+                BindTokenIfChanged(icon, Codicon.ForegroundProperty, UiTokens.SkuaMutedTextBrush);
+                BindTokenIfChanged(text, TextBlock.ForegroundProperty, UiTokens.SkuaMutedTextBrush);
+                SetTextIfChanged(text, script.ScriptName);
+                SetTipIfChanged(btn, $"Loaded: {script.ScriptName} (click to open Script Loader)");
             }
         }
         else
         {
-            icon.Kind = CodiconKind.FileCode;
-            UiTokens.Bind(icon, Codicon.ForegroundProperty, UiTokens.SkuaMutedTextBrush);
-            UiTokens.Bind(text, TextBlock.ForegroundProperty, UiTokens.SkuaMutedTextBrush);
-            text.Text = "No script";
-            ToolTip.SetTip(btn, "No script loaded (click to open Script Loader)");
+            SetKindIfChanged(icon, CodiconKind.FileCode);
+            BindTokenIfChanged(icon, Codicon.ForegroundProperty, UiTokens.SkuaMutedTextBrush);
+            BindTokenIfChanged(text, TextBlock.ForegroundProperty, UiTokens.SkuaMutedTextBrush);
+            SetTextIfChanged(text, "No script");
+            SetTipIfChanged(btn, "No script loaded (click to open Script Loader)");
         }
     }
 
@@ -435,7 +466,7 @@ public partial class TabbedHostWindow
 
     private void UpdateButlerStatusItemCore(TabInfo? activeInfo, string charKey, Button btn, Codicon icon, TextBlock text)
     {
-        btn.IsVisible = activeInfo != null;
+        SetVisibleIfChanged(btn, activeInfo != null);
         if (activeInfo == null)
             return;
 
@@ -452,43 +483,43 @@ public partial class TabbedHostWindow
 
         if (!string.IsNullOrWhiteSpace(master) && followers.Count > 0)
         {
-            icon.Kind = CodiconKind.ArrowRight;
-            UiTokens.Bind(icon, Codicon.ForegroundProperty, UiTokens.SkuaTextBrush);
-            UiTokens.Bind(text, TextBlock.ForegroundProperty, UiTokens.SkuaTextBrush);
-            text.Text = $"Following {master} (+{followers.Count})";
-            ToolTip.SetTip(btn, $"ButlerV5: Following {master} and leading {followers.Count} follower(s) — click to open");
+            SetKindIfChanged(icon, CodiconKind.ArrowRight);
+            BindTokenIfChanged(icon, Codicon.ForegroundProperty, UiTokens.SkuaTextBrush);
+            BindTokenIfChanged(text, TextBlock.ForegroundProperty, UiTokens.SkuaTextBrush);
+            SetTextIfChanged(text, $"Following {master} (+{followers.Count})");
+            SetTipIfChanged(btn, $"ButlerV5: Following {master} and leading {followers.Count} follower(s) — click to open");
         }
         else if (!string.IsNullOrWhiteSpace(master))
         {
-            icon.Kind = CodiconKind.ArrowRight;
-            UiTokens.Bind(icon, Codicon.ForegroundProperty, UiTokens.SkuaTextBrush);
-            UiTokens.Bind(text, TextBlock.ForegroundProperty, UiTokens.SkuaTextBrush);
-            text.Text = $"Following {master}";
-            ToolTip.SetTip(btn, $"ButlerV5: Following {master} — click to open");
+            SetKindIfChanged(icon, CodiconKind.ArrowRight);
+            BindTokenIfChanged(icon, Codicon.ForegroundProperty, UiTokens.SkuaTextBrush);
+            BindTokenIfChanged(text, TextBlock.ForegroundProperty, UiTokens.SkuaTextBrush);
+            SetTextIfChanged(text, $"Following {master}");
+            SetTipIfChanged(btn, $"ButlerV5: Following {master} — click to open");
         }
         else if (followers.Count > 0)
         {
-            icon.Kind = CodiconKind.StarFull;
-            UiTokens.Bind(icon, Codicon.ForegroundProperty, UiTokens.SkuaTextBrush);
-            UiTokens.Bind(text, TextBlock.ForegroundProperty, UiTokens.SkuaTextBrush);
-            text.Text = followers.Count == 1 ? "1 Follower" : $"{followers.Count} Followers";
-            ToolTip.SetTip(btn, $"ButlerV5: Leading {followers.Count} follower(s): {string.Join(", ", followers)} — click to open");
+            SetKindIfChanged(icon, CodiconKind.StarFull);
+            BindTokenIfChanged(icon, Codicon.ForegroundProperty, UiTokens.SkuaTextBrush);
+            BindTokenIfChanged(text, TextBlock.ForegroundProperty, UiTokens.SkuaTextBrush);
+            SetTextIfChanged(text, followers.Count == 1 ? "1 Follower" : $"{followers.Count} Followers");
+            SetTipIfChanged(btn, $"ButlerV5: Leading {followers.Count} follower(s): {string.Join(", ", followers)} — click to open");
         }
         else if (_follows.Count > 0)
         {
-            icon.Kind = CodiconKind.Organization;
-            UiTokens.Bind(icon, Codicon.ForegroundProperty, UiTokens.SkuaMutedTextBrush);
-            UiTokens.Bind(text, TextBlock.ForegroundProperty, UiTokens.SkuaMutedTextBrush);
-            text.Text = $"{_follows.Count} Following";
-            ToolTip.SetTip(btn, $"ButlerV5: {_follows.Count} active follow(s) across {_activeFollowGroupCount} group(s) — click to open");
+            SetKindIfChanged(icon, CodiconKind.Organization);
+            BindTokenIfChanged(icon, Codicon.ForegroundProperty, UiTokens.SkuaMutedTextBrush);
+            BindTokenIfChanged(text, TextBlock.ForegroundProperty, UiTokens.SkuaMutedTextBrush);
+            SetTextIfChanged(text, $"{_follows.Count} Following");
+            SetTipIfChanged(btn, $"ButlerV5: {_follows.Count} active follow(s) across {_activeFollowGroupCount} group(s) — click to open");
         }
         else
         {
-            icon.Kind = CodiconKind.Organization;
-            UiTokens.Bind(icon, Codicon.ForegroundProperty, UiTokens.SkuaMutedTextBrush);
-            UiTokens.Bind(text, TextBlock.ForegroundProperty, UiTokens.SkuaMutedTextBrush);
-            text.Text = "Butler";
-            ToolTip.SetTip(btn, "ButlerV5: No active follows — click to open");
+            SetKindIfChanged(icon, CodiconKind.Organization);
+            BindTokenIfChanged(icon, Codicon.ForegroundProperty, UiTokens.SkuaMutedTextBrush);
+            BindTokenIfChanged(text, TextBlock.ForegroundProperty, UiTokens.SkuaMutedTextBrush);
+            SetTextIfChanged(text, "Butler");
+            SetTipIfChanged(btn, "ButlerV5: No active follows — click to open");
         }
     }
 
@@ -497,7 +528,7 @@ public partial class TabbedHostWindow
 
     private void UpdateWatchdogStatusItemCore(TabInfo? activeInfo, string charKey, Button btn, Codicon icon, TextBlock text)
     {
-        btn.IsVisible = activeInfo != null;
+        SetVisibleIfChanged(btn, activeInfo != null);
         if (activeInfo == null)
             return;
 
@@ -508,29 +539,29 @@ public partial class TabbedHostWindow
         ScriptOption.RescueAccountInfo? callingAccount = _watchdogAccounts.Values
             .FirstOrDefault(a => string.Equals(a.Status, "Help requested", StringComparison.OrdinalIgnoreCase));
 
-        icon.Kind = CodiconKind.Shield;
-        text.Text = "Watchdog";
-        UiTokens.Bind(text, TextBlock.ForegroundProperty, UiTokens.SkuaMutedTextBrush);
+        SetKindIfChanged(icon, CodiconKind.Shield);
+        SetTextIfChanged(text, "Watchdog");
+        BindTokenIfChanged(text, TextBlock.ForegroundProperty, UiTokens.SkuaMutedTextBrush);
 
         if (callingAccount != null)
         {
-            UiTokens.Bind(icon, Codicon.ForegroundProperty, UiTokens.SkuaWarningBrush);
-            ToolTip.SetTip(btn, $"Watch Dog: {callingAccount.Account} requested help in {callingAccount.Map} — click to open");
+            BindTokenIfChanged(icon, Codicon.ForegroundProperty, UiTokens.SkuaWarningBrush);
+            SetTipIfChanged(btn, $"Watch Dog: {callingAccount.Account} requested help in {callingAccount.Map} — click to open");
         }
         else
         {
-            UiTokens.Bind(icon, Codicon.ForegroundProperty, UiTokens.SkuaMutedTextBrush);
+            BindTokenIfChanged(icon, Codicon.ForegroundProperty, UiTokens.SkuaMutedTextBrush);
             if (activeDog != null && !string.IsNullOrWhiteSpace(activeDog.Status))
             {
-                ToolTip.SetTip(btn, $"Watch Dog ({activeDog.Account}): {activeDog.Status} ({_watchdogAccounts.Count} account(s)) — click to open");
+                SetTipIfChanged(btn, $"Watch Dog ({activeDog.Account}): {activeDog.Status} ({_watchdogAccounts.Count} account(s)) — click to open");
             }
             else if (_watchdogEnabled)
             {
-                ToolTip.SetTip(btn, "Watch Dog: Rescue Allies enabled — click to open");
+                SetTipIfChanged(btn, "Watch Dog: Rescue Allies enabled — click to open");
             }
             else
             {
-                ToolTip.SetTip(btn, "Watch Dog: Rescue Allies is off — click to open");
+                SetTipIfChanged(btn, "Watch Dog: Rescue Allies is off — click to open");
             }
         }
     }

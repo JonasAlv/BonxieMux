@@ -1094,6 +1094,7 @@ public partial class MainWindow : Window
         try
         {
             var vm = Ioc.Default.GetRequiredService<ViewModels.AutoViewModel>();
+            vm.RefreshCurrentClassModes();
             var payload = new
             {
                 isRunning = vm.Auto.IsRunning,

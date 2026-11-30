@@ -71,7 +71,7 @@ public partial class TabbedHostWindow : Window
         public TabItem? TabItem { get; set; }
         public string AccountOrderKey { get; set; } = "";
         public StackPanel? HeaderPanel { get; set; }
-        public Codicon? Crown { get; set; }
+        public TextBlock? TitleBlock { get; set; }
         public Border? FocusDot { get; set; }
         public Border? ScriptDot { get; set; }
     }
@@ -653,9 +653,14 @@ public partial class TabbedHostWindow : Window
     }
     #endregion
 
+    private int _syncTabTitlesInFlight;
+    private readonly Dictionary<int, DateTime> _lastTitleWriteUtc = new();
+    private readonly Dictionary<int, DateTime> _lastLocationWriteUtc = new();
+
     private void SyncTabTitles()
     {
         if (_isClosing || _tabs.Count == 0) return;
+        if (Interlocked.CompareExchange(ref _syncTabTitlesInFlight, 1, 0) != 0) return;
 
         try { UpdateFollowGroups(); } catch { }
 
@@ -663,94 +668,111 @@ public partial class TabbedHostWindow : Window
         
         Task.Run(() =>
         {
-            string dir = ClientFileSources.TabsDIR;
-            if (!Directory.Exists(dir)) return;
-
-            var updates = new List<(TabItem Tab, string Username)>();
-            var locations = new List<(int Pid, ArmyClientLocation Location)>();
-            var scripts = new List<(int Pid, string ScriptName, bool Running)>();
-            bool dogEnabled = false;
-            IReadOnlyList<Skua.Core.Scripts.ScriptOption.RescueAccountInfo> dogAccounts = Array.Empty<Skua.Core.Scripts.ScriptOption.RescueAccountInfo>();
-
             try
             {
-                if (Ioc.Default.GetService<IScriptOption>() is Skua.Core.Scripts.ScriptOption dogOpts)
-                {
-                    dogEnabled = dogOpts.RescueAllies;
-                    dogAccounts = dogOpts.RescueAccounts();
-                }
-            }
-            catch { }
+                string dir = ClientFileSources.TabsDIR;
+                if (!Directory.Exists(dir)) return;
 
-            foreach (var (tab, pid) in entries)
-            {
-                if (pid == 0) continue;
+                var updates = new List<(TabItem Tab, string Username)>();
+                var locations = new List<(int Pid, ArmyClientLocation Location)>();
+                var scripts = new List<(int Pid, string ScriptName, bool Running)>();
+                bool dogEnabled = false;
+                IReadOnlyList<Skua.Core.Scripts.ScriptOption.RescueAccountInfo> dogAccounts = Array.Empty<Skua.Core.Scripts.ScriptOption.RescueAccountInfo>();
+
                 try
                 {
-                    string file = Path.Combine(dir, $"{pid}.txt");
-                    if (File.Exists(file))
+                    if (Ioc.Default.GetService<IScriptOption>() is Skua.Core.Scripts.ScriptOption dogOpts)
                     {
-                        string username = File.ReadAllText(file).Trim();
-                        if (!string.IsNullOrWhiteSpace(username))
-                            updates.Add((tab, username));
-                    }
-
-                    string locationFile = Path.Combine(dir, $"{pid}.location.json");
-                    if (File.Exists(locationFile))
-                    {
-                        ArmyClientLocation? location = JsonSerializer.Deserialize<ArmyClientLocation>(File.ReadAllText(locationFile));
-                        if (location != null
-                            && !string.IsNullOrWhiteSpace(location.Map)
-                            && location.UpdatedUtc >= DateTime.UtcNow.AddSeconds(-5))
-                            locations.Add((pid, location));
-                    }
-
-                    if (!_childScriptStates.ContainsKey(pid))
-                    {
-                        string stateFile = Path.Combine(dir, $"{pid}.state");
-                        if (File.Exists(stateFile))
-                        {
-                            string[] lines = File.ReadAllLines(stateFile);
-                            string sName = lines.Length > 0 && !string.IsNullOrWhiteSpace(lines[0])
-                                ? Path.GetFileName(lines[0].Trim())
-                                : string.Empty;
-                            bool sRun = lines.Length > 1 && lines[1].Trim() == "1";
-                            if (!string.IsNullOrWhiteSpace(sName) || sRun)
-                                scripts.Add((pid, sName, sRun));
-                        }
+                        dogEnabled = dogOpts.RescueAllies;
+                        dogAccounts = dogOpts.RescueAccounts();
                     }
                 }
                 catch { }
-            }
 
-            if (!_isClosing)
-            {
-                Dispatcher.UIThread.Post(() =>
+                foreach (var (tab, pid) in entries)
                 {
-                    if (_isClosing) return;
-
-                    _watchdogEnabled = dogEnabled;
-                    _watchdogAccounts.Clear();
-                    foreach (var da in dogAccounts)
-                        _watchdogAccounts[da.Account] = da;
-
-                    foreach (var (pid, location) in locations)
-                        RecordClientLocation(pid, location);
-
-                    foreach (var (pid, sName, sRun) in scripts)
-                        if (!_childScriptStates.ContainsKey(pid))
-                            _childScriptStates[pid] = new ChildScriptState(sName, sRun, false);
-
-                    foreach (var (tab, username) in updates)
+                    if (pid == 0) continue;
+                    try
                     {
-                        if (!_tabs.TryGetValue(tab, out TabInfo? tInfo))
-                            continue;
+                        string file = Path.Combine(dir, $"{pid}.txt");
+                        if (File.Exists(file))
+                        {
+                            DateTime mtime = File.GetLastWriteTimeUtc(file);
+                            if (!_lastTitleWriteUtc.TryGetValue(pid, out DateTime prevMtime) || prevMtime != mtime)
+                            {
+                                _lastTitleWriteUtc[pid] = mtime;
+                                string username = File.ReadAllText(file).Trim();
+                                if (!string.IsNullOrWhiteSpace(username))
+                                    updates.Add((tab, username));
+                            }
+                        }
 
-                        tInfo.LastCharacterName = username;
-                        ApplyTabHeaderTitle(tab, tInfo);
+                        string locationFile = Path.Combine(dir, $"{pid}.location.json");
+                        if (File.Exists(locationFile))
+                        {
+                            DateTime locMtime = File.GetLastWriteTimeUtc(locationFile);
+                            if (!_lastLocationWriteUtc.TryGetValue(pid, out DateTime prevLocMtime) || prevLocMtime != locMtime)
+                            {
+                                _lastLocationWriteUtc[pid] = locMtime;
+                                ArmyClientLocation? location = JsonSerializer.Deserialize<ArmyClientLocation>(File.ReadAllText(locationFile));
+                                if (location != null
+                                    && !string.IsNullOrWhiteSpace(location.Map)
+                                    && location.UpdatedUtc >= DateTime.UtcNow.AddSeconds(-5))
+                                    locations.Add((pid, location));
+                            }
+                        }
+
+                        if (!_childScriptStates.ContainsKey(pid))
+                        {
+                            string stateFile = Path.Combine(dir, $"{pid}.state");
+                            if (File.Exists(stateFile))
+                            {
+                                string[] lines = File.ReadAllLines(stateFile);
+                                string sName = lines.Length > 0 && !string.IsNullOrWhiteSpace(lines[0])
+                                    ? Path.GetFileName(lines[0].Trim())
+                                    : string.Empty;
+                                bool sRun = lines.Length > 1 && lines[1].Trim() == "1";
+                                if (!string.IsNullOrWhiteSpace(sName) || sRun)
+                                    scripts.Add((pid, sName, sRun));
+                            }
+                        }
                     }
-                    UpdateStatusBar();
-                }, DispatcherPriority.Background);
+                    catch { }
+                }
+
+                if (!_isClosing)
+                {
+                    Dispatcher.UIThread.Post(() =>
+                    {
+                        if (_isClosing) return;
+
+                        _watchdogEnabled = dogEnabled;
+                        _watchdogAccounts.Clear();
+                        foreach (var da in dogAccounts)
+                            _watchdogAccounts[da.Account] = da;
+
+                        foreach (var (pid, location) in locations)
+                            RecordClientLocation(pid, location);
+
+                        foreach (var (pid, sName, sRun) in scripts)
+                            if (!_childScriptStates.ContainsKey(pid))
+                                _childScriptStates[pid] = new ChildScriptState(sName, sRun, false);
+
+                        foreach (var (tab, username) in updates)
+                        {
+                            if (!_tabs.TryGetValue(tab, out TabInfo? tInfo))
+                                continue;
+
+                            tInfo.LastCharacterName = username;
+                            ApplyTabHeaderTitle(tab, tInfo);
+                        }
+                        UpdateStatusBar();
+                    }, DispatcherPriority.Background);
+                }
+            }
+            finally
+            {
+                Volatile.Write(ref _syncTabTitlesInFlight, 0);
             }
         });
     }
@@ -782,7 +804,7 @@ public partial class TabbedHostWindow : Window
             ? info.LastCharacterName
             : $"Tab {info.ClientNumber}";
 
-        var titleBlock = headerPanel.Children.OfType<TextBlock>().FirstOrDefault(tb => tb.Text != "✕");
+        var titleBlock = info.TitleBlock ?? headerPanel.Children.OfType<TextBlock>().FirstOrDefault(tb => tb.Text != "✕");
         var editBox = headerPanel.Children.OfType<TextBox>().FirstOrDefault();
         if (titleBlock != null && titleBlock.Text != displayName)
         {

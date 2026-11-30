@@ -6,7 +6,6 @@ use std::sync::OnceLock;
 use crate::BonxieWlHost;
 
 const GL_TEXTURE_2D: u32 = 0x0DE1;
-const GL_TEXTURE_BINDING_2D: u32 = 0x8069;
 const GL_TEXTURE_MIN_FILTER: u32 = 0x2801;
 const GL_TEXTURE_MAG_FILTER: u32 = 0x2800;
 const GL_TEXTURE_WRAP_S: u32 = 0x2802;
@@ -40,7 +39,6 @@ type GlGenTexturesFn = unsafe extern "C" fn(i32, *mut u32);
 type GlDeleteTexturesFn = unsafe extern "C" fn(i32, *const u32);
 type GlBindTextureFn = unsafe extern "C" fn(u32, u32);
 type GlTexParameteriFn = unsafe extern "C" fn(u32, u32, i32);
-type GlGetIntegervFn = unsafe extern "C" fn(u32, *mut i32);
 
 struct EglProcs {
     get_current_display: EglGetCurrentDisplayFn,
@@ -52,7 +50,6 @@ struct EglProcs {
     delete_textures: GlDeleteTexturesFn,
     bind_texture: GlBindTextureFn,
     tex_parameteri: GlTexParameteriFn,
-    get_integerv: GlGetIntegervFn,
 }
 
 static EGL_PROCS: OnceLock<Option<EglProcs>> = OnceLock::new();
@@ -109,7 +106,6 @@ fn get_egl_procs() -> Option<&'static EglProcs> {
             let del_tex_sym = resolve_gl_proc(get_proc_address, b"glDeleteTextures\0");
             let bind_tex_sym = resolve_gl_proc(get_proc_address, b"glBindTexture\0");
             let tex_param_sym = resolve_gl_proc(get_proc_address, b"glTexParameteri\0");
-            let get_int_sym = resolve_gl_proc(get_proc_address, b"glGetIntegerv\0");
 
             if create_sym.is_null()
                 || destroy_sym.is_null()
@@ -118,7 +114,6 @@ fn get_egl_procs() -> Option<&'static EglProcs> {
                 || del_tex_sym.is_null()
                 || bind_tex_sym.is_null()
                 || tex_param_sym.is_null()
-                || get_int_sym.is_null()
             {
                 return None;
             }
@@ -133,7 +128,6 @@ fn get_egl_procs() -> Option<&'static EglProcs> {
                 delete_textures: std::mem::transmute(del_tex_sym),
                 bind_texture: std::mem::transmute(bind_tex_sym),
                 tex_parameteri: std::mem::transmute(tex_param_sym),
-                get_integerv: std::mem::transmute(get_int_sym),
             })
         })
         .as_ref()
@@ -337,9 +331,6 @@ pub unsafe extern "C" fn bonxie_wl_import_dmabuf_texture(
         return -1;
     }
 
-    let mut prev_tex: i32 = 0;
-    (procs.get_integerv)(GL_TEXTURE_BINDING_2D, &mut prev_tex);
-
     let mut tex: u32 = 0;
     (procs.gen_textures)(1, &mut tex);
     if tex == 0 {
@@ -353,7 +344,6 @@ pub unsafe extern "C" fn bonxie_wl_import_dmabuf_texture(
     (procs.tex_parameteri)(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
     (procs.tex_parameteri)(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
     (procs.image_target_texture_2d)(GL_TEXTURE_2D, img);
-    (procs.bind_texture)(GL_TEXTURE_2D, prev_tex as u32);
 
     *out_seq = published.serial;
     *out_buffer_id = frame.id;
@@ -383,11 +373,8 @@ pub unsafe extern "C" fn bonxie_wl_rebind_dmabuf_texture(
         return 0;
     }
 
-    let mut prev_tex: i32 = 0;
-    (procs.get_integerv)(GL_TEXTURE_BINDING_2D, &mut prev_tex);
     (procs.bind_texture)(GL_TEXTURE_2D, gl_tex);
     (procs.image_target_texture_2d)(GL_TEXTURE_2D, egl_image);
-    (procs.bind_texture)(GL_TEXTURE_2D, prev_tex as u32);
     1
 }
 

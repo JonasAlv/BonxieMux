@@ -411,11 +411,11 @@ public partial class TabbedHostWindow
         
         Border focusDot = new Border
         {
-            Width = 6,
-            Height = 6,
-            CornerRadius = new CornerRadius(3),
-            VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(0, 0, 6, 0),
+            Height = 2,
+            CornerRadius = new CornerRadius(1),
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            VerticalAlignment = VerticalAlignment.Bottom,
+            IsHitTestVisible = false,
             IsVisible = false
         };
         UiTokens.Bind(focusDot, Border.BackgroundProperty, UiTokens.SkuaAccentBrush);
@@ -442,11 +442,19 @@ public partial class TabbedHostWindow
         {
             Text = tabName,
             VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(0, 0, 6, 0),
+            Margin = new Thickness(0, 0, 0, 2),
             FontWeight = FontWeight.SemiBold
         };
         Skua.Shared.Avalonia.Theming.UiTokens.Bind(title, TextBlock.FontSizeProperty, Skua.Shared.Avalonia.Theming.UiTokens.UiFontBody);
         Skua.Shared.Avalonia.Theming.UiTokens.Bind(title, TextBlock.ForegroundProperty, Skua.Shared.Avalonia.Theming.UiTokens.SkuaTextBrush);
+
+        Grid titleHost = new Grid
+        {
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(0, 0, 6, 0)
+        };
+        titleHost.Children.Add(title);
+        titleHost.Children.Add(focusDot);
 
         Border closeBtn = new Border
         {
@@ -467,19 +475,6 @@ public partial class TabbedHostWindow
         UiTokens.Bind(closeTxt, TextBlock.FontSizeProperty, UiTokens.UiFontMicro);
         UiTokens.Bind(closeTxt, TextBlock.ForegroundProperty, UiTokens.SkuaMutedTextBrush);
         closeBtn.Child = closeTxt;
-
-        Codicon crown = new()
-        {
-            Kind = CodiconKind.StarFull,
-            Width = 10,
-            Height = 10,
-            IsVisible = false,
-            IsHitTestVisible = false,
-            HorizontalAlignment = HorizontalAlignment.Center,
-            VerticalAlignment = VerticalAlignment.Top,
-            Margin = new Thickness(0, -8, 6, 0)
-        };
-        UiTokens.Bind(crown, Codicon.ForegroundProperty, UiTokens.SkuaWarningBrush);
 
         Codicon detachedIcon = new()
         {
@@ -505,14 +500,10 @@ public partial class TabbedHostWindow
         };
         UiTokens.Bind(scriptDot, Border.BackgroundProperty, UiTokens.SkuaSuccessBrush);
 
-        Grid iconHost = new Grid { VerticalAlignment = VerticalAlignment.Center };
-        iconHost.Children.Add(focusDot);
-        iconHost.Children.Add(crown);
-        headerPanel.Children.Add(iconHost);
         headerPanel.Children.Add(detachedIcon);
         headerPanel.Children.Add(scriptDot);
         headerPanel.Children.Add(editTitle);
-        headerPanel.Children.Add(title);
+        headerPanel.Children.Add(titleHost);
         headerPanel.Children.Add(closeBtn);
 
         closeBtn.PointerEntered += (s, ev) =>
@@ -532,7 +523,7 @@ public partial class TabbedHostWindow
             LastCharacterName = userArg,
             AccountOrderKey = AccountKey(clientArgs ?? Array.Empty<string>()),
             HeaderPanel = headerPanel,
-            Crown = crown,
+            TitleBlock = title,
             DetachedIcon = detachedIcon,
             FocusDot = focusDot,
             ScriptDot = scriptDot
@@ -547,14 +538,14 @@ public partial class TabbedHostWindow
                 title.Text = newName;
                 info.IsCustomNamed = true;
             }
-            title.IsVisible = true;
+            titleHost.IsVisible = true;
             editTitle.IsVisible = false;
         };
 
         title.DoubleTapped += (s, ev) =>
         {
             editTitle.Text = title.Text;
-            title.IsVisible = false;
+            titleHost.IsVisible = false;
             editTitle.IsVisible = true;
             
             Dispatcher.UIThread.Post(() => {

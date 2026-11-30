@@ -449,7 +449,7 @@ fn decide_frame_cb_action(
     elapsed_since_pending: Duration,
 ) -> FrameCbDecision {
     if !has_pending_cbs {
-        return FrameCbDecision::WaitMs(250);
+        return FrameCbDecision::WaitMs(2000);
     }
 
     if !visible {
@@ -577,13 +577,27 @@ fn run_dmabuf_loop(
                 .insert_client(stream, Arc::new(ClientState));
         }
 
+        let mut pending_motion: Option<(f64, f64)> = None;
         while let Ok(ev) = input_rx.try_recv() {
-            handle_input(&mut state, &dh, ev);
+            match ev {
+                DmabufInput::PointerMotion { x, y } => {
+                    pending_motion = Some((x, y));
+                }
+                other => {
+                    if let Some((mx, my)) = pending_motion.take() {
+                        handle_input(&mut state, &dh, DmabufInput::PointerMotion { x: mx, y: my });
+                    }
+                    handle_input(&mut state, &dh, other);
+                }
+            }
+        }
+        if let Some((mx, my)) = pending_motion {
+            handle_input(&mut state, &dh, DmabufInput::PointerMotion { x: mx, y: my });
         }
 
         let _ = display.dispatch_clients(&mut state);
         state.promote_acquired_buffer(acquired_serial.swap(0, Ordering::AcqRel));
-        if state.last_uncapped_check.elapsed() >= Duration::from_millis(250) {
+        if state.last_uncapped_check.elapsed() >= Duration::from_secs(2) {
             state.last_uncapped_check = Instant::now();
             let was_effective_uncapped = state.effective_uncapped();
             state.uncapped = read_uncapped_file(&state.uncapped_path);
@@ -629,7 +643,7 @@ fn run_dmabuf_loop(
         ) {
             FrameCbDecision::FlushNow => {
                 state.flush_frame_callbacks();
-                250
+                2000
             }
             FrameCbDecision::WaitMs(ms) => ms,
         };

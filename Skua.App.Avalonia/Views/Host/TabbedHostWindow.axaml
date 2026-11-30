@@ -179,12 +179,6 @@
                                         <Style Selector="TabControl /template/ Rectangle#PART_Separator">
                                             <Setter Property="IsVisible" Value="False" />
                                         </Style>
-                                        <Style Selector="TabItem.follow-group /template/ Border#PART_LayoutRoot">
-                                            <Setter Property="Background" Value="{DynamicResource FollowGroupBrush}" />
-                                        </Style>
-                                        <Style Selector="TabItem.follow-group:pointerover /template/ Border#PART_LayoutRoot">
-                                            <Setter Property="Background" Value="{DynamicResource FollowGroupHoverBrush}" />
-                                        </Style>
                                         <Style Selector="TabItem.tab-dragging /template/ Border#PART_LayoutRoot">
                                             <Setter Property="Background" Value="{DynamicResource SkuaSelectionBrush}" />
                                             <Setter Property="BorderBrush" Value="{DynamicResource SkuaAccentBrush}" />
@@ -197,9 +191,6 @@
                                         <Style Selector="TabItem.tab-detached /template/ Border#PART_LayoutRoot">
                                             <Setter Property="BorderBrush" Value="{DynamicResource SkuaBorderStrongBrush}" />
                                             <Setter Property="BorderThickness" Value="1,1,1,1" />
-                                        </Style>
-                                        <Style Selector="TabItem.follow-group:selected /template/ Border#PART_LayoutRoot">
-                                            <Setter Property="Background" Value="{DynamicResource FollowGroupSelectedBrush}" />
                                         </Style>
                                         <Style Selector="TabItem.drag-source">
                                             <Setter Property="Opacity" Value="{DynamicResource UiDragOpacity}" />

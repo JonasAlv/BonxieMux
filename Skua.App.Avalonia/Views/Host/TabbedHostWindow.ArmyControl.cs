@@ -627,6 +627,8 @@ public partial class TabbedHostWindow
 
     private string GetTabTitle(TabItem tab)
     {
+        if (_tabs.TryGetValue(tab, out TabInfo? info) && !string.IsNullOrWhiteSpace(info.TitleBlock?.Text))
+            return info.TitleBlock.Text;
         if (tab.Header is StackPanel headerPanel)
         {
             var text = headerPanel.Children.OfType<TextBlock>().FirstOrDefault(block => block.Text != "✕")?.Text;

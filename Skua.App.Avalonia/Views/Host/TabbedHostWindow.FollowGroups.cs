@@ -1,5 +1,4 @@
 using Avalonia.Controls;
-using Avalonia.Media;
 using Skua.Backend.Army;
 using System;
 using System.Collections.Generic;
@@ -26,16 +25,16 @@ public partial class TabbedHostWindow
         List<string> names = tabs.Select(t => _tabs[t].AccountOrderKey).ToList();
         List<FollowGroups.Group> groups = FollowGroups.Build(names, _follows);
         string signature = FollowGroups.Signature(names, groups);
-        if (signature != _followSignature || tabs.Count != _followTabCount)
+        if (signature == _followSignature && tabs.Count == _followTabCount)
+            return;
+
+        _followSignature = signature;
+        _followTabCount = tabs.Count;
+        if (BringGroupsTogether(tabs, groups))
         {
-            _followSignature = signature;
-            _followTabCount = tabs.Count;
-            if (BringGroupsTogether(tabs, groups))
-            {
-                tabs = InstancesTabControl.Items.OfType<TabItem>().Where(_tabs.ContainsKey).ToList();
-                names = tabs.Select(t => _tabs[t].AccountOrderKey).ToList();
-                groups = FollowGroups.Build(names, _follows);
-            }
+            tabs = InstancesTabControl.Items.OfType<TabItem>().Where(_tabs.ContainsKey).ToList();
+            names = tabs.Select(t => _tabs[t].AccountOrderKey).ToList();
+            groups = FollowGroups.Build(names, _follows);
         }
         ApplyGroupLook(tabs, groups);
         _activeFollowGroupCount = groups.Count;
@@ -71,22 +70,11 @@ public partial class TabbedHostWindow
             TabInfo info = _tabs[tabs[i]];
             if (info.HeaderPanel is null)
                 continue;
-            FollowGroups.Group? crowned = groups.FirstOrDefault(g => g.MasterTab == i && g.Followers > 0);
-            if (info.Crown is not null)
-                info.Crown.IsVisible = crowned is not null;
             FollowGroups.Group? group = groups.FirstOrDefault(g => g.Tabs.Contains(i));
-            if (group is null)
-            {
-                tabs[i].Classes.Set("follow-group", false);
-                ToolTip.SetTip(info.HeaderPanel, null);
-                continue;
-            }
-            Color color = Color.Parse(FollowGroups.ColorHexFor(group.Master));
-            tabs[i].Resources["FollowGroupBrush"] = new SolidColorBrush(color, 0.30);
-            tabs[i].Resources["FollowGroupHoverBrush"] = new SolidColorBrush(color, 0.42);
-            tabs[i].Resources["FollowGroupSelectedBrush"] = new SolidColorBrush(color, 0.36);
-            tabs[i].Classes.Set("follow-group", true);
-            ToolTip.SetTip(info.HeaderPanel, group.MasterTab == i ? $"Leading {group.Followers} follower(s)" : $"Following {group.Master}");
+            string? tip = group is null
+                ? null
+                : (group.MasterTab == i ? $"Leading {group.Followers} follower(s)" : $"Following {group.Master}");
+            SetTipIfChanged(info.HeaderPanel, tip);
         }
     }
 }

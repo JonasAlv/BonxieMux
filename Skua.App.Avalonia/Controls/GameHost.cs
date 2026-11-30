@@ -694,8 +694,9 @@ public class GameHost : Control, ICustomHitTest
             SyncPollTimerState();
             if (IsVisible)
             {
+                UpdateRefreshRateForWindow();
+                SendResizeIfNeeded();
                 _requestNextFrame?.Invoke();
-                ForceRefreshFrame();
             }
         }
     }
@@ -747,7 +748,8 @@ public class GameHost : Control, ICustomHitTest
 
     private void OnTrackedTopLevelPositionChanged(object? sender, PixelPointEventArgs e)
     {
-        UpdateRefreshRateForWindow();
+        if (IsVisible)
+            UpdateRefreshRateForWindow();
     }
 
     private void OnTrackedTopLevelPropertyChanged(object? sender, AvaloniaPropertyChangedEventArgs e)
@@ -819,7 +821,7 @@ public class GameHost : Control, ICustomHitTest
         base.OnPointerMoved(e);
         if (_flash is null && _remoteChildPid <= 0 && _waylandHost == IntPtr.Zero)
             return;
-        double scale = TopLevel.GetTopLevel(this)?.RenderScaling ?? 1.0;
+        double scale = (_trackedTopLevel ?? TopLevel.GetTopLevel(this))?.RenderScaling ?? 1.0;
         (double x, double y) = MapPointerPosition(e.GetPosition(this), scale);
         if (_waylandHost != IntPtr.Zero)
             BonxieWaylandNative.PointerMotion(_waylandHost, x, y);
@@ -836,7 +838,7 @@ public class GameHost : Control, ICustomHitTest
         if (_flash is null && _remoteChildPid <= 0 && _waylandHost == IntPtr.Zero)
             return;
 
-        double scale = TopLevel.GetTopLevel(this)?.RenderScaling ?? 1.0;
+        double scale = (_trackedTopLevel ?? TopLevel.GetTopLevel(this))?.RenderScaling ?? 1.0;
         (double x, double y) = MapPointerPosition(e.GetPosition(this), scale);
         PointerUpdateKind kind = e.GetCurrentPoint(this).Properties.PointerUpdateKind;
 
