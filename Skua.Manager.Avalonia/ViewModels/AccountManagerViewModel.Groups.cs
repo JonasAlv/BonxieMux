@@ -122,67 +122,33 @@ public sealed partial class AccountManagerViewModel
 
     private void _SaveGroups()
     {
-        PerformInternalSettingsChange(() =>
-        {
-            List<GroupData> groupsData = Groups.Select(g => new GroupData
-            {
-                Name = g.Name,
-                Accounts = g.Accounts.Select<IAccountItemViewModel, string>(a => a.Username).ToList()
-            }).ToList();
-
-            _settingsService.Set("AccountGroups", groupsData);
-            _SaveAccountsInternal();
-        });
+        IEnumerable<Services.Accounts.AccountGroupRecord> groupRecords = Groups.Select(g =>
+            new Services.Accounts.AccountGroupRecord(g.Name, g.Accounts.Select(a => a.Username).ToList()));
+        _accountStore.SaveGroups(groupRecords, BuildAccountRecords());
     }
 
     private void _GetSavedGroups()
     {
-        try
-        {
-            List<GroupData>? groupsData = _settingsService.Get<List<GroupData>>("AccountGroups");
-
-            if (groupsData == null || groupsData.Count == 0)
-            {
-                Groups.Clear();
-                return;
-            }
-
-            List<GroupItemViewModel> loadedGroups = new();
-
-            foreach (GroupData groupData in groupsData)
-            {
-                try
-                {
-                    if (string.IsNullOrEmpty(groupData.Name))
-                        continue;
-
-                    GroupItemViewModel group = new(groupData.Name);
-
-                    foreach (string username in groupData.Accounts)
-                    {
-                        if (!string.IsNullOrEmpty(username))
-                        {
-                            IAccountItemViewModel? account = Accounts.FirstOrDefault(a => a.Username.Equals(username, StringComparison.OrdinalIgnoreCase));
-                            if (account != null && !group.Accounts.Contains(account))
-                            {
-                                group.Accounts.Add(account);
-                            }
-                        }
-                    }
-
-                    loadedGroups.Add(group);
-                }
-                catch
-                {
-                    continue;
-                }
-            }
-
-            Groups.ReplaceRange(loadedGroups);
-        }
-        catch
+        IReadOnlyList<Services.Accounts.AccountGroupRecord> groupsData = _accountStore.LoadGroups();
+        if (groupsData.Count == 0)
         {
             Groups.Clear();
+            return;
         }
+
+        List<GroupItemViewModel> loadedGroups = new();
+        foreach (Services.Accounts.AccountGroupRecord groupData in groupsData)
+        {
+            GroupItemViewModel group = new(groupData.Name);
+            foreach (string username in groupData.AccountUsernames)
+            {
+                IAccountItemViewModel? account = Accounts.FirstOrDefault(a => a.Username.Equals(username, StringComparison.OrdinalIgnoreCase));
+                if (account != null && !group.Accounts.Contains(account))
+                    group.Accounts.Add(account);
+            }
+            loadedGroups.Add(group);
+        }
+
+        Groups.ReplaceRange(loadedGroups);
     }
 }

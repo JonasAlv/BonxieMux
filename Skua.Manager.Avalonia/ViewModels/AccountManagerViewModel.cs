@@ -2,18 +2,18 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.DependencyInjection;
 using CommunityToolkit.Mvvm.Input;
 using CommunityToolkit.Mvvm.Messaging;
-using Microsoft.Extensions.DependencyInjection;
-using Newtonsoft.Json;
 using Skua.Core.Interfaces;
 using Skua.Core.Interfaces.ViewModels;
 using Skua.Core.Messaging;
 using Skua.Core.Models;
 using Skua.Core.Models.Servers;
 using Skua.Core.Utils;
-using Skua.Manager.Avalonia.Services;
+using Skua.Manager.Avalonia.Services.Accounts;
+using Skua.Manager.Avalonia.Services.Processes;
+using Skua.Manager.Avalonia.Services.Scripts;
+using Skua.Manager.Avalonia.Services.Servers;
 using Skua.Shared.Avalonia.ViewModels;
 using Skua.Shared.Avalonia.ViewModels.Dialogs;
-using Skua.Shared.Avalonia.ViewModels.ScriptRepo;
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
@@ -28,7 +28,14 @@ namespace Skua.Manager.Avalonia.ViewModels;
 
 public sealed partial class AccountManagerViewModel : BotControlViewModelBase
 {
-    public AccountManagerViewModel(ISettingsService settingsService, IDialogService dialogService, IFileDialogService fileService, IScriptManager scriptManager)
+    public AccountManagerViewModel(
+        ISettingsService settingsService,
+        IDialogService dialogService,
+        IFileDialogService fileService,
+        IAccountStore accountStore,
+        IServerCatalogService serverCatalog,
+        IScriptConfigLauncher scriptConfigLauncher,
+        IClientProcessService clientProcessService)
         : base("Accounts")
     {
         IMessengerExtensions.Register<AccountManagerViewModel, RemoveAccountMessage>(Messenger, this, (r, m) => r._RemoveAccount(m.Account));
@@ -42,12 +49,17 @@ public sealed partial class AccountManagerViewModel : BotControlViewModelBase
         IMessengerExtensions.Register<AccountManagerViewModel, StartGroupMessage>(Messenger, this, (r, m) => r._StartGroup(m.Group, m.WithScript, m.NewWindow));
         StrongReferenceMessenger.Default.Register<AccountManagerViewModel, LoadScriptMessage, int>(this,
             (int)MessageChannels.ScriptStatus, (r, m) => r.HandleLoadScript(m));
+
         _settingsService = settingsService;
         _dialogService = dialogService;
         _fileService = fileService;
-        _scriptManager = scriptManager;
+        _accountStore = accountStore;
+        _serverCatalog = serverCatalog;
+        _scriptConfigLauncher = scriptConfigLauncher;
+        _clientProcessService = clientProcessService;
+
         ServerList = new();
-        Task.Run(async () => await _GetServers());
+        _ = LoadServersAsync();
         Accounts = new();
         _GetSavedAccounts();
         _GetSavedGroups();
@@ -58,14 +70,16 @@ public sealed partial class AccountManagerViewModel : BotControlViewModelBase
         _showGridView = _settingsService.Get("ShowGridView", false);
         _startInGridView = _settingsService.Get("StartInGridView", false);
         _launchDelaySeconds = Math.Clamp(_settingsService.Get("LaunchDelaySeconds", 1), 0, 60);
-        SetupSettingsWatcher();
+        _accountStore.ExternalSettingsChanged += ScheduleReload;
     }
 
-    private readonly string _exePath = SkuaExecutableLocator.ExecutablePath;
     private readonly ISettingsService _settingsService;
     private readonly IDialogService _dialogService;
     private readonly IFileDialogService _fileService;
-    private readonly IScriptManager _scriptManager;
+    private readonly IAccountStore _accountStore;
+    private readonly IServerCatalogService _serverCatalog;
+    private readonly IScriptConfigLauncher _scriptConfigLauncher;
+    private readonly IClientProcessService _clientProcessService;
 
     public RangedObservableCollection<IAccountItemViewModel> Accounts { get; }
     public RangedObservableCollection<IAccountItemViewModel> FilteredAccounts { get; } = new();
@@ -216,7 +230,7 @@ public sealed partial class AccountManagerViewModel : BotControlViewModelBase
         }
         else
         {
-            AccountItemViewModel newAccount = new()
+            AccountItemViewModel newAccount = new(() => _accountStore.AnonymiseAccounts)
             {
                 Username = username,
                 Password = password,
@@ -467,6 +481,66 @@ public sealed partial class AccountManagerViewModel : BotControlViewModelBase
 
     public void SaveAccounts() => _SaveAccounts();
 
+    public bool TryUpdateAccount(IAccountItemViewModel account, string newUsername, string displayName, string password, IEnumerable<string> tags)
+    {
+        string trimmedUser = newUsername.Trim();
+        if (string.IsNullOrWhiteSpace(trimmedUser) || string.IsNullOrWhiteSpace(password))
+        {
+            _dialogService.ShowMessageBox("Username and password must not be empty.", "Invalid Input");
+            return false;
+        }
+
+        if (!string.Equals(account.Username, trimmedUser, StringComparison.OrdinalIgnoreCase) &&
+            Accounts.Any(a => !ReferenceEquals(a, account) && string.Equals(a.Username, trimmedUser, StringComparison.OrdinalIgnoreCase)))
+        {
+            _dialogService.ShowMessageBox($"An account with username '{trimmedUser}' already exists.", "Duplicate Username");
+            return false;
+        }
+
+        account.Username = trimmedUser;
+        account.DisplayName = string.IsNullOrWhiteSpace(displayName) ? string.Empty : displayName.Trim();
+        account.Password = password;
+
+        account.Tags.Clear();
+        foreach (string tag in tags)
+            account.Tags.Add(tag);
+
+        account.RefreshDisplayName();
+        SaveAccounts();
+        RefreshTagFilters();
+        ApplyTagFilter();
+        return true;
+    }
+
+    public void ReplaceAccountTags(IAccountItemViewModel account, string rawTags)
+    {
+        List<string> tags = AccountStore.ParseTags(rawTags);
+        account.Tags.Clear();
+        foreach (string tag in tags)
+            account.Tags.Add(tag);
+
+        SaveAccounts();
+        RefreshTagFilters();
+        ApplyTagFilter();
+    }
+
+    public void AddTagsToSelected(string rawTags)
+    {
+        List<string> tags = AccountStore.ParseTags(rawTags);
+        foreach (IAccountItemViewModel account in Accounts.Where(a => a.UseCheck))
+        {
+            foreach (string tag in tags)
+            {
+                if (!account.Tags.Contains(tag))
+                    account.Tags.Add(tag);
+            }
+        }
+
+        SaveAccounts();
+        RefreshTagFilters();
+        ApplyTagFilter();
+    }
+
     [RelayCommand]
     public void SaveSetup()
     {
@@ -481,81 +555,27 @@ public sealed partial class AccountManagerViewModel : BotControlViewModelBase
 
     private volatile bool _isLaunching = false;
     private volatile bool _pendingReload = false;
-    private int _isSavingInternalCounter = 0;
-    private FileSystemWatcher? _settingsWatcher;
-    private CancellationTokenSource? _reloadDebounceCts;
-    private readonly object _reloadLock = new();
 
     private void PerformInternalSettingsChange(Action action)
-    {
-        Interlocked.Increment(ref _isSavingInternalCounter);
-        try
-        {
-            action();
-        }
-        finally
-        {
-            Task.Delay(1000).ContinueWith(_ => Interlocked.Decrement(ref _isSavingInternalCounter));
-        }
-    }
+        => _accountStore.RunInternalSettingsChange(action);
 
     public void ScheduleReload()
     {
-        if (_isSavingInternalCounter > 0) return;
         if (_isLaunching)
         {
             _pendingReload = true;
             return;
         }
-        lock (_reloadLock)
+
+        Dispatcher.UIThread.Post(() =>
         {
-            _reloadDebounceCts?.Cancel();
-            _reloadDebounceCts?.Dispose();
-            _reloadDebounceCts = new CancellationTokenSource();
-            CancellationToken token = _reloadDebounceCts.Token;
-
-            Task.Delay(250, token).ContinueWith(t =>
+            if (_isLaunching)
             {
-                if (t.IsCanceled) return;
-                Dispatcher.UIThread.Post(() =>
-                {
-                    if (_isSavingInternalCounter > 0 || _isLaunching)
-                    {
-                        if (_isLaunching) _pendingReload = true;
-                        return;
-                    }
-                    ReloadAccountsAndGroups();
-                }, DispatcherPriority.Background);
-            }, TaskScheduler.Default);
-        }
-    }
-
-    private void SetupSettingsWatcher()
-    {
-        try
-        {
-            string dir = ClientFileSources.SkuaDIR;
-            if (Directory.Exists(dir))
-            {
-                _settingsWatcher = new FileSystemWatcher(dir)
-                {
-                    NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.Size | NotifyFilters.FileName | NotifyFilters.CreationTime,
-                    EnableRaisingEvents = true
-                };
-
-                void OnFileChanged(string? fileName)
-                {
-                    if (string.IsNullOrEmpty(fileName)) return;
-                    if (!fileName.Equals("Skua.settings.json", StringComparison.OrdinalIgnoreCase)) return;
-                    ScheduleReload();
-                }
-
-                _settingsWatcher.Changed += (s, e) => OnFileChanged(e.Name);
-                _settingsWatcher.Created += (s, e) => OnFileChanged(e.Name);
-                _settingsWatcher.Renamed += (s, e) => OnFileChanged(e.Name);
+                _pendingReload = true;
+                return;
             }
-        }
-        catch { }
+            ReloadAccountsAndGroups();
+        }, DispatcherPriority.Background);
     }
 
     [RelayCommand]
@@ -568,7 +588,7 @@ public sealed partial class AccountManagerViewModel : BotControlViewModelBase
     {
         try
         {
-            _settingsService.ReloadSettings();
+            _accountStore.ReloadSettings();
             _GetSavedAccounts();
             _GetSavedGroups();
             RefreshTagFilters();
@@ -577,87 +597,58 @@ public sealed partial class AccountManagerViewModel : BotControlViewModelBase
         catch { }
     }
 
-    private void _SaveAccounts()
-    {
-        PerformInternalSettingsChange(() =>
-        {
-            _SaveAccountsInternal();
-        });
-    }
+    private IEnumerable<AccountRecord> BuildAccountRecords() => Accounts.Select(a => new AccountRecord(
+        a.Username,
+        a.Password,
+        a.DisplayName ?? string.Empty,
+        a.UseCheck,
+        a.Tags.ToList()));
 
-    private void _SaveAccountsInternal()
-    {
-        Dictionary<string, AccountData> accs = new(StringComparer.OrdinalIgnoreCase);
-        foreach (IAccountItemViewModel account in Accounts)
-        {
-            accs[account.Username] = new AccountData
-            {
-                DisplayName = account.DisplayName,
-                Password = account.Password,
-                Tags = account.Tags.ToList(),
-                UseCheck = account.UseCheck
-            };
-        }
+    private void _SaveAccounts() => _accountStore.SaveAccounts(BuildAccountRecords());
 
-        _settingsService.Set("ManagedAccounts", accs);
-    }
+    private void _SaveAccountsInternal() => _accountStore.SaveAccounts(BuildAccountRecords());
 
     private void _GetSavedAccounts()
     {
-        Dictionary<string, AccountData>? accs = _settingsService.Get<Dictionary<string, AccountData>>("ManagedAccounts");
-        if (accs is null)
+        IReadOnlyList<AccountRecord> accs = _accountStore.LoadAccounts();
+        if (accs.Count == 0 && Accounts.Count == 0)
             return;
 
+        HashSet<string> loadedUsers = accs.Select(a => a.Username).ToHashSet(StringComparer.OrdinalIgnoreCase);
         HashSet<string> currentlyChecked = Accounts.Where(a => a.UseCheck).Select(a => a.Username).ToHashSet(StringComparer.OrdinalIgnoreCase);
 
         for (int i = Accounts.Count - 1; i >= 0; i--)
         {
-            if (!accs.ContainsKey(Accounts[i].Username))
-            {
+            if (!loadedUsers.Contains(Accounts[i].Username))
                 Accounts.RemoveAt(i);
-            }
         }
 
-        foreach (KeyValuePair<string, AccountData> kvp in accs)
+        foreach (AccountRecord record in accs)
         {
-            string password = kvp.Value.Password ?? string.Empty;
-            if (Skua.Core.Utils.CryptoUtils.IsEncrypted(password))
-                password = Skua.Core.Utils.CryptoUtils.Decrypt(password);
-
-            IAccountItemViewModel? existing = Accounts.FirstOrDefault(a => a.Username.Equals(kvp.Key, StringComparison.OrdinalIgnoreCase));
+            IAccountItemViewModel? existing = Accounts.FirstOrDefault(a => a.Username.Equals(record.Username, StringComparison.OrdinalIgnoreCase));
             if (existing != null)
             {
-                existing.DisplayName = kvp.Value.DisplayName;
-                existing.Password = password;
+                existing.DisplayName = record.DisplayName;
+                existing.Password = record.Password;
 
-                if (kvp.Value.Tags != null)
-                {
-                    if (!existing.Tags.SequenceEqual(kvp.Value.Tags))
-                    {
-                        existing.Tags.Clear();
-                        foreach (string tag in kvp.Value.Tags)
-                            existing.Tags.Add(tag);
-                    }
-                }
-                else
+                if (!existing.Tags.SequenceEqual(record.Tags))
                 {
                     existing.Tags.Clear();
+                    foreach (string tag in record.Tags)
+                        existing.Tags.Add(tag);
                 }
             }
             else
             {
-                AccountItemViewModel accountVm = new()
+                AccountItemViewModel accountVm = new(() => _accountStore.AnonymiseAccounts)
                 {
-                    Username = kvp.Key,
-                    DisplayName = kvp.Value.DisplayName,
-                    Password = password,
-                    UseCheck = kvp.Value.UseCheck || currentlyChecked.Contains(kvp.Key)
+                    Username = record.Username,
+                    DisplayName = record.DisplayName,
+                    Password = record.Password,
+                    UseCheck = record.UseCheck || currentlyChecked.Contains(record.Username)
                 };
-                if (kvp.Value.Tags != null)
-                {
-                    foreach (string tag in kvp.Value.Tags)
-                        accountVm.Tags.Add(tag);
-                }
+                foreach (string tag in record.Tags)
+                    accountVm.Tags.Add(tag);
                 Accounts.Add(accountVm);
             }
         }
@@ -667,124 +658,27 @@ public sealed partial class AccountManagerViewModel : BotControlViewModelBase
         SelectedAccountQuant = Accounts.Count(a => a.UseCheck);
     }
 
-
-    private async Task _GetServers()
+    private async Task LoadServersAsync()
     {
-        try
-        {
-            string response = await ValidatedHttpExtensions.GetStringAsync(HttpClients.GetAQContent
-, $"https://content.aq.com/game/api/data/servers");
+        IReadOnlyList<Server> servers = await _serverCatalog.LoadServersAsync();
+        if (servers.Count == 0)
+            return;
 
-            List<Server>? servers = JsonConvert.DeserializeObject<List<Server>>(response);
-            if (servers == null || servers.Count == 0)
-                return;
+        _cachedServers = servers.ToList();
+        ServerList.ReplaceRange(_cachedServers);
 
-            _cachedServers = servers;
-
-            ServerList.AddRange(_cachedServers);
-
-            string lastServer = _settingsService.Get<string>("LastServer");
-            Server? serverToSelect = null;
-            if (!string.IsNullOrEmpty(lastServer))
-                serverToSelect = Enumerable.FirstOrDefault<Server>(ServerList, s => s.Name == lastServer);
-            SelectedServer = serverToSelect ?? ServerList[0];
-
-            _ = RefreshServerPingsAsync(force: true);
-        }
-        catch
-        {
-        }
+        string lastServer = _settingsService.Get<string>("LastServer");
+        Server? serverToSelect = !string.IsNullOrEmpty(lastServer)
+            ? ServerList.FirstOrDefault(s => s.Name == lastServer)
+            : null;
+        SelectedServer = serverToSelect ?? ServerList[0];
     }
-
-    private DateTime _lastPingRun = DateTime.MinValue;
-    private int _pingRunning;
 
     public Task RefreshServerPingsAsync(bool force = false)
-    {
-        if (_isLaunching || _cachedServers.Count == 0)
-            return Task.CompletedTask;
-        if (!force && DateTime.UtcNow - _lastPingRun < TimeSpan.FromSeconds(30))
-            return Task.CompletedTask;
-        if (Interlocked.Exchange(ref _pingRunning, 1) == 1)
-            return Task.CompletedTask;
-
-        _lastPingRun = DateTime.UtcNow;
-        List<Server> servers = _cachedServers.ToList();
-        return Task.Run(async () =>
-        {
-            try
-            {
-                int thresholdMs = Math.Clamp(_settingsService.Get("ServerLatencyThresholdMs", ServerLatencyClassifier.DefaultThresholdMs), 50, 2000);
-                int nearThresholdPercent = Math.Clamp(_settingsService.Get("ServerLatencyNearThresholdPercent", ServerLatencyClassifier.DefaultNearThresholdPercent), 50, 95);
-                await Task.WhenAll(servers.Where(s => s.Online).Select(async server =>
-                {
-                    long? ms = await ServerPing.MeasureAsync(server.IP, server.Port);
-                    long ping = ms ?? Server.NoAnswer;
-                    ServerLatencyStatus status = ServerLatencyClassifier.Classify(ping, thresholdMs, nearThresholdPercent);
-                    Dispatcher.UIThread.Post(() =>
-                    {
-                        server.Ping = ping;
-                        server.LatencyStatus = status;
-                    });
-                }));
-            }
-            catch
-            {
-            }
-            finally
-            {
-                Interlocked.Exchange(ref _pingRunning, 0);
-            }
-        });
-    }
+        => _isLaunching ? Task.CompletedTask : _serverCatalog.RefreshPingsAsync(force);
 
     [RelayCommand]
-    public async Task EditScriptOptions()
-    {
-        string scriptPath = ScriptPath;
-        if (string.IsNullOrWhiteSpace(scriptPath))
-        {
-            _dialogService.ShowMessageBox("Please select a script first.", "No Script Selected");
-            return;
-        }
-
-        if (!File.Exists(scriptPath))
-        {
-            _dialogService.ShowMessageBox($"Script file not found:\n{scriptPath}", "Script Not Found");
-            return;
-        }
-
-        try
-        {
-            _scriptManager.OverrideStorage = null;
-            _scriptManager.SetLoadedScript(scriptPath);
-            object? compiled = await Task.Run(() => _scriptManager.Compile(File.ReadAllText(scriptPath)));
-            if (compiled == null)
-            {
-                _dialogService.ShowMessageBox("Failed to compile script for configuration.", "Script Error");
-                return;
-            }
-
-            _scriptManager.LoadScriptConfig(compiled);
-            IScriptOptionContainer? config = _scriptManager.Config;
-            if (config != null && (config.Options.Count > 0 || config.MultipleOptions.Count > 0))
-            {
-                config.Configure();
-            }
-            else
-            {
-                _dialogService.ShowMessageBox("The loaded script has no options to configure.", "No Options");
-            }
-        }
-        catch (Exception ex)
-        {
-            _dialogService.ShowMessageBox($"Script cannot be configured as it has compilation errors:\n{ex.Message}", "Script Error");
-        }
-        finally
-        {
-            _scriptManager.OverrideStorage = null;
-        }
-    }
+    public Task EditScriptOptions() => _scriptConfigLauncher.ConfigureScriptAsync(ScriptPath);
 
     [RelayCommand]
     public void ChangeScriptPath()
@@ -799,23 +693,10 @@ public sealed partial class AccountManagerViewModel : BotControlViewModelBase
     }
 
     [RelayCommand]
-    public void OpenScriptsFolder()
-    {
-        Ioc.Default.GetService<IProcessService>()?.OpenFolder(ClientFileSources.SkuaScriptsDIR);
-    }
+    public void OpenScriptsFolder() => _scriptConfigLauncher.OpenScriptsFolder();
 
     [RelayCommand]
-    public void OpenGetScripts()
-    {
-        IServiceProvider? services = Ioc.Default.GetService<IServiceProvider>();
-        IWindowService? windowService = Ioc.Default.GetService<IWindowService>();
-        if (services != null)
-        {
-            windowService.RegisterManagedWindow("Script Repo", services.GetRequiredService<ScriptRepoViewModel>());
-        }
-
-        windowService?.ShowManagedWindow("Script Repo");
-    }
+    public void OpenGetScripts() => _scriptConfigLauncher.OpenScriptRepo();
 
     private void HandleLoadScript(LoadScriptMessage message)
     {

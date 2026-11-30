@@ -6,7 +6,8 @@ using Skua.Core.Interfaces;
 using Skua.Core.Interfaces.ViewModels;
 using Skua.Core.Messaging;
 using Skua.Core.Models;
-using Skua.Manager.Avalonia.Services;
+using Skua.Manager.Avalonia.Services.ArmyQueue;
+using Skua.Manager.Avalonia.Services.Scripts;
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
@@ -14,12 +15,8 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
-using System.Text.Json;
 using System.Threading;
-using System.Text.RegularExpressions;
 using System.Threading.Tasks;
-using CommunityToolkit.Mvvm.DependencyInjection;
-using Skua.Shared.Avalonia.ViewModels.ScriptRepo;
 
 namespace Skua.Manager.Avalonia.ViewModels;
 
@@ -29,8 +26,9 @@ public partial class ArmyQueueViewModel : ObservableRecipient
     private readonly ISettingsService _settingsService;
     private readonly IDialogService _dialogService;
     private readonly IFileDialogService _fileService;
-    private readonly IWindowService _windowService;
-    private readonly IScriptManager _scriptManager;
+    private readonly IScriptConfigLauncher _scriptConfigLauncher;
+    private readonly IArmyQueueStore _armyQueueStore;
+    private readonly IArmyQueueRunner _armyQueueRunner;
     private readonly List<AccountPickerItemViewModel> _allPickerAccounts = new();
     private CancellationTokenSource? _accountPickerSearchCts;
     private CancellationTokenSource? _queueCts;
@@ -44,15 +42,17 @@ public partial class ArmyQueueViewModel : ObservableRecipient
         ISettingsService settingsService,
         IDialogService dialogService,
         IFileDialogService fileService,
-        IWindowService windowService,
-        IScriptManager scriptManager)
+        IScriptConfigLauncher scriptConfigLauncher,
+        IArmyQueueStore armyQueueStore,
+        IArmyQueueRunner armyQueueRunner)
     {
         _accountManager = accountManager;
         _settingsService = settingsService;
         _dialogService = dialogService;
         _fileService = fileService;
-        _windowService = windowService;
-        _scriptManager = scriptManager;
+        _scriptConfigLauncher = scriptConfigLauncher;
+        _armyQueueStore = armyQueueStore;
+        _armyQueueRunner = armyQueueRunner;
 
         Steps = new ObservableCollection<ArmyQueueStepViewModel>();
         Presets = new ObservableCollection<string>();
@@ -68,15 +68,7 @@ public partial class ArmyQueueViewModel : ObservableRecipient
         EnsureSelection();
     }
 
-    private void OpenScriptRepo()
-    {
-        var scriptRepo = Ioc.Default.GetService<ScriptRepoViewModel>();
-        if (scriptRepo != null)
-        {
-            _windowService.RegisterManagedWindow("Script Repo", scriptRepo);
-        }
-        _windowService.ShowManagedWindow("Script Repo");
-    }
+    private void OpenScriptRepo() => _scriptConfigLauncher.OpenScriptRepo();
 
     [RelayCommand]
     public void OpenScriptRepoForStep(ArmyQueueStepViewModel? step)
@@ -115,90 +107,34 @@ public partial class ArmyQueueViewModel : ObservableRecipient
     }
 
     public static string GetStepStorageName(ArmyQueueStepViewModel step)
-    {
-        string safeSquad = Regex.Replace(step?.Name ?? "Squad", @"[^\w\.-]", "_");
-        string scriptBase = Path.GetFileNameWithoutExtension(step?.StepScriptPath ?? "Script");
-        return $"ArmyQueue_{safeSquad}_{scriptBase}";
-    }
+        => ArmyQueueStore.GetStepStorageName(step?.Name, step?.StepScriptPath);
 
     public static string GetMemberStorageName(ArmyQueueStepViewModel? step, ArmyQueueMemberViewModel member)
-    {
-        string safeSquad = Regex.Replace(step?.Name ?? "Squad", @"[^\w\.-]", "_");
-        string safeUser = Regex.Replace(member?.Username ?? "Player", @"[^\w\.-]", "_");
-        string scriptBase = Path.GetFileNameWithoutExtension(member?.ScriptPath ?? "Script");
-        return $"ArmyQueue_{safeSquad}_{safeUser}_{scriptBase}";
-    }
+        => ArmyQueueStore.GetMemberStorageName(step?.Name, member?.Username, member?.ScriptPath);
 
     [RelayCommand]
-    public async Task EditStepScriptConfig(ArmyQueueStepViewModel? step)
+    public Task EditStepScriptConfig(ArmyQueueStepViewModel? step)
     {
         step ??= SelectedStep;
         if (step == null || string.IsNullOrWhiteSpace(step.StepScriptPath))
         {
             _dialogService.ShowMessageBox("Please select a script for this squad first.", "No Script Selected");
-            return;
+            return Task.CompletedTask;
         }
 
-        if (!File.Exists(step.StepScriptPath))
-        {
-            _dialogService.ShowMessageBox($"Script file not found:\n{step.StepScriptPath}", "Script Not Found");
-            return;
-        }
-
-        string storageName = GetStepStorageName(step);
-        await ConfigureScriptInternal(step.StepScriptPath, storageName);
+        return _scriptConfigLauncher.ConfigureScriptAsync(step.StepScriptPath, GetStepStorageName(step));
     }
 
     [RelayCommand]
-    public async Task EditMemberScriptConfig(ArmyQueueMemberViewModel? member)
+    public Task EditMemberScriptConfig(ArmyQueueMemberViewModel? member)
     {
         if (member == null || string.IsNullOrWhiteSpace(member.ScriptPath))
         {
             _dialogService.ShowMessageBox("Please assign a script to this account first.", "No Script Selected");
-            return;
+            return Task.CompletedTask;
         }
 
-        if (!File.Exists(member.ScriptPath))
-        {
-            _dialogService.ShowMessageBox($"Script file not found:\n{member.ScriptPath}", "Script Not Found");
-            return;
-        }
-
-        string storageName = GetMemberStorageName(SelectedStep, member);
-        await ConfigureScriptInternal(member.ScriptPath, storageName);
-    }
-
-    private async Task ConfigureScriptInternal(string scriptPath, string storageName)
-    {
-        try
-        {
-            _scriptManager.SetLoadedScript(scriptPath);
-            object? compiled = await Task.Run(() => _scriptManager.Compile(File.ReadAllText(scriptPath)));
-            if (compiled == null)
-            {
-                _dialogService.ShowMessageBox("Failed to compile script for configuration.", "Script Error");
-                return;
-            }
-
-            _scriptManager.OverrideStorage = storageName;
-            _scriptManager.LoadScriptConfig(compiled);
-            if (_scriptManager.Config != null && (_scriptManager.Config.Options.Count > 0 || _scriptManager.Config.MultipleOptions.Count > 0))
-            {
-                _scriptManager.Config.Configure();
-            }
-            else
-            {
-                _dialogService.ShowMessageBox("The loaded script has no options to configure.", "No Options");
-            }
-        }
-        catch (Exception ex)
-        {
-            _dialogService.ShowMessageBox($"Script cannot be configured as it has compilation errors:\n{ex.Message}", "Script Error");
-        }
-        finally
-        {
-            _scriptManager.OverrideStorage = null;
-        }
+        return _scriptConfigLauncher.ConfigureScriptAsync(member.ScriptPath, GetMemberStorageName(SelectedStep, member));
     }
 
     public ObservableCollection<ArmyQueueStepViewModel> Steps { get; }
@@ -544,6 +480,27 @@ public partial class ArmyQueueViewModel : ObservableRecipient
     }
 
 
+    private ArmyQueueConfig BuildCurrentConfig(string? overrideName = null) => new()
+    {
+        Name = !string.IsNullOrWhiteSpace(overrideName)
+            ? overrideName.Trim()
+            : (string.IsNullOrWhiteSpace(QueueName) ? "Daily Ultras" : QueueName.Trim()),
+        DelayBetweenStepsSeconds = DelayBetweenStepsSeconds,
+        DelayBetweenLaunchesSeconds = DelayBetweenLaunchesSeconds,
+        TimeoutMinutes = TimeoutMinutes,
+        Steps = Steps.Select(s => new ArmyQueueStep
+        {
+            Name = s.Name,
+            StepScriptPath = s.StepScriptPath,
+            Accounts = s.Members.Select(m => new ArmyQueueAccount
+            {
+                Username = m.Username,
+                DisplayName = m.DisplayName,
+                ScriptPath = m.ScriptPath
+            }).ToList()
+        }).ToList()
+    };
+
     [RelayCommand]
     public void SavePreset()
     {
@@ -555,36 +512,8 @@ public partial class ArmyQueueViewModel : ObservableRecipient
 
         try
         {
-            string configDir = ClientFileSources.ManagerDIR;
-            Directory.CreateDirectory(configDir);
-            ClientFileSources.RestrictDirectoryPermissions(configDir);
-            string filePath = Path.Combine(configDir, "ArmyQueues.json");
-
-            Dictionary<string, ArmyQueueConfig> configs = LoadAllConfigs();
-
-            ArmyQueueConfig config = new()
-            {
-                Name = QueueName.Trim(),
-                DelayBetweenStepsSeconds = DelayBetweenStepsSeconds,
-                DelayBetweenLaunchesSeconds = DelayBetweenLaunchesSeconds,
-                TimeoutMinutes = TimeoutMinutes,
-                Steps = Steps.Select(s => new ArmyQueueStep
-                {
-                    Name = s.Name,
-                    StepScriptPath = s.StepScriptPath,
-                    Accounts = s.Members.Select(m => new ArmyQueueAccount
-                    {
-                        Username = m.Username,
-                        DisplayName = m.DisplayName,
-                        ScriptPath = m.ScriptPath
-                    }).ToList()
-                }).ToList()
-            };
-
-            configs[config.Name] = config;
-            File.WriteAllText(filePath, JsonSerializer.Serialize(configs, new JsonSerializerOptions { WriteIndented = true }));
-            ClientFileSources.RestrictFilePermissions(filePath);
-
+            ArmyQueueConfig config = BuildCurrentConfig(QueueName);
+            _armyQueueStore.SavePreset(config);
             LoadPresetsList();
             SelectedPreset = config.Name;
             _dialogService.ShowMessageBox($"Preset '{config.Name}' saved successfully!", "Preset Saved");
@@ -603,8 +532,8 @@ public partial class ArmyQueueViewModel : ObservableRecipient
 
         try
         {
-            Dictionary<string, ArmyQueueConfig> configs = LoadAllConfigs();
-            if (!configs.TryGetValue(SelectedPreset, out ArmyQueueConfig? config) || config == null)
+            ArmyQueueConfig? config = _armyQueueStore.GetPreset(SelectedPreset);
+            if (config == null)
             {
                 _dialogService.ShowMessageBox($"Preset '{SelectedPreset}' not found.", "Load Error");
                 return;
@@ -615,22 +544,7 @@ public partial class ArmyQueueViewModel : ObservableRecipient
             DelayBetweenLaunchesSeconds = config.DelayBetweenLaunchesSeconds > 0 ? config.DelayBetweenLaunchesSeconds : 3;
             TimeoutMinutes = config.TimeoutMinutes > 0 ? config.TimeoutMinutes : 30;
 
-            Steps.Clear();
-            foreach (ArmyQueueStep s in config.Steps)
-            {
-                ArmyQueueStepViewModel stepVm = new(s.Name)
-                {
-                    StepScriptPath = s.StepScriptPath
-                };
-                foreach (ArmyQueueAccount a in s.Accounts)
-                {
-                    stepVm.Members.Add(new ArmyQueueMemberViewModel(a.Username, a.DisplayName, a.ScriptPath));
-                }
-                AttachStepEvents(stepVm);
-                Steps.Add(stepVm);
-            }
-
-            SelectedStep = Steps.FirstOrDefault();
+            ApplyStepsFromConfig(config);
             StatusText = $"Loaded preset '{config.Name}'.";
             AutoSave();
         }
@@ -651,12 +565,7 @@ public partial class ArmyQueueViewModel : ObservableRecipient
 
         try
         {
-            string filePath = Path.Combine(ClientFileSources.ManagerDIR, "ArmyQueues.json");
-            Dictionary<string, ArmyQueueConfig> configs = LoadAllConfigs();
-            configs.Remove(SelectedPreset);
-            File.WriteAllText(filePath, JsonSerializer.Serialize(configs, new JsonSerializerOptions { WriteIndented = true }));
-            ClientFileSources.RestrictFilePermissions(filePath);
-
+            _armyQueueStore.DeletePreset(SelectedPreset);
             LoadPresetsList();
             SelectedPreset = Presets.FirstOrDefault();
         }
@@ -666,33 +575,33 @@ public partial class ArmyQueueViewModel : ObservableRecipient
         }
     }
 
-    private Dictionary<string, ArmyQueueConfig> LoadAllConfigs()
-    {
-        string filePath = Path.Combine(ClientFileSources.ManagerDIR, "ArmyQueues.json");
-        if (!File.Exists(filePath))
-            return new Dictionary<string, ArmyQueueConfig>(StringComparer.OrdinalIgnoreCase);
-
-        try
-        {
-            string json = File.ReadAllText(filePath);
-            return JsonSerializer.Deserialize<Dictionary<string, ArmyQueueConfig>>(json)
-                ?? new Dictionary<string, ArmyQueueConfig>(StringComparer.OrdinalIgnoreCase);
-        }
-        catch
-        {
-            return new Dictionary<string, ArmyQueueConfig>(StringComparer.OrdinalIgnoreCase);
-        }
-    }
-
     private void LoadPresetsList()
     {
         Presets.Clear();
-        Dictionary<string, ArmyQueueConfig> configs = LoadAllConfigs();
+        Dictionary<string, ArmyQueueConfig> configs = _armyQueueStore.LoadPresets();
         foreach (string name in configs.Keys)
             Presets.Add(name);
 
         if (string.IsNullOrWhiteSpace(SelectedPreset) && Presets.Count > 0)
             SelectedPreset = Presets[0];
+    }
+
+    private void ApplyStepsFromConfig(ArmyQueueConfig config)
+    {
+        Steps.Clear();
+        foreach (ArmyQueueStep s in config.Steps)
+        {
+            ArmyQueueStepViewModel stepVm = new(s.Name)
+            {
+                StepScriptPath = s.StepScriptPath
+            };
+            foreach (ArmyQueueAccount a in s.Accounts)
+                stepVm.Members.Add(new ArmyQueueMemberViewModel(a.Username, a.DisplayName, a.ScriptPath));
+            AttachStepEvents(stepVm);
+            Steps.Add(stepVm);
+        }
+
+        SelectedStep = Steps.FirstOrDefault();
     }
 
     private void AttachStepEvents(ArmyQueueStepViewModel step)
@@ -738,31 +647,7 @@ public partial class ArmyQueueViewModel : ObservableRecipient
 
         try
         {
-            string configDir = ClientFileSources.ManagerDIR;
-            Directory.CreateDirectory(configDir);
-            ClientFileSources.RestrictDirectoryPermissions(configDir);
-            string filePath = Path.Combine(configDir, "ArmyQueueActive.json");
-
-            ArmyQueueConfig config = new()
-            {
-                Name = string.IsNullOrWhiteSpace(QueueName) ? "Daily Ultras" : QueueName.Trim(),
-                DelayBetweenStepsSeconds = DelayBetweenStepsSeconds,
-                DelayBetweenLaunchesSeconds = DelayBetweenLaunchesSeconds,
-                Steps = Steps.Select(s => new ArmyQueueStep
-                {
-                    Name = s.Name,
-                    StepScriptPath = s.StepScriptPath,
-                    Accounts = s.Members.Select(m => new ArmyQueueAccount
-                    {
-                        Username = m.Username,
-                        DisplayName = m.DisplayName,
-                        ScriptPath = m.ScriptPath
-                    }).ToList()
-                }).ToList()
-            };
-
-            File.WriteAllText(filePath, JsonSerializer.Serialize(config, new JsonSerializerOptions { WriteIndented = true }));
-            ClientFileSources.RestrictFilePermissions(filePath);
+            _armyQueueStore.SaveActiveQueue(BuildCurrentConfig());
         }
         catch (Exception ex)
         {
@@ -774,33 +659,12 @@ public partial class ArmyQueueViewModel : ObservableRecipient
     {
         try
         {
-            string configDir = ClientFileSources.ManagerDIR;
-            string filePath = Path.Combine(configDir, "ArmyQueueActive.json");
-
-            if (File.Exists(filePath))
+            ArmyQueueConfig? config = _armyQueueStore.LoadActiveQueue();
+            if (config != null && config.Steps.Count > 0)
             {
-                string json = File.ReadAllText(filePath);
-                ArmyQueueConfig? config = JsonSerializer.Deserialize<ArmyQueueConfig>(json);
-                if (config != null && config.Steps.Count > 0)
-                {
-                    QueueName = string.IsNullOrWhiteSpace(config.Name) ? "Daily Ultras" : config.Name;
-                    Steps.Clear();
-                    foreach (ArmyQueueStep s in config.Steps)
-                    {
-                        ArmyQueueStepViewModel stepVm = new(s.Name)
-                        {
-                            StepScriptPath = s.StepScriptPath
-                        };
-                        foreach (ArmyQueueAccount a in s.Accounts)
-                        {
-                            stepVm.Members.Add(new ArmyQueueMemberViewModel(a.Username, a.DisplayName, a.ScriptPath));
-                        }
-                        AttachStepEvents(stepVm);
-                        Steps.Add(stepVm);
-                    }
-                    SelectedStep = Steps.FirstOrDefault();
-                    return;
-                }
+                QueueName = string.IsNullOrWhiteSpace(config.Name) ? "Daily Ultras" : config.Name;
+                ApplyStepsFromConfig(config);
+                return;
             }
         }
         catch (Exception ex)

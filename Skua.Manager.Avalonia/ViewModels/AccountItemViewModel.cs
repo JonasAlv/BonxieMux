@@ -1,18 +1,20 @@
 using CommunityToolkit.Mvvm.ComponentModel;
-using CommunityToolkit.Mvvm.DependencyInjection;
 using CommunityToolkit.Mvvm.Input;
 using CommunityToolkit.Mvvm.Messaging;
-using Skua.Core.Interfaces;
 using Skua.Core.Interfaces.ViewModels;
 using Skua.Core.Messaging;
+using System;
 using System.Collections.ObjectModel;
 
 namespace Skua.Manager.Avalonia.ViewModels;
 
 public partial class AccountItemViewModel : ObservableObject, IAccountItemViewModel
 {
-    public AccountItemViewModel()
+    private readonly Func<bool>? _isAnonymised;
+
+    public AccountItemViewModel(Func<bool>? isAnonymised = null)
     {
+        _isAnonymised = isAnonymised;
         Tags = new ObservableCollection<string>();
     }
 
@@ -32,8 +34,7 @@ public partial class AccountItemViewModel : ObservableObject, IAccountItemViewMo
     {
         get
         {
-            bool anonymise = Ioc.Default.GetRequiredService<ISettingsService>().Get("AnonymiseAccounts", false);
-            if (anonymise)
+            if (_isAnonymised?.Invoke() == true)
                 return $"Account {AccountNumber}";
 
             return string.IsNullOrWhiteSpace(DisplayName) ? Username : DisplayName;

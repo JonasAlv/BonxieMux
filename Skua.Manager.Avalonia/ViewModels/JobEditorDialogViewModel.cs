@@ -5,13 +5,15 @@ using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
 using CommunityToolkit.Mvvm.ComponentModel;
-using CommunityToolkit.Mvvm.DependencyInjection;
 using CommunityToolkit.Mvvm.Input;
 using CommunityToolkit.Mvvm.Messaging;
 using Skua.Core.Interfaces;
 using Skua.Core.Messaging;
 using Skua.Core.Models;
-using Skua.Shared.Avalonia.ViewModels.ScriptRepo;
+using Skua.Manager.Avalonia.Services.Accounts;
+using Skua.Manager.Avalonia.Services.ArmyQueue;
+using Skua.Manager.Avalonia.Services.Scripts;
+using Skua.Manager.Avalonia.Services.Servers;
 
 namespace Skua.Manager.Avalonia.ViewModels;
 
@@ -64,26 +66,27 @@ public partial class JobEditorDialogViewModel : ObservableObject
     private readonly ScheduledJob _originalJob;
     private readonly IFileDialogService _fileDialogService;
     private readonly IDialogService _dialogService;
-    private readonly IScriptManager? _scriptManager;
-    private readonly ISettingsService? _settingsService;
+    private readonly IScriptConfigLauncher _scriptConfigLauncher;
+    private readonly ISettingsService _settingsService;
 
     public Action? CloseAction { get; set; }
     public bool DialogResult { get; private set; }
 
     public JobEditorDialogViewModel(
         ScheduledJob job,
-        AccountManagerViewModel accountManager,
-        ArmyQueueViewModel armyQueue,
+        IAccountStore accountStore,
+        IArmyQueueStore armyQueueStore,
+        IServerCatalogService serverCatalog,
+        IScriptConfigLauncher scriptConfigLauncher,
         IFileDialogService fileDialogService,
         IDialogService dialogService,
-        IScriptManager? scriptManager = null,
-        ISettingsService? settingsService = null)
+        ISettingsService settingsService)
     {
         _originalJob = job;
         _fileDialogService = fileDialogService;
         _dialogService = dialogService;
-        _scriptManager = scriptManager ?? Ioc.Default.GetService<IScriptManager>();
-        _settingsService = settingsService ?? Ioc.Default.GetService<ISettingsService>();
+        _scriptConfigLauncher = scriptConfigLauncher;
+        _settingsService = settingsService;
 
         // 1. General
         _name = job.Name;
@@ -92,7 +95,7 @@ public partial class JobEditorDialogViewModel : ObservableObject
 
         // 2. Trigger
         _selectedTriggerType = job.Trigger.TriggerType;
-        _use24HourFormat = _settingsService?.Get("SchedulerUse24HourTime", false) ?? false;
+        _use24HourFormat = _settingsService.Get("SchedulerUse24HourTime", false);
         _timeHours = job.Trigger.TimeOfDay.Hours;
         _timeMinutes = job.Trigger.TimeOfDay.Minutes;
         _selectedAmPmIndex = _timeHours >= 12 ? 1 : 0;
@@ -116,16 +119,18 @@ public partial class JobEditorDialogViewModel : ObservableObject
 
         // 3. Target
         _selectedTargetType = job.Target.TargetType;
+        AvailableServers = serverCatalog.GetServerNames().ToList();
         _server = !string.IsNullOrWhiteSpace(job.Target.Server) ? job.Target.Server : "Twilly";
         if (!AvailableServers.Contains(_server))
             AvailableServers.Insert(0, _server);
 
+        IReadOnlyList<AccountRecord> accounts = accountStore.LoadAccounts();
         AvailableAccounts = new ObservableCollection<string>(
-            accountManager.Accounts.Select(a => a.Username).OrderBy(u => u));
+            accounts.Select(a => a.Username).OrderBy(u => u));
         AvailableGroups = new ObservableCollection<string>(
-            accountManager.Groups.Select(g => g.Name).OrderBy(n => n));
+            accountStore.LoadGroups().Select(g => g.Name).OrderBy(n => n));
         AvailableArmyPresets = new ObservableCollection<string>(
-            armyQueue.Presets.OrderBy(p => p));
+            armyQueueStore.LoadPresets().Keys.OrderBy(p => p));
 
         _selectedAccount = _selectedTargetType == ScheduleTargetType.SingleAccount && !string.IsNullOrWhiteSpace(job.Target.TargetName)
             ? job.Target.TargetName
@@ -141,7 +146,7 @@ public partial class JobEditorDialogViewModel : ObservableObject
 
         var selectedAccountsSet = new HashSet<string>(job.Target.TargetAccounts ?? new List<string>(), StringComparer.OrdinalIgnoreCase);
         SelectableAccounts = new ObservableCollection<AccountCheckItem>(
-            accountManager.Accounts
+            accounts
                 .OrderBy(a => a.Username)
                 .Select(a => new AccountCheckItem(a.Username, a.DisplayName, selectedAccountsSet.Contains(a.Username))));
 
@@ -318,17 +323,7 @@ public partial class JobEditorDialogViewModel : ObservableObject
     [ObservableProperty] private string? _selectedArmyPreset;
     [ObservableProperty] private string _server;
 
-    public List<string> AvailableServers { get; } = new()
-    {
-        "Twilly",
-        "Artix",
-        "Galanoth",
-        "Yorumi",
-        "Safiria",
-        "Espada",
-        "Gravelyn",
-        "Swordhaven"
-    };
+    public List<string> AvailableServers { get; }
 
     public ObservableCollection<string> AvailableAccounts { get; }
     public ObservableCollection<string> AvailableGroups { get; }
@@ -353,9 +348,6 @@ public partial class JobEditorDialogViewModel : ObservableObject
     // Policy & Post-Run
     [ObservableProperty] private ScheduleConflictPolicy _selectedConflictPolicy;
     [ObservableProperty] private bool _exitClientOnFinish;
-    [ObservableProperty] private bool _notifyOnStart;
-    [ObservableProperty] private bool _notifyOnFinish;
-    [ObservableProperty] private bool _notifyOnError;
     [ObservableProperty] private SystemPowerAction _selectedPowerAction;
 
     #endregion
@@ -381,16 +373,7 @@ public partial class JobEditorDialogViewModel : ObservableObject
     #region Script Commands
 
     [RelayCommand]
-    private void OpenScriptSearch()
-    {
-        var windowService = Ioc.Default.GetRequiredService<IWindowService>();
-        var scriptRepo = Ioc.Default.GetService<ScriptRepoViewModel>();
-        if (scriptRepo != null)
-        {
-            windowService.RegisterManagedWindow("Script Repo", scriptRepo);
-        }
-        windowService.ShowManagedWindow("Script Repo");
-    }
+    private void OpenScriptSearch() => _scriptConfigLauncher.OpenScriptRepo();
 
     private void HandleQueueScript(QueueScriptMessage message)
     {
@@ -441,46 +424,13 @@ public partial class JobEditorDialogViewModel : ObservableObject
     }
 
     [RelayCommand]
-    private async Task EditScriptOptions(ScheduleScriptStepViewModel? step)
+    private Task EditScriptOptions(ScheduleScriptStepViewModel? step)
     {
         step ??= SelectedStep;
-        if (step == null || string.IsNullOrWhiteSpace(step.ScriptPath) || !File.Exists(step.ScriptPath))
-            return;
+        if (step == null || string.IsNullOrWhiteSpace(step.ScriptPath))
+            return Task.CompletedTask;
 
-        if (_scriptManager == null)
-        {
-            _dialogService.ShowMessageBox("Script Manager service is not available.", "Options Error");
-            return;
-        }
-
-        try
-        {
-            object? compiled = await Task.Run(() => _scriptManager.Compile(File.ReadAllText(step.ScriptPath)));
-            if (compiled == null)
-            {
-                _dialogService.ShowMessageBox("Script failed to compile.", "Script Error");
-                return;
-            }
-
-            _scriptManager.OverrideStorage = step.Storage;
-            _scriptManager.LoadScriptConfig(compiled);
-            if (_scriptManager.Config != null && (_scriptManager.Config.Options.Count > 0 || _scriptManager.Config.MultipleOptions.Count > 0))
-            {
-                _scriptManager.Config.Configure();
-            }
-            else
-            {
-                _dialogService.ShowMessageBox("This script has no configurable options.", "Script Options");
-            }
-        }
-        catch (Exception ex)
-        {
-            _dialogService.ShowMessageBox($"Script cannot be configured as it has compilation errors:\n{ex.Message}", "Script Error");
-        }
-        finally
-        {
-            _scriptManager.OverrideStorage = null;
-        }
+        return _scriptConfigLauncher.ConfigureScriptAsync(step.ScriptPath, step.Storage);
     }
 
     [RelayCommand]

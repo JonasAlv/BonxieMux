@@ -1,189 +1,95 @@
-using CommunityToolkit.Mvvm.DependencyInjection;
 using CommunityToolkit.Mvvm.Input;
-using CommunityToolkit.Mvvm.Messaging;
 using Skua.Core.Interfaces;
-using Skua.Core.Messaging;
 using Skua.Core.Models;
 using Skua.Core.Utils;
-using Skua.Manager.Avalonia.Services;
+using Skua.Manager.Avalonia.Services.Processes;
 using Skua.Shared.Avalonia.ViewModels;
 using System;
-using System.Collections.Generic;
 using System.Diagnostics;
-using System.Linq;
 using System.Threading.Tasks;
-using Timer = System.Timers.Timer;
 
 namespace Skua.Manager.Avalonia.ViewModels;
 
 public partial class LauncherViewModel : BotControlViewModelBase, IDisposable
 {
-    private readonly ISettingsService _settingsService;
+    private readonly IClientProcessService _clientProcessService;
     private readonly IDispatcherService _dispatcherService;
-    public RangedObservableCollection<ProcessInfo> SkuaProcesses { get; } = new();
-    private Timer _timer;
+    private readonly IDialogService _dialogService;
     private bool _disposed;
 
-    public LauncherViewModel(ISettingsService settingsService, IDispatcherService dispatcherService)
+    public RangedObservableCollection<ProcessInfo> SkuaProcesses { get; } = new();
+
+    public LauncherViewModel(
+        IClientProcessService clientProcessService,
+        IDispatcherService dispatcherService,
+        IDialogService dialogService)
         : base("Launcher")
     {
-        StrongReferenceMessenger.Default.Register<LauncherViewModel, UpdateStartedMessage>(this, TerminateProcesses);
-        StrongReferenceMessenger.Default.Register<LauncherViewModel, AddProcessMessage>(this, AddProcessWithName);
-        _settingsService = settingsService;
+        _clientProcessService = clientProcessService;
         _dispatcherService = dispatcherService;
+        _dialogService = dialogService;
 
-        _timer = new Timer
-        {
-            Interval = 1000
-        };
-        _timer.Elapsed += RemoveStoppedCurrentProcess!;
-        _timer.AutoReset = true;
-        _timer.Start();
+        foreach (ProcessInfo existing in _clientProcessService.GetTrackedProcesses())
+            SkuaProcesses.Add(existing);
+
+        _clientProcessService.ProcessAdded += OnProcessAdded;
+        _clientProcessService.ProcessRemoved += OnProcessRemoved;
     }
 
-    private async void TerminateProcesses(LauncherViewModel recipient, UpdateStartedMessage message)
+    private void OnProcessAdded(ProcessInfo procInfo)
     {
-        foreach (ProcessInfo? procInfo in recipient.SkuaProcesses.ToList())
+        _dispatcherService.Invoke(() =>
         {
-            await StopProcess(procInfo);
-        }
-
-        message.Reply(recipient.SkuaProcesses.Count == 0);
+            if (!SkuaProcesses.Contains(procInfo))
+                SkuaProcesses.Add(procInfo);
+        });
     }
 
-    private void AddProcessWithName(LauncherViewModel recipient, AddProcessMessage message)
+    private void OnProcessRemoved(ProcessInfo procInfo)
     {
-        if (message.Process != null)
-        {
-            try
-            {
-                ProcessInfo procInfo = new(message.Process, message.AccountName ?? $"BonxieMux #{message.Process.Id}");
-                _dispatcherService.Invoke(() =>
-                {
-                    try
-                    {
-                        recipient.SkuaProcesses.Add(procInfo);
-                    }
-                    catch { }
-                });
-            }
-            catch { }
-        }
+        _dispatcherService.Invoke(() => SkuaProcesses.Remove(procInfo));
     }
 
     [RelayCommand]
-    public async Task LaunchSkua()
+    public Task LaunchSkua()
     {
-        await Task.Run(() =>
+        return Task.Run(() =>
         {
-            List<string> args = new();
-            string server = _settingsService.Get("LastServer", "Twilly");
-            if (!string.IsNullOrWhiteSpace(server))
-            {
-                args.Add("-s");
-                args.Add(server);
-            }
-
             try
             {
-                ProcessStartInfo startInfo = SkuaExecutableLocator.CreateProcessStartInfo(args);
-
-                Process? proc = Process.Start(startInfo);
-                if (proc != null)
-                {
-                    ProcessInfo procInfo = new(proc, $"BonxieMux #{proc.Id}");
-                    _dispatcherService.Invoke(() => SkuaProcesses.Add(procInfo));
-                }
+                _clientProcessService.Launch(new ClientLaunchRequest());
             }
             catch
             {
-                IDialogService dialogService = Ioc.Default.GetService<IDialogService>()!;
-
-                dialogService.ShowMessageBox($"Failed to launch BonxieMux. Executable path: {SkuaExecutableLocator.ExecutablePath}", "Error");
+                _dialogService.ShowMessageBox(
+                    $"Failed to launch BonxieMux. Executable path: {_clientProcessService.ExecutablePath}",
+                    "Error");
             }
         });
     }
 
-    public Task KillAllSkuaProcesses()
-    {
-        List<ProcessInfo> processes = SkuaProcesses.ToList();
-
-        return Task.Run(async () =>
-        {
-            await Task.WhenAll(processes.Select(async procInfo =>
-            {
-                try
-                {
-                    await ProcessCloser.CloseAsync(procInfo.Process, ProcessCloser.DefaultTimeout);
-                    _dispatcherService.Invoke(() => SkuaProcesses.Remove(procInfo));
-                }
-                catch (Exception ex)
-                {
-                    Trace.WriteLine($"Failed to stop process {procInfo.Process.Id}: {ex.Message}");
-                }
-            }));
-        });
-    }
-
-    private void RemoveStoppedCurrentProcess(object source, System.Timers.ElapsedEventArgs e)
-    {
-        foreach (ProcessInfo? procInfo in SkuaProcesses.ToList())
-        {
-            if (procInfo.HasExited)
-            {
-                _dispatcherService.Invoke(() => SkuaProcesses.Remove(procInfo));
-            }
-        }
-    }
+    public Task KillAllSkuaProcesses() => _clientProcessService.StopAllAsync();
 
     [RelayCommand]
-    public async Task StopProcess(object? proc)
+    public Task StopProcess(object? proc)
     {
-        ProcessInfo? procInfo = proc as ProcessInfo;
-        if (procInfo == null && proc is Process process)
-        {
-            procInfo = SkuaProcesses.FirstOrDefault(p => p.Process == process);
-        }
+        if (proc is ProcessInfo procInfo)
+            return _clientProcessService.StopAsync(procInfo);
+        if (proc is Process process)
+            return _clientProcessService.StopAsync(process);
 
-        if (procInfo == null)
-            return;
-
-        await Task.Run(async () =>
-        {
-            try
-            {
-                await ProcessCloser.CloseAsync(procInfo.Process, ProcessCloser.DefaultTimeout);
-                _dispatcherService.Invoke(() => SkuaProcesses.Remove(procInfo));
-            }
-            catch (Exception ex)
-            {
-                Trace.WriteLine($"Failed to stop process: {ex}");
-            }
-        });
+        return Task.CompletedTask;
     }
 
     public void Dispose()
     {
-        Dispose(true);
+        if (_disposed)
+            return;
+
+        _disposed = true;
+        _clientProcessService.ProcessAdded -= OnProcessAdded;
+        _clientProcessService.ProcessRemoved -= OnProcessRemoved;
+        SkuaProcesses.Clear();
         GC.SuppressFinalize(this);
-    }
-
-    protected virtual void Dispose(bool disposing)
-    {
-        if (!_disposed)
-        {
-            if (disposing)
-            {
-                _timer?.Stop();
-                _timer.Elapsed -= RemoveStoppedCurrentProcess!;
-                _timer?.Dispose();
-
-                StrongReferenceMessenger.Default.Unregister<UpdateStartedMessage>(this);
-                StrongReferenceMessenger.Default.Unregister<AddProcessMessage>(this);
-
-                SkuaProcesses?.Clear();
-            }
-            _disposed = true;
-        }
     }
 }

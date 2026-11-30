@@ -8,6 +8,10 @@ using CommunityToolkit.Mvvm.Input;
 using Skua.Core.Interfaces;
 using Skua.Core.Models;
 using Skua.Manager.Avalonia.Services;
+using Skua.Manager.Avalonia.Services.Accounts;
+using Skua.Manager.Avalonia.Services.ArmyQueue;
+using Skua.Manager.Avalonia.Services.Scripts;
+using Skua.Manager.Avalonia.Services.Servers;
 using Skua.Shared.Avalonia.ViewModels;
 
 namespace Skua.Manager.Avalonia.ViewModels;
@@ -15,30 +19,33 @@ namespace Skua.Manager.Avalonia.ViewModels;
 public partial class SchedulerViewModel : BotControlViewModelBase
 {
     private readonly ISchedulerService _schedulerService;
-    private readonly AccountManagerViewModel _accountManager;
-    private readonly ArmyQueueViewModel _armyQueue;
+    private readonly IAccountStore _accountStore;
+    private readonly IArmyQueueStore _armyQueueStore;
+    private readonly IServerCatalogService _serverCatalog;
+    private readonly IScriptConfigLauncher _scriptConfigLauncher;
     private readonly ISettingsService _settingsService;
     private readonly IDialogService _dialogService;
     private readonly IFileDialogService _fileDialogService;
-    private readonly IScriptManager _scriptManager;
 
     public SchedulerViewModel(
         ISchedulerService schedulerService,
-        AccountManagerViewModel accountManager,
-        ArmyQueueViewModel armyQueue,
+        IAccountStore accountStore,
+        IArmyQueueStore armyQueueStore,
+        IServerCatalogService serverCatalog,
+        IScriptConfigLauncher scriptConfigLauncher,
         ISettingsService settingsService,
         IDialogService dialogService,
-        IFileDialogService fileDialogService,
-        IScriptManager scriptManager)
+        IFileDialogService fileDialogService)
         : base("Task Scheduler")
     {
         _schedulerService = schedulerService;
-        _accountManager = accountManager;
-        _armyQueue = armyQueue;
+        _accountStore = accountStore;
+        _armyQueueStore = armyQueueStore;
+        _serverCatalog = serverCatalog;
+        _scriptConfigLauncher = scriptConfigLauncher;
         _settingsService = settingsService;
         _dialogService = dialogService;
         _fileDialogService = fileDialogService;
-        _scriptManager = scriptManager;
 
         _isSchedulerActive = _schedulerService.IsRunning;
         _autoStartWithManager = _settingsService.Get("SchedulerAutoStart", true);
@@ -99,11 +106,12 @@ public partial class SchedulerViewModel : BotControlViewModelBase
 
         JobEditorDialogViewModel dialogVm = new(
             newJob,
-            _accountManager,
-            _armyQueue,
+            _accountStore,
+            _armyQueueStore,
+            _serverCatalog,
+            _scriptConfigLauncher,
             _fileDialogService,
             _dialogService,
-            _scriptManager,
             _settingsService);
 
         if (_dialogService.ShowDialog(dialogVm, "Add Scheduled Task") == true)
@@ -121,11 +129,12 @@ public partial class SchedulerViewModel : BotControlViewModelBase
 
         JobEditorDialogViewModel dialogVm = new(
             jobVm.Job,
-            _accountManager,
-            _armyQueue,
+            _accountStore,
+            _armyQueueStore,
+            _serverCatalog,
+            _scriptConfigLauncher,
             _fileDialogService,
             _dialogService,
-            _scriptManager,
             _settingsService);
 
         if (_dialogService.ShowDialog(dialogVm, $"Edit Task: {jobVm.Name}") == true)

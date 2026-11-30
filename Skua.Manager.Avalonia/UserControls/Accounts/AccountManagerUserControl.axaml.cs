@@ -95,29 +95,6 @@ public partial class AccountManagerUserControl : UserControl
         AddTagsToSelectedAction();
     }
 
-    public async Task StartSelectedWithScriptAsync()
-    {
-        List<IAccountItemViewModel> selected = _viewModel.Accounts.Where(a => a.UseCheck).ToList();
-        if (selected.Count == 0)
-        {
-            _dialogService.ShowMessageBox("No accounts selected", "Start Selected With Script");
-            return;
-        }
-
-        try
-        {
-            foreach (IAccountItemViewModel account in selected)
-            {
-                WeakReferenceMessenger.Default.Send(new StartAccountMessage(account, true));
-                await Task.Delay(1000);
-            }
-        }
-        catch (Exception ex)
-        {
-            Trace.WriteLine($"Error in StartSelectedWithScriptAsync: {ex.Message}");
-        }
-    }
-
     public void AddSelectedToGroupAction()
     {
         List<IAccountItemViewModel> selected = _viewModel.Accounts.Where(a => a.UseCheck).ToList();
@@ -143,100 +120,32 @@ public partial class AccountManagerUserControl : UserControl
 
     public void AddTagsToSelectedAction()
     {
-        List<IAccountItemViewModel> selected = _viewModel.Accounts.Where(a => a.UseCheck).ToList();
-        if (selected.Count == 0)
+        if (!_viewModel.Accounts.Any(a => a.UseCheck))
         {
             _dialogService.ShowMessageBox("No accounts selected", "Add Tags");
             return;
         }
 
-        InputDialogViewModel inputDialog = new((string)"Add Tags to Selected", (string)"Enter tags (comma-separated)", (string)"Tags", (bool)false);
-        bool? result = _dialogService.ShowDialog(inputDialog, "Add Tags");
-        if (result != true)
-            return;
-
-        List<string> tags = inputDialog.DialogTextInput.Split(',')
-            .Select(t => t.Trim())
-            .Where(t => !string.IsNullOrWhiteSpace(t))
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .ToList();
-
-        foreach (AccountItemViewModel account in selected)
-            foreach (string tag in tags)
-                if (!account.Tags.Contains(tag))
-                    account.Tags.Add(tag);
-
-        _viewModel.SaveAccounts();
-        _viewModel.RefreshTagFilters();
-        _viewModel.ApplyTagFilter();
+        InputDialogViewModel inputDialog = new("Add Tags to Selected", "Enter tags (comma-separated)", "Tags", false);
+        if (_dialogService.ShowDialog(inputDialog, "Add Tags") == true)
+            _viewModel.AddTagsToSelected(inputDialog.DialogTextInput);
     }
 
     public void EditAccountTags(IAccountItemViewModel account)
     {
-        string existingTags = string.Join(", ", account.Tags);
-        InputDialogViewModel inputDialog = new((string)"Edit Tags", (string)"Enter tags (comma-separated)", (string)"Tags", (bool)false)
+        InputDialogViewModel inputDialog = new("Edit Tags", "Enter tags (comma-separated)", "Tags", false)
         {
-            DialogTextInput = existingTags
+            DialogTextInput = string.Join(", ", account.Tags)
         };
-        bool? result = _dialogService.ShowDialog(inputDialog, "Edit Tags");
-        if (result != true)
-            return;
-
-        List<string> tags = inputDialog.DialogTextInput.Split(',')
-            .Select(t => t.Trim())
-            .Where(t => !string.IsNullOrWhiteSpace(t))
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .ToList();
-
-        account.Tags.Clear();
-        foreach (string tag in tags)
-            account.Tags.Add(tag);
-
-        _viewModel.SaveAccounts();
-        _viewModel.RefreshTagFilters();
-        _viewModel.ApplyTagFilter();
+        if (_dialogService.ShowDialog(inputDialog, "Edit Tags") == true)
+            _viewModel.ReplaceAccountTags(account, inputDialog.DialogTextInput);
     }
 
     public void EditAccount(IAccountItemViewModel account)
     {
         AccountEditorViewModel editorVm = new(account);
-        bool? result = _dialogService.ShowDialog(editorVm, $"Edit Account - {account.Username}");
-        if (result == true)
-        {
-            string oldUsername = account.Username;
-            string newUsername = editorVm.Username.Trim();
-
-            if (string.IsNullOrWhiteSpace(newUsername) || string.IsNullOrWhiteSpace(editorVm.Password))
-            {
-                _dialogService.ShowMessageBox("Username and password must not be empty.", "Invalid Input");
-                return;
-            }
-
-            if (!string.Equals(oldUsername, newUsername, StringComparison.OrdinalIgnoreCase))
-            {
-                bool exists = _viewModel.Accounts.Any(a => !ReferenceEquals(a, account) && string.Equals(a.Username, newUsername, StringComparison.OrdinalIgnoreCase));
-                if (exists)
-                {
-                    _dialogService.ShowMessageBox($"An account with username '{newUsername}' already exists.", "Duplicate Username");
-                    return;
-                }
-            }
-
-            account.Username = newUsername;
-            account.DisplayName = string.IsNullOrWhiteSpace(editorVm.DisplayName) ? string.Empty : editorVm.DisplayName.Trim();
-            account.Password = editorVm.Password;
-
-            account.Tags.Clear();
-            foreach (string tag in editorVm.ParsedTags)
-            {
-                account.Tags.Add(tag);
-            }
-
-            account.RefreshDisplayName();
-            _viewModel.SaveAccounts();
-            _viewModel.RefreshTagFilters();
-            _viewModel.ApplyTagFilter();
-        }
+        if (_dialogService.ShowDialog(editorVm, $"Edit Account - {account.Username}") == true)
+            _viewModel.TryUpdateAccount(account, editorVm.Username, editorVm.DisplayName, editorVm.Password, editorVm.ParsedTags);
     }
 
     private void AddAccountToGroup(IAccountItemViewModel account)

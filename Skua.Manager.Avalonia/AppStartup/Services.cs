@@ -1,8 +1,14 @@
 using Microsoft.Extensions.DependencyInjection;
 using Skua.Core.Interfaces;
 using Skua.Core.Interfaces.Services;
-using Skua.Core.Services;
 using Skua.Manager.Avalonia.Services;
+using Skua.Manager.Avalonia.Services.Accounts;
+using Skua.Manager.Avalonia.Services.ArmyQueue;
+using Skua.Manager.Avalonia.Services.Processes;
+using Skua.Manager.Avalonia.Services.Scheduler;
+using Skua.Manager.Avalonia.Services.Scripts;
+using Skua.Manager.Avalonia.Services.Servers;
+using Skua.Manager.Avalonia.Services.Updates;
 using Skua.Manager.Avalonia.ViewModels;
 using Skua.Shared.Avalonia.ViewModels;
 using Skua.Shared.Avalonia.ViewModels.ScriptRepo;
@@ -13,8 +19,17 @@ public static class Services
 {
     public static IServiceCollection AddSkuaManagerViewModels(this IServiceCollection services)
     {
+        services.AddSingleton<IClientProcessService, ClientProcessService>();
+        services.AddSingleton<IAccountStore>(s => new AccountStore(s.GetRequiredService<ISettingsService>()));
+        services.AddSingleton<IServerCatalogService, ServerCatalogService>();
+        services.AddSingleton<IScriptConfigLauncher, ScriptConfigLauncher>();
+        services.AddSingleton<IAppUpdateService>(s => new GitHubAppImageUpdater(s.GetRequiredService<ISettingsService>()));
+        services.AddSingleton<IArmyQueueStore>(_ => new ArmyQueueStore());
+        services.AddSingleton<IArmyQueueRunner, ArmyQueueRunner>();
+        services.AddSingleton(_ => new ScheduledJobStore());
+        services.AddSingleton<ScheduledJobExecutor>();
+
         services.AddSingleton<ApplicationThemesViewModel>();
-        
         services.AddSingleton<AccountManagerViewModel>();
         services.AddSingleton<ArmyQueueViewModel>();
         services.AddSingleton<ISchedulerService, SchedulerService>();
@@ -22,7 +37,6 @@ public static class Services
         services.AddSingleton<LauncherViewModel>();
         services.AddSingleton<AppUpdaterViewModel>();
         services.AddSingleton<ScriptUpdaterViewModel>();
-        services.AddSingleton<IClientFilesService, ClientFilesService>();
         services.AddSingleton<ScriptRepoViewModel>(s =>
         {
             ScriptRepoViewModel vm = new(

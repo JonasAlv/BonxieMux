@@ -36,6 +36,24 @@ public sealed partial class AccountManagerViewModel
     }
 
     [RelayCommand]
+    public async Task StartSelectedAccountsWithScript()
+    {
+        List<IAccountItemViewModel> selected = Accounts.Where(acc => acc.UseCheck).ToList();
+        if (selected.Count == 0)
+        {
+            _dialogService.ShowMessageBox("No accounts selected", "Start Selected With Script");
+            return;
+        }
+        if (string.IsNullOrEmpty(ScriptPath))
+        {
+            _dialogService.ShowMessageBox("No script selected. Please select a script first.", "No Script");
+            return;
+        }
+
+        await StartAccountBatch(selected, "selected accounts", runScript: true);
+    }
+
+    [RelayCommand]
     public async Task StartAccountsInNewWindow()
     {
         await StartAccountBatch(Accounts.Where(acc => acc.UseCheck).ToList(), "selected accounts", StartWithScript, true);
@@ -121,51 +139,18 @@ public sealed partial class AccountManagerViewModel
     {
         try
         {
-            ProcessStartInfo psi = SkuaExecutableLocator.CreateProcessStartInfo(new[]
-            {
-                "-s",
-                SelectedServer?.Name ?? "Twilly"
-            });
-
-            if (!string.IsNullOrWhiteSpace(username))
-            {
-                psi.EnvironmentVariables["BONXIEMUX_USERNAME"] = username;
-            }
-
-            if (!string.IsNullOrWhiteSpace(password))
-            {
-                psi.EnvironmentVariables["BONXIEMUX_PASSWORD"] = password;
-            }
-
-            if (!string.IsNullOrWhiteSpace(hostInstanceId))
-            {
-                psi.ArgumentList.Add("--host-instance");
-                psi.ArgumentList.Add(hostInstanceId);
-            }
-            if (!string.IsNullOrWhiteSpace(gridBatchId))
-            {
-                psi.ArgumentList.Add("--grid-view");
-                psi.ArgumentList.Add(gridBatchId);
-            }
-
             bool shouldUseScript = withScript ?? StartWithScript;
-            if (shouldUseScript && !string.IsNullOrEmpty(ScriptPath))
+            _clientProcessService.Launch(new Services.Processes.ClientLaunchRequest
             {
-                psi.ArgumentList.Add("--run-script");
-                psi.ArgumentList.Add(ScriptPath);
-            }
-            else if (!string.IsNullOrEmpty(ScriptPath))
-            {
-                psi.ArgumentList.Add("--load-script");
-                psi.ArgumentList.Add(ScriptPath);
-            }
-
-            Process? process = Process.Start(psi);
-            if (process != null)
-            {
-                string accountName = !string.IsNullOrWhiteSpace(displayName) ? displayName : username;
-                StrongReferenceMessenger.Default.Send(new AddProcessMessage(process, accountName));
-            }
+                Username = username,
+                Password = password,
+                DisplayName = displayName,
+                Server = SelectedServer?.Name ?? "Twilly",
+                HostInstanceId = hostInstanceId,
+                GridBatchId = gridBatchId,
+                RunScriptPath = shouldUseScript && !string.IsNullOrEmpty(ScriptPath) ? ScriptPath : null,
+                LoadScriptPath = !shouldUseScript && !string.IsNullOrEmpty(ScriptPath) ? ScriptPath : null
+            });
         }
         catch (Exception ex)
         {

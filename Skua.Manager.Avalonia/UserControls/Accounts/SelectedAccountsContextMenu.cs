@@ -10,10 +10,7 @@ public class SelectedAccountsContextMenu : ContextMenu
     public SelectedAccountsContextMenu()
     {
         MenuItem startSelected = CreateBoundMenuItem("Start Selected", "StartAccountsCommand");
-        MenuItem startWithScript = CreateClickMenuItem("Start Selected With Script", (_, _) =>
-        {
-            _ = FindOwner()?.StartSelectedWithScriptAsync();
-        });
+        MenuItem startWithScript = CreateBoundMenuItem("Start Selected With Script", "StartSelectedAccountsWithScriptCommand");
         MenuItem addTags = CreateClickMenuItem("Add Tags to Selected", (_, _) =>
         {
             FindOwner()?.AddTagsToSelectedAction();
