@@ -111,34 +111,19 @@ public partial class TabbedHostWindow : Window
     }
     private readonly List<GridTile> _gridTiles = new();
 
-    private Queue<Action> _spawnQueue = new Queue<Action>();
-    private bool _isSpawning = false;
+    private readonly Skua.App.Avalonia.Services.Host.HostSessionCoordinator _sessionCoordinator = new();
 
-    private void EnqueueSpawn(Action spawnAction)
-    {
-        _spawnQueue.Enqueue(spawnAction);
-        ProcessNextSpawn();
-    }
+    private void EnqueueSpawn(Action spawnAction) =>
+        _sessionCoordinator.EnqueueSpawn(spawnAction, () => _isClosing);
 
-    private void ProcessNextSpawn()
-    {
-        if (_isSpawning || _spawnQueue.Count == 0 || _isClosing) return;
-        
-        _isSpawning = true;
-        Action next = _spawnQueue.Dequeue();
-        next.Invoke();
-    }
+    private void ProcessNextSpawn() =>
+        _sessionCoordinator.CompleteCurrentSpawn(() => _isClosing);
     #endregion
 
     public TabbedHostWindow() : this(Array.Empty<string>()) { }
 
-    internal static string AccountKey(string[] args)
-    {
-        int i = Array.IndexOf(args, "-u");
-        if (i < 0)
-            i = Array.IndexOf(args, "--user");
-        return i >= 0 && i + 1 < args.Length ? args[i + 1].ToLowerInvariant() : "";
-    }
+    internal static string AccountKey(string[] args) =>
+        Skua.App.Avalonia.Services.Host.HostSessionCoordinator.AccountKey(args);
 
     private void RecordClientLocation(int pid, ArmyClientLocation location)
         => _armyJumpStore.RecordClientLocation(pid, location);
@@ -906,50 +891,17 @@ public partial class TabbedHostWindow : Window
         }
     }
 
-    private WindowState _stateBeforeFullScreen = WindowState.Normal;
-    private bool _gameOnly;
-    private bool _gameOnlySetFullScreen;
+    private readonly Skua.App.Avalonia.Services.Host.FullscreenStateMachine _fullscreen = new();
+    private bool _gameOnly => _fullscreen.GameOnly;
 
-    private void ToggleFullScreen(bool keepGameOnly = false)
-    {
-        bool wasGameOnly = _gameOnly && !keepGameOnly;
-        if (wasGameOnly)
-            _gameOnlySetFullScreen = false;
+    private void ToggleFullScreen(bool keepGameOnly = false) =>
+        _fullscreen.ToggleFullScreen(this, ApplyGameOnly, keepGameOnly);
 
-        if (WindowState == WindowState.FullScreen)
-        {
-            WindowState = (_stateBeforeFullScreen == WindowState.FullScreen || _stateBeforeFullScreen == WindowState.Minimized)
-                ? WindowState.Normal
-                : _stateBeforeFullScreen;
-            if (wasGameOnly)
-                ApplyGameOnly(false);
-            return;
-        }
-        _stateBeforeFullScreen = WindowState == WindowState.Minimized ? WindowState.Normal : WindowState;
-        WindowState = WindowState.FullScreen;
-        if (wasGameOnly)
-            ApplyGameOnly(false);
-    }
-
-    private void ToggleGameOnly()
-    {
-        if (_gameOnly)
-        {
-            if (_gameOnlySetFullScreen && WindowState == WindowState.FullScreen)
-                ToggleFullScreen(keepGameOnly: true);
-            _gameOnlySetFullScreen = false;
-            ApplyGameOnly(false);
-            return;
-        }
-        _gameOnlySetFullScreen = WindowState != WindowState.FullScreen;
-        if (_gameOnlySetFullScreen)
-            ToggleFullScreen(keepGameOnly: true);
-        ApplyGameOnly(true);
-    }
+    private void ToggleGameOnly() =>
+        _fullscreen.ToggleGameOnly(this, ApplyGameOnly);
 
     private void ApplyGameOnly(bool on)
     {
-        _gameOnly = on;
         if (on)
         {
             RootGrid.RowDefinitions = new RowDefinitions("0,*,0");
@@ -1068,7 +1020,6 @@ public partial class TabbedHostWindow : Window
             });
         }
 
-        _isSpawning = false;
         ProcessNextSpawn();
     }
 
@@ -1103,14 +1054,7 @@ public partial class TabbedHostWindow : Window
     private void OnWindowClosed(object? sender, EventArgs e)
     {
         App.DisposeTrayIcon();
-        try
-        {
-            App.HostLockStream?.Dispose();
-            App.HostLockStream = null;
-            if (System.IO.Path.IsPathRooted(App.HostPipeName) && System.IO.File.Exists(App.HostPipeName))
-                System.IO.File.Delete(App.HostPipeName);
-        }
-        catch { }
+        App.ReleaseHostInstance();
 
         Task.Run(async () =>
         {

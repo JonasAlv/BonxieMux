@@ -159,7 +159,7 @@ public partial class TabbedHostWindow
         UpdateDetachedStatusBars(autoHeadless);
     }
 
-    private Border BuildDetachedStatusBar(DetachedWindowContext ctx)
+    private Border BuildDetachedStatusBar(DetachedTabWindow ctx)
     {
         static (Button Btn, Codicon Icon, TextBlock Text) CreateItem(
             CodiconKind kind,
@@ -267,7 +267,7 @@ public partial class TabbedHostWindow
         sizeBtn.Click += (_, _) =>
         {
             ctx.StretchGame = !ctx.StretchGame;
-            ApplyDetachedViewportSizing(ctx);
+            ctx.ApplyViewportSizing();
             UpdateDetachedStatusBars(Ioc.Default.GetService<IScriptOption>()?.AutoHeadless == true);
         };
         ctx.GameSizeButton = sizeBtn;
@@ -299,7 +299,7 @@ public partial class TabbedHostWindow
 
     private void UpdateDetachedStatusBars(bool autoHeadless)
     {
-        foreach (DetachedWindowContext ctx in _detachedContexts.Values)
+        foreach (DetachedTabWindow ctx in _detachedTabs.Values)
         {
             TabInfo? tabInfo = _tabs.Values.FirstOrDefault(t => t.ChildHwnd == ctx.ChildHwnd);
             if (tabInfo == null)

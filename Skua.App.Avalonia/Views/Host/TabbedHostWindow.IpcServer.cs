@@ -51,9 +51,9 @@ public partial class TabbedHostWindow
                 Dispatcher.UIThread.Post(() =>
                 {
                     if (Skua.Core.AppStartup.HotKeys.ActiveChildHwnd != IntPtr.Zero &&
-                        _detachedContexts.TryGetValue(Skua.Core.AppStartup.HotKeys.ActiveChildHwnd, out DetachedWindowContext? detCtx))
+                        _detachedTabs.TryGetValue(Skua.Core.AppStartup.HotKeys.ActiveChildHwnd, out DetachedTabWindow? detTab))
                     {
-                        ToggleDetachedFullScreen(detCtx);
+                        detTab.ToggleFullScreen();
                         return;
                     }
                     ToggleFullScreen();
@@ -64,9 +64,9 @@ public partial class TabbedHostWindow
                 Dispatcher.UIThread.Post(() =>
                 {
                     if (Skua.Core.AppStartup.HotKeys.ActiveChildHwnd != IntPtr.Zero &&
-                        _detachedContexts.TryGetValue(Skua.Core.AppStartup.HotKeys.ActiveChildHwnd, out DetachedWindowContext? detCtx))
+                        _detachedTabs.TryGetValue(Skua.Core.AppStartup.HotKeys.ActiveChildHwnd, out DetachedTabWindow? detTab))
                     {
-                        ToggleDetachedGameOnly(detCtx);
+                        detTab.ToggleGameOnly();
                         return;
                     }
                     ToggleGameOnly();

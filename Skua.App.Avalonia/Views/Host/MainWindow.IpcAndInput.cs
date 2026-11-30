@@ -28,42 +28,25 @@ public partial class MainWindow : Window
     private bool _isInGridView = false;
     private Skua.Core.Services.TabVisibilityMode _tabVisibility = Skua.Core.Services.TabVisibilityMode.DockedActive;
     private bool _isWindowFocused = true;
-    private bool? _lastSentMuted;
+    private Skua.App.Avalonia.Services.Host.ChildSessionController? _sessionController;
 
-    private Skua.Core.Services.EffectivePresentationState EvaluatePresentationState(IScriptOption options)
+    private Skua.App.Avalonia.Services.Host.ChildSessionController SessionController =>
+        _sessionController ??= Skua.App.Avalonia.Services.Host.ChildSessionController.CreateFromIoc(_mainMenuVm, () => App.HostPipeName);
+
+    private Skua.Core.Services.EffectivePresentationState EvaluatePresentationState()
     {
         bool isStandalone = string.IsNullOrEmpty(App.HostPipeName) || HotKeys.IsDetachedMode;
         bool isVisibleWindow = WindowState != WindowState.Minimized && (!isStandalone || IsVisible);
-        var ctx = new Skua.Core.Services.TabPresentationContext(
-            _tabVisibility,
-            IsStandaloneOrDetached: isStandalone,
-            IsWindowVisible: isVisibleWindow,
-            IsWindowFocused: _isWindowFocused,
-            ManualHeadless: options.HeadlessMode);
-        return Skua.Core.Services.TabPresentationPolicy.Evaluate(ctx, options);
+        return SessionController.EvaluatePresentation(_tabVisibility, isStandalone, isVisibleWindow, _isWindowFocused);
     }
 
     private void UpdateQualityFocusState()
     {
         try
         {
-            var options = Ioc.Default.GetRequiredService<IScriptOption>();
-            var state = EvaluatePresentationState(options);
-            options.SetAutoAntiLagContext(state.IsFocusedTab, state.IsFocusedGridTile);
-            options.SetForegroundFocus(state.ForegroundFocused);
-            ApplyEffectiveMute(state.EffectiveMuted);
+            SessionController.ApplyQualityFocusAndMute(EvaluatePresentationState());
         }
         catch { }
-    }
-
-    private void ApplyEffectiveMute(bool wantMuted)
-    {
-        if (_lastSentMuted == wantMuted)
-            return;
-
-        _lastSentMuted = wantMuted;
-        if (Ioc.Default.GetService<IFlashUtil>() is FlashUtil player)
-            player.SendInput(new { input = "muted", muted = wantMuted });
     }
 
     private readonly HashSet<Key> _pressedKeys = new();
@@ -383,149 +366,7 @@ public partial class MainWindow : Window
         }
     }
 
-    public void HandleHostCommand(string cmd)
-    {
-        try
-        {
-            switch (cmd)
-            {
-                case "BOT_WINDOW":
-                    _mainMenuVm.ShowBotWindow();
-                    return;
-                case "BANK":
-                    Ioc.Default.GetRequiredService<IScriptBank>().Open();
-                    return;
-                case "AUTO_ATTACK":
-                    StrongReferenceMessenger.Default.Send<StartAutoAttackMessage>();
-                    Dispatcher.UIThread.Post(SendAutoStateToHost, DispatcherPriority.Background);
-                    return;
-                case "AUTO_HUNT":
-                    StrongReferenceMessenger.Default.Send<StartAutoHuntMessage>();
-                    Dispatcher.UIThread.Post(SendAutoStateToHost, DispatcherPriority.Background);
-                    return;
-                case "AUTO_STOP":
-                    StrongReferenceMessenger.Default.Send<StopAutoMessage>();
-                    Dispatcher.UIThread.Post(SendAutoStateToHost, DispatcherPriority.Background);
-                    return;
-                case "GET_AUTO_STATE":
-                    SendAutoStateToHost();
-                    return;
-                case "GET_SCRIPT_STATE":
-                    SendScriptStateToHost();
-                    return;
-                case "OPEN_SCRIPT_LOADER":
-                    Ioc.Default.GetRequiredService<IWindowService>().ShowManagedWindow("Script Loader");
-                    return;
-                case "GET_JUMP_STATE":
-                    SendJumpStateToHost();
-                    return;
-                case "JUMP_CURRENT":
-                    {
-                        var jumpVm = Ioc.Default.GetRequiredService<ViewModels.JumpViewModel>();
-                        jumpVm.GetCurrentCommand.Execute(null);
-                        SendJumpStateToHost();
-                        return;
-                    }
-                case "JUMP_WINDOW":
-                    Ioc.Default.GetRequiredService<IWindowService>().ShowManagedWindow("Fast Travel");
-                    return;
-            }
-
-            if (cmd.StartsWith("AUTO_CLASS|", StringComparison.Ordinal))
-            {
-                string cls = cmd["AUTO_CLASS|".Length..];
-                var autoVm = Ioc.Default.GetRequiredService<ViewModels.AutoViewModel>();
-                autoVm.SelectedClass = string.IsNullOrEmpty(cls) ? null : cls;
-                Dispatcher.UIThread.Post(SendAutoStateToHost, DispatcherPriority.Background);
-                return;
-            }
-            if (cmd.StartsWith("AUTO_MODE|", StringComparison.Ordinal))
-            {
-                string mode = cmd["AUTO_MODE|".Length..];
-                var autoVm = Ioc.Default.GetRequiredService<ViewModels.AutoViewModel>();
-                autoVm.SelectedClassModeString = string.IsNullOrEmpty(mode) ? null : mode;
-                return;
-            }
-            if (cmd.StartsWith("AUTO_MAPS|", StringComparison.Ordinal))
-            {
-                string maps = cmd["AUTO_MAPS|".Length..];
-                var autoVm = Ioc.Default.GetRequiredService<ViewModels.AutoViewModel>();
-                autoVm.ManualMapIDs = maps;
-                return;
-            }
-            if (cmd.StartsWith("JUMP_TO|", StringComparison.Ordinal))
-            {
-                string[] parts = cmd["JUMP_TO|".Length..].Split('|', 2);
-                if (parts.Length == 2)
-                {
-                    var jumpVm = Ioc.Default.GetRequiredService<ViewModels.JumpViewModel>();
-                    jumpVm.SelectedPad = parts[1];
-                    jumpVm.SelectedCell = parts[0];
-                    if (jumpVm.JumpToCommand.CanExecute(null))
-                        jumpVm.JumpToCommand.Execute(null);
-                }
-                return;
-            }
-
-            if (cmd.StartsWith("MENU|", StringComparison.Ordinal))
-            {
-                string header = cmd["MENU|".Length..];
-                string normalizedHeader = NormalizePluginMenuHeader(header);
-
-                IPluginManager? pluginManager = Ioc.Default.GetService<IPluginManager>();
-                if (pluginManager != null && pluginManager.Containers.Count == 0 && !string.Equals(normalizedHeader, "View Plugins", StringComparison.OrdinalIgnoreCase))
-                {
-                    pluginManager.Initialize();
-                }
-
-                IMainMenuItemViewModel? item = FindMenuItem(_mainMenuVm.MainMenuItems.Cast<IMainMenuItemViewModel>(), header, normalizedHeader)
-                    ?? FindMenuItem(_mainMenuVm.Plugins, header, normalizedHeader)
-                    ?? FindMenuItem(Ioc.Default.GetService<IPluginHelper>()?.MenuButtons ?? Array.Empty<IMainMenuItemViewModel>(), header, normalizedHeader);
-
-                if (item?.Command != null && item.Command.CanExecute(null))
-                {
-                    item.Command.Execute(null);
-                    return;
-                }
-
-                Ioc.Default.GetRequiredService<IWindowService>().ShowManagedWindow(normalizedHeader);
-            }
-        }
-        catch { }
-    }
-
-    private static string NormalizePluginMenuHeader(string header) => header switch
-    {
-        "Butler" => "ButlerV5 Avalonia",
-        "Daily & Weekly Tracker" => "Daily Tracker",
-        "Cosmetics & Outfits" => "Cosmetics",
-        _ => header
-    };
-
-    private static IMainMenuItemViewModel? FindMenuItem(IEnumerable<IMainMenuItemViewModel> items, string header, string normalizedHeader)
-    {
-        foreach (IMainMenuItemViewModel item in items)
-        {
-            if (string.Equals(item.Header, header, StringComparison.OrdinalIgnoreCase) ||
-                string.Equals(item.Header, normalizedHeader, StringComparison.OrdinalIgnoreCase))
-                return item;
-            if (item.SubItems != null)
-            {
-                IMainMenuItemViewModel? found = FindMenuItem(item.SubItems, header, normalizedHeader);
-                if (found != null)
-                    return found;
-            }
-        }
-
-        foreach (IMainMenuItemViewModel item in items)
-        {
-            if (!string.IsNullOrEmpty(item.Header) &&
-                (item.Header.StartsWith(normalizedHeader, StringComparison.OrdinalIgnoreCase) ||
-                 item.Header.StartsWith(header, StringComparison.OrdinalIgnoreCase)))
-                return item;
-        }
-        return null;
-    }
+    public void HandleHostCommand(string cmd) => SessionController.HandleHostCommand(cmd);
 
     public IntPtr HandleIpcMessage(uint uMsg, IntPtr wParam, IntPtr lParam)
     {
@@ -813,150 +654,13 @@ public partial class MainWindow : Window
 
     private void SyncHostedVisibility()
     {
-        var state = EvaluatePresentationState(_options);
+        var state = EvaluatePresentationState();
         bool shouldRender = state.IsShown && !_options.IsHeadlessNow();
         FlashHost?.SetHostedVisible(shouldRender);
     }
 
-    private void HandleBusMessage(HostToChildMessage message)
-    {
-        switch (message)
-        {
-            case JumpMapMessage jump:
-                Task.Run(() =>
-                {
-                    try
-                    {
-                        string map = jump.Map.Trim();
-                        string cell = string.IsNullOrWhiteSpace(jump.Cell) ? "Enter" : jump.Cell.Trim();
-                        string pad = string.IsNullOrWhiteSpace(jump.Pad) ? "Spawn" : jump.Pad.Trim();
-                        if (cell.Contains(','))
-                        {
-                            string[] cellParts = cell.Split(',');
-                            cell = cellParts[0].Trim();
-                            if (cellParts.Length > 1) pad = cellParts[1].Trim();
-                        }
-
-                        var mapService = Ioc.Default.GetRequiredService<IScriptMap>();
-                        if (string.IsNullOrWhiteSpace(map) || mapService.Name.Equals(map.Split('-')[0], StringComparison.OrdinalIgnoreCase))
-                            mapService.Jump(cell, pad, false);
-                        else
-                            mapService.Join(map, cell, pad, true, false);
-                    }
-                    catch { }
-                });
-                break;
-
-            case JumpPlayerMessage jumpPlayer:
-                if (!string.IsNullOrWhiteSpace(jumpPlayer.PlayerName))
-                {
-                    string target = jumpPlayer.PlayerName.Trim();
-                    Task.Run(() =>
-                    {
-                        try { Ioc.Default.GetRequiredService<IScriptPlayer>().Goto(target); } catch { }
-                    });
-                }
-                break;
-
-            case ChangeServerMessage serverMsg:
-                if (!string.IsNullOrWhiteSpace(serverMsg.ServerName))
-                {
-                    string targetServer = serverMsg.ServerName.Trim();
-                    Task.Run(() =>
-                    {
-                        try { Ioc.Default.GetRequiredService<IScriptServers>().Relogin(targetServer); } catch { }
-                    });
-                }
-                break;
-
-            case LoadScriptBusMessage loadScript:
-                if (!string.IsNullOrWhiteSpace(loadScript.ScriptPath) && System.IO.File.Exists(loadScript.ScriptPath))
-                {
-                    var sm = Ioc.Default.GetRequiredService<Skua.App.Avalonia.ViewModels.ScriptLoaderViewModel>();
-                    if (sm.LoadScriptCommand.CanExecute(loadScript.ScriptPath))
-                        sm.LoadScriptCommand.Execute(loadScript.ScriptPath);
-                }
-                break;
-
-            case ArmyPlaylistMessage playlist:
-                try
-                {
-                    var data = System.Text.Json.JsonSerializer.Deserialize<List<Skua.Shared.Avalonia.ViewModels.ScriptSchedulerViewModel.SavedScriptItem>>(playlist.PlaylistJson);
-                    var scheduler = Ioc.Default.GetRequiredService<Skua.Shared.Avalonia.ViewModels.ScriptSchedulerViewModel>();
-                    scheduler.ScriptQueue.Clear();
-                    if (data != null)
-                    {
-                        foreach (var item in data)
-                        {
-                            if (System.IO.File.Exists(item.Path))
-                            {
-                                var vm = new Skua.Shared.Avalonia.ViewModels.ScriptItemViewModel(item.Path) { Id = item.Id };
-                                if (!string.IsNullOrEmpty(item.Name)) vm.Name = item.Name;
-                                scheduler.ScriptQueue.Add(vm);
-                            }
-                        }
-                    }
-                    if (scheduler.ScriptQueue.Count > 0 && !scheduler.IsRunningQueue && scheduler.StartQueueCommand.CanExecute(null))
-                        scheduler.StartQueueCommand.Execute(null);
-                }
-                catch { }
-                break;
-
-            case AcceptQuestMessage questMsg:
-                if (questMsg.QuestId > 0)
-                {
-                    Task.Run(() =>
-                    {
-                        try { Ioc.Default.GetRequiredService<IScriptQuest>().RegisterQuests((questMsg.QuestId, questMsg.RewardId)); } catch { }
-                    });
-                }
-                break;
-
-            case SetHostOptionMessage opt:
-                ApplyHostOption(opt.Option, opt.Value);
-                break;
-        }
-    }
-
-    private static void ApplyHostOption(HostOptionKind option, bool value)
-    {
-        var options = Ioc.Default.GetRequiredService<IScriptOption>();
-        switch (option)
-        {
-            case HostOptionKind.LagKiller: options.LagKiller = value; break;
-            case HostOptionKind.HeadlessMode: options.HeadlessMode = value; break;
-            case HostOptionKind.HidePlayers: options.HidePlayers = value; break;
-            case HostOptionKind.DisableFX: options.DisableFX = value; break;
-            case HostOptionKind.InfiniteRange: options.InfiniteRange = value; break;
-            case HostOptionKind.Magnetise: options.Magnetise = value; break;
-            case HostOptionKind.SkipCutscenes: options.SkipCutscenes = value; break;
-            case HostOptionKind.UseFunctionBasedSkills: options.UseFunctionBasedSkills = value; break;
-            case HostOptionKind.StreamerMode: options.StreamerMode = value; break;
-            case HostOptionKind.AggroMonsters: options.AggroMonsters = value; break;
-            case HostOptionKind.ShowCharNameInDetachedTitle:
-                Ioc.Default.GetRequiredService<ISettingsService>().Set("ShowCharNameInDetachedTitle", value);
-                StrongReferenceMessenger.Default.Send(new Skua.App.Avalonia.AppStartup.AppSettingChangedMessage("ShowCharNameInDetachedTitle", value));
-                break;
-            case HostOptionKind.ToggleScriptRun:
-                var sm = Ioc.Default.GetRequiredService<Skua.App.Avalonia.ViewModels.ScriptLoaderViewModel>();
-                var scheduler = Ioc.Default.GetRequiredService<Skua.Shared.Avalonia.ViewModels.ScriptSchedulerViewModel>();
-                if (value)
-                {
-                    if (!sm.ScriptManager.ScriptRunning && sm.ToggleScriptCommand.CanExecute(null))
-                        sm.ToggleScriptCommand.Execute(null);
-                }
-                else
-                {
-                    if (scheduler.IsRunningQueue && scheduler.StopQueueCommand.CanExecute(null))
-                        scheduler.StopQueueCommand.Execute(null);
-                    else if (sm.ScriptManager.ScriptRunning && sm.ToggleScriptCommand.CanExecute(null))
-                        sm.ToggleScriptCommand.Execute(null);
-                }
-                break;
-        }
-    }
-
-    private static long _headlessStateSeq;
+    private void HandleBusMessage(HostToChildMessage message) =>
+        SessionController.HandleBusMessage(message);
 
     internal static void BroadcastMugetsuSetting(string name, string value)
     {
@@ -975,81 +679,14 @@ public partial class MainWindow : Window
         }
     }
 
-    private void SendHeadlessStateToHost()
-    {
-        if (string.IsNullOrEmpty(App.HostPipeName))
-            return;
-        bool manual = _options.HeadlessMode;
-        bool auto = _options.IsHeadlessNow() && !manual;
-        long seq = System.Threading.Interlocked.Increment(ref _headlessStateSeq);
-        HostChildBus.SendToHost(App.HostPipeName, new HeadlessStateMessage(Environment.ProcessId, manual, auto, seq));
-    }
+    private void SendHeadlessStateToHost() => SessionController.SendHeadlessStateToHost();
 
-    private void EvaluateAutoHeadless()
-    {
-        IScriptOption options = Ioc.Default.GetRequiredService<IScriptOption>();
-        bool want = false;
-        try
-        {
-            want = EvaluatePresentationState(options).AutoHeadless;
-        }
-        catch { }
-        options.SetAutoHeadless(want);
-    }
+    private void EvaluateAutoHeadless() => SessionController.ApplyAutoHeadless(EvaluatePresentationState());
 
-    private void SendAutoStateToHost()
-    {
-        try
-        {
-            var vm = Ioc.Default.GetRequiredService<ViewModels.AutoViewModel>();
-            vm.RefreshCurrentClassModes();
-            var payload = new
-            {
-                isRunning = vm.Auto.IsRunning,
-                selectedClass = vm.SelectedClass,
-                selectedMode = vm.SelectedClassModeString,
-                manualMapIds = vm.ManualMapIDs,
-                classes = vm.PlayerClasses ?? new List<string>(),
-                modes = vm.CurrentClassModeStrings ?? new List<string>()
-            };
-            HostChildBus.SendToHost(App.HostPipeName, new AutoStateMessage(Environment.ProcessId, Newtonsoft.Json.JsonConvert.SerializeObject(payload)));
-        }
-        catch { }
-    }
+    private void SendAutoStateToHost() => SessionController.SendAutoStateToHost();
 
-    private void SendScriptStateToHost()
-    {
-        if (string.IsNullOrEmpty(App.HostPipeName))
-            return;
-        try
-        {
-            IScriptManager manager = Ioc.Default.GetRequiredService<IScriptManager>();
-            string scriptName = string.IsNullOrWhiteSpace(manager.LoadedScript)
-                ? string.Empty
-                : System.IO.Path.GetFileName(manager.LoadedScript);
-            bool running = manager.ScriptRunning;
-            bool paused = running && manager.ScriptPaused;
-            HostChildBus.SendToHost(App.HostPipeName, new ScriptStateMessage(Environment.ProcessId, running, paused, scriptName));
-        }
-        catch { }
-    }
+    private void SendScriptStateToHost() => SessionController.SendScriptStateToHost();
 
-    private void SendJumpStateToHost()
-    {
-        try
-        {
-            var vm = Ioc.Default.GetRequiredService<ViewModels.JumpViewModel>();
-            vm.UpdateCells();
-            var payload = new
-            {
-                cells = vm.Cells.ToList(),
-                pads = vm.Pads.ToList(),
-                selectedCell = vm.SelectedCell,
-                selectedPad = vm.SelectedPad
-            };
-            HostChildBus.SendToHost(App.HostPipeName, new JumpStateMessage(Environment.ProcessId, Newtonsoft.Json.JsonConvert.SerializeObject(payload)));
-        }
-        catch { }
-    }
+    private void SendJumpStateToHost() => SessionController.SendJumpStateToHost();
 
 }

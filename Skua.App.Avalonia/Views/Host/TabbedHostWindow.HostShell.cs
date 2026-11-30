@@ -32,9 +32,6 @@ public partial class TabbedHostWindow : Window
 {
     private readonly Dictionary<IntPtr, GameHost> _viewports = new();
     private readonly Dictionary<IntPtr, Border> _headlessOverlays = new();
-    private readonly Dictionary<IntPtr, bool> _manualHeadlessStates = new();
-    private readonly Dictionary<IntPtr, bool> _autoHeadlessStates = new();
-    private readonly Dictionary<IntPtr, long> _headlessSeq = new();
     private Grid? _hostGrid;
     private Canvas? _viewportCanvas;
     private bool _hostInitialized;
@@ -288,12 +285,8 @@ public partial class TabbedHostWindow : Window
             return;
 
         IntPtr childHwnd = tab.ChildHwnd;
-        if (_headlessSeq.TryGetValue(childHwnd, out long prevSeq) && seq < prevSeq)
+        if (!_sessionCoordinator.TryAcceptHeadlessUpdate(childHwnd, manual, auto, seq))
             return;
-
-        _headlessSeq[childHwnd] = seq;
-        _manualHeadlessStates[childHwnd] = manual;
-        _autoHeadlessStates[childHwnd] = auto;
 
         bool isHeadless = manual || auto;
 
@@ -328,7 +321,7 @@ public partial class TabbedHostWindow : Window
 
     private bool PredictEffectiveHeadless(IntPtr childHwnd, bool isGrid, bool isShownTile)
     {
-        bool manual = _manualHeadlessStates.TryGetValue(childHwnd, out bool m) && m;
+        bool manual = _sessionCoordinator.GetManualHeadless(childHwnd);
         bool auto = false;
         try
         {
@@ -344,14 +337,14 @@ public partial class TabbedHostWindow : Window
 
             var ctx = new Skua.Core.Services.TabPresentationContext(
                 mode,
-                IsStandaloneOrDetached: _detachedWindows.ContainsKey(childHwnd),
+                IsStandaloneOrDetached: _detachedTabs.ContainsKey(childHwnd),
                 IsWindowVisible: isWindowVisible,
                 IsWindowFocused: IsActive && isWindowVisible,
                 ManualHeadless: manual);
             auto = Skua.Core.Services.TabPresentationPolicy.Evaluate(ctx, options).AutoHeadless;
         }
         catch { }
-        _autoHeadlessStates[childHwnd] = auto;
+        _sessionCoordinator.SetAutoHeadless(childHwnd, auto);
         return manual || auto;
     }
 
@@ -382,7 +375,7 @@ public partial class TabbedHostWindow : Window
             GameHost viewport = kvp.Value;
             if (!_headlessOverlays.TryGetValue(childHwnd, out Border? overlay))
                 continue;
-            bool isDetached = _detachedWindows.ContainsKey(childHwnd);
+            bool isDetached = _detachedTabs.ContainsKey(childHwnd);
             if (!isDetached && !viewport.IsVisible && !overlay.IsVisible)
                 continue;
 
@@ -395,52 +388,13 @@ public partial class TabbedHostWindow : Window
         UpdateStatusBar();
     }
 
-    private sealed class DetachedWindowContext
-    {
-        public required IntPtr ChildHwnd { get; init; }
-        public required int ChildPid { get; init; }
-        public required Window Window { get; init; }
-        public required Grid Layout { get; init; }
-        public required Skua.Shared.Avalonia.Controls.Shell.WindowTitleBar TitleBar { get; init; }
-        public required ContentControl ViewportHost { get; init; }
-        public required Grid ViewportContainer { get; init; }
-        public required GameHost Viewport { get; init; }
-        public required Border HeadlessOverlay { get; init; }
-        public required QuickBarControls QuickBar { get; init; }
-        public Border? StatusBarBorder { get; set; }
-        public Codicon? ButlerIcon { get; set; }
-        public TextBlock? ButlerText { get; set; }
-        public Button? ButlerButton { get; set; }
-        public Codicon? WatchdogIcon { get; set; }
-        public TextBlock? WatchdogText { get; set; }
-        public Button? WatchdogButton { get; set; }
-        public Codicon? LocationIcon { get; set; }
-        public TextBlock? LocationText { get; set; }
-        public Button? LocationButton { get; set; }
-        public Codicon? ScriptIcon { get; set; }
-        public TextBlock? ScriptText { get; set; }
-        public Button? ScriptButton { get; set; }
-        public Button? AutoButton { get; set; }
-        public Codicon? HeadlessIcon { get; set; }
-        public TextBlock? HeadlessText { get; set; }
-        public Button? HeadlessButton { get; set; }
-        public TextBlock? GameSizeText { get; set; }
-        public Button? GameSizeButton { get; set; }
-        public bool StretchGame { get; set; } = true;
-        public bool GameOnly { get; set; }
-        public bool GameOnlySetFullScreen { get; set; }
-        public WindowState StateBeforeFullScreen { get; set; } = WindowState.Normal;
-    }
-
-    private readonly Dictionary<IntPtr, Window> _detachedWindows = new();
-    private readonly Dictionary<IntPtr, ContentControl> _detachedViewportHosts = new();
-    private readonly Dictionary<IntPtr, DetachedWindowContext> _detachedContexts = new();
+    private readonly Dictionary<IntPtr, DetachedTabWindow> _detachedTabs = new();
 
     private void PlatformDetachChild(IntPtr childHwnd, int screenX, int screenY, int width, int height)
     {
-        if (_detachedWindows.TryGetValue(childHwnd, out Window? existing))
+        if (_detachedTabs.TryGetValue(childHwnd, out DetachedTabWindow? existing))
         {
-            existing.Activate();
+            existing.Raise();
             return;
         }
 
@@ -500,7 +454,6 @@ public partial class TabbedHostWindow : Window
             HorizontalContentAlignment = HorizontalAlignment.Stretch,
             VerticalContentAlignment = VerticalAlignment.Stretch
         };
-        _detachedViewportHosts[childHwnd] = viewportHost;
 
         Menu detachedMenu = new()
         {
@@ -522,7 +475,6 @@ public partial class TabbedHostWindow : Window
         detachedMenu.Items.Add(rootMenuItem);
 
         QuickBarControls detachedQuickBar = new();
-        _detachedQuickBars[childPid] = detachedQuickBar;
 
         static Panel WrapTitleQuickToggle(ToggleButton toggle, Popup popup)
         {
@@ -587,7 +539,7 @@ public partial class TabbedHostWindow : Window
         };
         Skua.Shared.Avalonia.Services.ShellWindowHelper.ConfigureFramelessWindow(detachedWindow);
 
-        DetachedWindowContext ctx = new()
+        DetachedTabWindow det = new()
         {
             ChildHwnd = childHwnd,
             ChildPid = childPid,
@@ -602,13 +554,13 @@ public partial class TabbedHostWindow : Window
             StretchGame = _stretchGame
         };
 
-        Border statusBar = BuildDetachedStatusBar(ctx);
+        Border statusBar = BuildDetachedStatusBar(det);
         Grid.SetRow(statusBar, 2);
         layout.Children.Add(statusBar);
-        _detachedContexts[childHwnd] = ctx;
+        _detachedTabs[childHwnd] = det;
 
-        viewportHost.SizeChanged += (_, _) => ApplyDetachedViewportSizing(ctx);
-        ApplyDetachedViewportSizing(ctx);
+        viewportHost.SizeChanged += (_, _) => det.ApplyViewportSizing();
+        det.ApplyViewportSizing();
 
         detachedWindow.Activated += (_, _) =>
         {
@@ -639,15 +591,15 @@ public partial class TabbedHostWindow : Window
                     e.Handled = true;
                     return;
                 }
-                if (ctx.GameOnly)
+                if (det.GameOnly)
                 {
-                    ToggleDetachedGameOnly(ctx);
+                    det.ToggleGameOnly();
                     e.Handled = true;
                     return;
                 }
                 if (detachedWindow.WindowState == WindowState.FullScreen)
                 {
-                    ToggleDetachedFullScreen(ctx);
+                    det.ToggleFullScreen();
                     e.Handled = true;
                     return;
                 }
@@ -658,9 +610,9 @@ public partial class TabbedHostWindow : Window
             if (e.Key == Key.F11)
             {
                 if (e.KeyModifiers.HasFlag(KeyModifiers.Shift))
-                    ToggleDetachedGameOnly(ctx);
+                    det.ToggleGameOnly();
                 else
-                    ToggleDetachedFullScreen(ctx);
+                    det.ToggleFullScreen();
                 e.Handled = true;
                 return;
             }
@@ -678,14 +630,13 @@ public partial class TabbedHostWindow : Window
 
         detachedWindow.Closing += (_, e) =>
         {
-            if (_detachedWindows.ContainsKey(childHwnd))
+            if (_detachedTabs.ContainsKey(childHwnd))
             {
                 e.Cancel = true;
                 DockChildInstance(childPid);
             }
         };
 
-        _detachedWindows[childHwnd] = detachedWindow;
         detachedWindow.Show();
         detachedWindow.Activate();
         HotKeys.ActiveChildHwnd = childHwnd;
@@ -700,95 +651,6 @@ public partial class TabbedHostWindow : Window
             if (!isHeadless)
                 viewport.ForceRefreshFrame();
         }, DispatcherPriority.Render);
-    }
-
-    private static void ApplyDetachedViewportSizing(DetachedWindowContext ctx)
-    {
-        if (ctx.StretchGame || ctx.GameOnly)
-        {
-            ctx.ViewportContainer.Width = double.NaN;
-            ctx.ViewportContainer.Height = double.NaN;
-            ctx.ViewportContainer.HorizontalAlignment = HorizontalAlignment.Stretch;
-            ctx.ViewportContainer.VerticalAlignment = VerticalAlignment.Stretch;
-            return;
-        }
-
-        double cw = ctx.ViewportHost.Bounds.Width;
-        double ch = ctx.ViewportHost.Bounds.Height;
-        if (cw <= 1 || ch <= 1)
-            return;
-
-        const double aspect = 960.0 / 550.0;
-        double targetW;
-        double targetH;
-        if (cw / ch > aspect)
-        {
-            targetH = ch;
-            targetW = Math.Max(1.0, Math.Round(ch * aspect));
-        }
-        else
-        {
-            targetW = cw;
-            targetH = Math.Max(1.0, Math.Round(cw / aspect));
-        }
-        ctx.ViewportContainer.HorizontalAlignment = HorizontalAlignment.Center;
-        ctx.ViewportContainer.VerticalAlignment = VerticalAlignment.Center;
-        ctx.ViewportContainer.Width = targetW;
-        ctx.ViewportContainer.Height = targetH;
-    }
-
-    private static void ToggleDetachedFullScreen(DetachedWindowContext ctx, bool keepGameOnly = false)
-    {
-        bool wasGameOnly = ctx.GameOnly && !keepGameOnly;
-        if (wasGameOnly)
-            ctx.GameOnlySetFullScreen = false;
-
-        Window w = ctx.Window;
-        if (w.WindowState == WindowState.FullScreen)
-        {
-            w.WindowState = (ctx.StateBeforeFullScreen == WindowState.FullScreen || ctx.StateBeforeFullScreen == WindowState.Minimized)
-                ? WindowState.Normal
-                : ctx.StateBeforeFullScreen;
-            if (wasGameOnly)
-                ApplyDetachedGameOnly(ctx, false);
-            return;
-        }
-
-        ctx.StateBeforeFullScreen = w.WindowState == WindowState.Minimized ? WindowState.Normal : w.WindowState;
-        w.WindowState = WindowState.FullScreen;
-        if (wasGameOnly)
-            ApplyDetachedGameOnly(ctx, false);
-    }
-
-    private static void ToggleDetachedGameOnly(DetachedWindowContext ctx)
-    {
-        if (ctx.GameOnly)
-        {
-            if (ctx.GameOnlySetFullScreen && ctx.Window.WindowState == WindowState.FullScreen)
-                ToggleDetachedFullScreen(ctx, keepGameOnly: true);
-            ctx.GameOnlySetFullScreen = false;
-            ApplyDetachedGameOnly(ctx, false);
-            return;
-        }
-        ctx.GameOnlySetFullScreen = ctx.Window.WindowState != WindowState.FullScreen;
-        if (ctx.GameOnlySetFullScreen)
-            ToggleDetachedFullScreen(ctx, keepGameOnly: true);
-        ApplyDetachedGameOnly(ctx, true);
-    }
-
-    private static void ApplyDetachedGameOnly(DetachedWindowContext ctx, bool on)
-    {
-        ctx.GameOnly = on;
-        ctx.Layout.RowDefinitions = on ? new RowDefinitions("0,*,0") : new RowDefinitions("Auto,*,Auto");
-        ctx.TitleBar.IsVisible = !on;
-        if (ctx.StatusBarBorder != null)
-            ctx.StatusBarBorder.IsVisible = !on;
-        ApplyDetachedViewportSizing(ctx);
-        if (!on)
-        {
-            ctx.TitleBar.InvalidateMeasure();
-            ctx.TitleBar.InvalidateVisual();
-        }
     }
 
     private static Button CreateDetachedTitleButton(CodiconKind kind, string tooltip, Action onClick)
@@ -809,24 +671,8 @@ public partial class TabbedHostWindow : Window
 
     private void PlatformReattachChild(IntPtr childHwnd)
     {
-        TabInfo? info = _tabs.Values.FirstOrDefault(t => t.ChildHwnd == childHwnd);
-        if (info?.Process != null)
-            _detachedQuickBars.Remove(info.Process.Id);
-
-        if (_detachedContexts.Remove(childHwnd, out DetachedWindowContext? ctx))
-            ctx.ViewportContainer.Children.Clear();
-
-        if (_detachedViewportHosts.TryGetValue(childHwnd, out ContentControl? viewportHost))
-        {
-            viewportHost.Content = null;
-            _detachedViewportHosts.Remove(childHwnd);
-        }
-
-        if (_detachedWindows.TryGetValue(childHwnd, out Window? detachedWindow))
-        {
-            _detachedWindows.Remove(childHwnd);
-            try { detachedWindow.Close(); } catch { }
-        }
+        if (_detachedTabs.Remove(childHwnd, out DetachedTabWindow? detached))
+            detached.ReleaseAndClose();
 
         if (_viewports.TryGetValue(childHwnd, out GameHost? viewport) &&
             _viewportCanvas != null &&
@@ -853,12 +699,8 @@ public partial class TabbedHostWindow : Window
 
     private void PlatformRaiseChild(IntPtr childHwnd)
     {
-        if (_detachedWindows.TryGetValue(childHwnd, out Window? detachedWindow))
-        {
-            if (detachedWindow.WindowState == WindowState.Minimized)
-                detachedWindow.WindowState = WindowState.Normal;
-            detachedWindow.Activate();
-        }
+        if (_detachedTabs.TryGetValue(childHwnd, out DetachedTabWindow? detached))
+            detached.Raise();
     }
 
     public static (int rootX, int rootY) GetGlobalPointerPosition()
@@ -868,7 +710,7 @@ public partial class TabbedHostWindow : Window
 
     private void PlatformMoveResizeChild(IntPtr childHwnd, int x, int y, int width, int height, bool focus = false)
     {
-        if (_detachedWindows.ContainsKey(childHwnd))
+        if (_detachedTabs.ContainsKey(childHwnd))
             return;
 
         EnsureHostLayout();
@@ -912,19 +754,7 @@ public partial class TabbedHostWindow : Window
         }
         else
         {
-            const double aspect = 960.0 / 550.0;
-            if (canvasW / canvasH > aspect)
-            {
-                targetH = canvasH;
-                targetW = Math.Max(1.0, Math.Round(canvasH * aspect));
-            }
-            else
-            {
-                targetW = canvasW;
-                targetH = Math.Max(1.0, Math.Round(canvasW / aspect));
-            }
-            left = Math.Max(0.0, (canvasW - targetW) / 2.0);
-            top = Math.Max(0.0, (canvasH - targetH) / 2.0);
+            (left, top, targetW, targetH) = Skua.App.Avalonia.Services.Host.ViewportSizingCalculator.ComputeFitRect(canvasW, canvasH);
         }
 
         if (!_isGridViewEnabled)
@@ -968,7 +798,7 @@ public partial class TabbedHostWindow : Window
 
     private void PlatformHideChild(IntPtr childHwnd)
     {
-        if (_detachedWindows.ContainsKey(childHwnd))
+        if (_detachedTabs.ContainsKey(childHwnd))
             return;
 
         if (!Dispatcher.UIThread.CheckAccess())
@@ -991,19 +821,8 @@ public partial class TabbedHostWindow : Window
             return;
         }
 
-        TabInfo? unmapInfo = _tabs.Values.FirstOrDefault(t => t.ChildHwnd == childHwnd);
-        if (unmapInfo?.Process != null)
-            _detachedQuickBars.Remove(unmapInfo.Process.Id);
-
-        if (_detachedContexts.Remove(childHwnd, out DetachedWindowContext? detCtx))
-            detCtx.ViewportContainer.Children.Clear();
-
-        if (_detachedViewportHosts.Remove(childHwnd, out ContentControl? detachedHost))
-            detachedHost.Content = null;
-        if (_detachedWindows.Remove(childHwnd, out Window? detachedWindow))
-        {
-            try { detachedWindow.Close(); } catch { }
-        }
+        if (_detachedTabs.Remove(childHwnd, out DetachedTabWindow? det))
+            det.ReleaseAndClose();
 
         if (_viewports.Remove(childHwnd, out GameHost? viewport))
         {
@@ -1016,9 +835,7 @@ public partial class TabbedHostWindow : Window
             overlay.IsVisible = false;
             _viewportCanvas?.Children.Remove(overlay);
         }
-        _manualHeadlessStates.Remove(childHwnd);
-        _autoHeadlessStates.Remove(childHwnd);
-        _headlessSeq.Remove(childHwnd);
+        _sessionCoordinator.RemoveChildState(childHwnd);
     }
 
     private void PlatformClearAllViewports()
@@ -1047,84 +864,14 @@ public partial class TabbedHostWindow : Window
             _viewportCanvas?.Children.Remove(overlay);
         }
         _headlessOverlays.Clear();
-        _manualHeadlessStates.Clear();
-        _autoHeadlessStates.Clear();
-        _headlessSeq.Clear();
+        _sessionCoordinator.ClearAllChildStates();
         HotKeys.ActiveChildHwnd = IntPtr.Zero;
     }
 
-    private static void CleanUpChildResources(int pid)
-    {
-        if (pid <= 0)
-            return;
+    private static void CleanUpChildResources(int pid) =>
+        Skua.App.Avalonia.Services.Host.HostSessionCoordinator.CleanUpChildResources(pid);
 
-        TabIpc.CleanUp(pid);
-
-        string dir = ClientFileSources.TabsDIR;
-        string[] perPidFiles =
-        {
-            $"{pid}.txt",
-            $"ready_{pid}.txt",
-            $"loaded_{pid}.txt",
-            $"{pid}.state",
-            $"{pid}.location.json",
-            $"{pid}.army-options.json",
-            $"{pid}.options-full.json",
-            $"{pid}.dog-notice.json"
-        };
-
-        foreach (string fileName in perPidFiles)
-        {
-            try
-            {
-                string path = Path.Combine(dir, fileName);
-                if (File.Exists(path))
-                    File.Delete(path);
-            }
-            catch { }
-        }
-    }
-
-    private static void SweepStaleProcessFiles()
-    {
-        static bool IsProcessAlive(int pid) => pid > 0 && Directory.Exists($"/proc/{pid}");
-
-        try
-        {
-            string tabsDir = ClientFileSources.TabsDIR;
-            if (!Directory.Exists(tabsDir))
-                return;
-
-            foreach (string path in Directory.EnumerateFiles(tabsDir))
-            {
-                string fileName = Path.GetFileName(path);
-                int pid = 0;
-                bool isPerPid = false;
-
-                if ((fileName.StartsWith("ready_", StringComparison.Ordinal) ||
-                     fileName.StartsWith("loaded_", StringComparison.Ordinal) ||
-                     fileName.StartsWith("child_", StringComparison.Ordinal)) &&
-                    (fileName.EndsWith(".txt", StringComparison.Ordinal) || fileName.EndsWith(".pipe", StringComparison.Ordinal)))
-                {
-                    int us = fileName.IndexOf('_');
-                    int dot = fileName.LastIndexOf('.');
-                    if (us >= 0 && dot > us + 1 && int.TryParse(fileName[(us + 1)..dot], out pid))
-                        isPerPid = true;
-                }
-                else
-                {
-                    int dot = fileName.IndexOf('.');
-                    if (dot > 0 && int.TryParse(fileName[..dot], out pid))
-                        isPerPid = true;
-                }
-
-                if (isPerPid && !IsProcessAlive(pid))
-                {
-                    try { File.Delete(path); } catch { }
-                }
-            }
-        }
-        catch { }
-    }
+    private static void SweepStaleProcessFiles() =>
+        Skua.App.Avalonia.Services.Host.HostSessionCoordinator.SweepStaleProcessFiles();
     #endregion
 }

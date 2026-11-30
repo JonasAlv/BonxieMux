@@ -117,19 +117,11 @@ public partial class TabbedHostWindow
 
     private string _gridLayout = "auto";
 
-    private static string NormalGridLayout(string? value) => value is "vertical" or "horizontal" ? value : "auto";
+    private static string NormalGridLayout(string? value) =>
+        Skua.App.Avalonia.Services.Host.ViewportSizingCalculator.NormalizeGridLayout(value);
 
-    private static (int Cols, int Rows) GridShape(string layout, int n)
-    {
-        switch (layout)
-        {
-            case "vertical": return (1, Math.Max(n, 1));
-            case "horizontal": return (Math.Max(n, 1), 1);
-            default:
-                int cols = (int)Math.Ceiling(Math.Sqrt(n));
-                return (cols, (int)Math.Ceiling((double)n / cols));
-        }
-    }
+    private static (int Cols, int Rows) GridShape(string layout, int n) =>
+        Skua.App.Avalonia.Services.Host.ViewportSizingCalculator.ComputeGridShape(layout, n);
 
     private bool _stretchGame = true;
 
@@ -791,19 +783,6 @@ public partial class TabbedHostWindow
             Dispatcher.UIThread.Post(EnterGridView, DispatcherPriority.Background);
     }
 
-    private static (int X, int Y, int W, int H) GridTileRect(int index, int count, int cols, int rows, int areaW, int areaH)
-    {
-        int row = index / cols, col = index % cols;
-        int inRow = row == rows - 1 ? count - row * cols : cols;
-        int cellW = areaW / cols, cellH = areaH / rows;
-        int rowShift = (cols - inRow) * cellW / 2;
-        int tileW = cellW, tileH = tileW * 550 / 960;
-        if (tileH > cellH)
-        {
-            tileH = cellH;
-            tileW = tileH * 960 / 550;
-        }
-        return (col * cellW + rowShift + (cellW - tileW) / 2,
-            row * cellH + (cellH - tileH) / 2, Math.Max(tileW, 1), Math.Max(tileH, 1));
-    }
+    private static (int X, int Y, int W, int H) GridTileRect(int index, int count, int cols, int rows, int areaW, int areaH) =>
+        Skua.App.Avalonia.Services.Host.ViewportSizingCalculator.ComputeGridTileRect(index, count, cols, rows, areaW, areaH);
 }

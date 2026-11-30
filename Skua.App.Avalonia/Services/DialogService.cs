@@ -5,6 +5,7 @@ using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
 using CommunityToolkit.Mvvm.DependencyInjection;
+using Skua.App.Avalonia.Services.HotKeys;
 using Skua.App.Avalonia.ViewModels.AdvancedSkills;
 using Skua.App.Avalonia.ViewModels.Dialogs;
 using Skua.Core.Interfaces;
@@ -107,23 +108,14 @@ public class DialogService : DialogServiceBase
             if (e.KeyModifiers.HasFlag(KeyModifiers.Alt) || e.Key is Key.LeftAlt or Key.RightAlt)
                 alt.IsChecked = true;
 
-            if (e.Key is Key.LeftCtrl or Key.RightCtrl or Key.LeftShift or Key.RightShift or Key.LeftAlt or Key.RightAlt)
+            if (HotKeyGestureCodec.IsModifierKey(e.Key))
             {
                 hintLabel.Text = "Modifier held. Now press a key...";
                 e.Handled = true;
                 return;
             }
 
-            string keyName = e.Key switch
-            {
-                Key.Divide => "Divide",
-                Key.Multiply => "Multiply",
-                Key.Subtract => "Subtract",
-                Key.Add => "Add",
-                Key.Decimal => "Decimal",
-                _ => e.Key.ToString()
-            };
-            keyInput.Text = keyName;
+            keyInput.Text = HotKeyGestureCodec.FormatKeyName(e.Key);
             capturing = false;
             hintLabel.Text = string.Empty;
             e.Handled = true;
@@ -144,8 +136,8 @@ public class DialogService : DialogServiceBase
             bool isShift = shift.IsChecked == true;
             bool isAlt = alt.IsChecked == true;
 
-            string gesture = $"{(isCtrl ? "Ctrl+" : "")}{(isShift ? "Shift+" : "")}{(isAlt ? "Alt+" : "")}{chosenKey}";
-            if (vm.UsedGestures.Any(g => string.Equals(g, gesture, StringComparison.OrdinalIgnoreCase)))
+            string gesture = HotKeyGestureCodec.Format(isCtrl, isShift, isAlt, chosenKey);
+            if (HotKeyGestureCodec.HasConflict(gesture, vm.UsedGestures))
             {
                 hintLabel.Text = "This hotkey is already assigned to another action.";
                 return;

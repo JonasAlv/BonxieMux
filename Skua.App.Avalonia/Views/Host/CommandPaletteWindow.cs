@@ -1,4 +1,5 @@
 using CommunityToolkit.Mvvm.DependencyInjection;
+using Skua.App.Avalonia.Services.HotKeys;
 using Skua.Core.Interfaces;
 using Skua.Core.Interfaces.ViewModels;
 using Skua.Shared.Avalonia.Controls.Shell;
@@ -18,25 +19,7 @@ public sealed class CommandPaletteWindow : QuickPickWindow
     }
 
     internal static Dictionary<string, string> LoadHotKeyMap()
-    {
-        var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        if (Ioc.Default.GetService<ISettingsService>()?.Get<StringCollection>("HotKeys") is not { } hotkeys)
-            return map;
-
-        foreach (string? entry in hotkeys)
-        {
-            if (string.IsNullOrWhiteSpace(entry))
-                continue;
-            int sep = entry.IndexOf('|');
-            if (sep <= 0 || sep + 1 >= entry.Length)
-                continue;
-            string action = entry[..sep].Trim();
-            string gesture = entry[(sep + 1)..].Trim();
-            if (action.Length > 0 && gesture.Length > 0)
-                map[action] = gesture;
-        }
-        return map;
-    }
+        => HotKeyRegistry.LoadGestureMap(Ioc.Default.GetService<ISettingsService>()?.Get<StringCollection>("HotKeys"));
 
     private static List<QuickPickItem> BuildItems(
         IEnumerable<IMainMenuItemViewModel> menu,

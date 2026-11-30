@@ -22,7 +22,7 @@ namespace Skua.App.Avalonia.Views;
 
 public partial class TabbedHostWindow
 {
-    private sealed class QuickBarControls
+    internal sealed class QuickBarControls
     {
         public ToggleButton? AutoToggle;
         public ToggleButton? JumpToggle;
@@ -32,7 +32,8 @@ public partial class TabbedHostWindow
     }
 
     private readonly QuickBarControls _mainQuickBar = new();
-    private readonly Dictionary<int, QuickBarControls> _detachedQuickBars = new();
+    private QuickBarControls? FindDetachedQuickBar(int childPid) =>
+        _detachedTabs.Values.FirstOrDefault(d => d.ChildPid == childPid)?.QuickBar;
     private Menu? _topMenuBar;
     private MenuItem? _overflowMenuItem;
     private readonly List<(TopMenuSpec Spec, MenuItem Item, double Width)> _topMenuEntries = new();
@@ -462,7 +463,7 @@ public partial class TabbedHostWindow
             _tabs.TryGetValue(sel, out TabInfo? info) &&
             info.Process?.Id == childPid;
 
-        _detachedQuickBars.TryGetValue(childPid, out QuickBarControls? detachedBar);
+        QuickBarControls? detachedBar = FindDetachedQuickBar(childPid);
         if (!isSelected && detachedBar == null)
             return;
 
@@ -503,7 +504,7 @@ public partial class TabbedHostWindow
             _tabs.TryGetValue(sel, out TabInfo? info) &&
             info.Process?.Id == childPid;
 
-        _detachedQuickBars.TryGetValue(childPid, out QuickBarControls? detachedBar);
+        QuickBarControls? detachedBar = FindDetachedQuickBar(childPid);
         if (!isSelected && detachedBar == null)
             return;
 

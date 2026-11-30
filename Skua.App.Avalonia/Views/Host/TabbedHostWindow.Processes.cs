@@ -28,95 +28,8 @@ namespace Skua.App.Avalonia.Views;
 
 public partial class TabbedHostWindow
 {
-    private static List<int> CollectDescendantPids(int rootPid)
-    {
-        List<int> result = new();
-        HashSet<int> visited = new() { rootPid };
-        Queue<int> queue = new();
-        queue.Enqueue(rootPid);
-
-        while (queue.Count > 0)
-        {
-            int pid = queue.Dequeue();
-            string taskDir = $"/proc/{pid}/task";
-            if (!Directory.Exists(taskDir))
-                continue;
-
-            try
-            {
-                foreach (string tidDir in Directory.EnumerateDirectories(taskDir))
-                {
-                    string childrenFile = Path.Combine(tidDir, "children");
-                    if (!File.Exists(childrenFile))
-                        continue;
-
-                    string content = File.ReadAllText(childrenFile);
-                    foreach (string token in content.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries))
-                    {
-                        if (int.TryParse(token, out int childPid) && childPid > 0 && visited.Add(childPid))
-                        {
-                            result.Add(childPid);
-                            queue.Enqueue(childPid);
-                        }
-                    }
-                }
-            }
-            catch { }
-        }
-
-        return result;
-    }
-
-    private static void KillProcessTree(Process? process)
-    {
-        if (process == null) return;
-        int rootPid = 0;
-        try { rootPid = process.Id; } catch { }
-        if (rootPid <= 0) return;
-
-        List<int> descendants = CollectDescendantPids(rootPid);
-
-        try
-        {
-            try
-            {
-                using var pkill = Process.Start(new ProcessStartInfo
-                {
-                    FileName = "pkill",
-                    Arguments = $"-9 -P {rootPid}",
-                    CreateNoWindow = true,
-                    UseShellExecute = false
-                });
-                pkill?.WaitForExit(100);
-            }
-            catch { }
-
-            if (!process.HasExited)
-            {
-                process.Kill(entireProcessTree: true);
-                process.WaitForExit(200);
-            }
-        }
-        catch { }
-
-        for (int i = descendants.Count - 1; i >= 0; i--)
-        {
-            int descPid = descendants[i];
-            if (!Directory.Exists($"/proc/{descPid}"))
-                continue;
-
-            try
-            {
-                using Process descProc = Process.GetProcessById(descPid);
-                if (!descProc.HasExited)
-                {
-                    descProc.Kill(entireProcessTree: true);
-                    descProc.WaitForExit(100);
-                }
-            }
-            catch { }
-        }
-    }
+    private static void KillProcessTree(Process? process) =>
+        Skua.App.Avalonia.Services.Host.HostSessionCoordinator.KillProcessTree(process);
 
     public void DetachTab(TabItem tab, PixelPoint? targetScreenPos = null)
     {
@@ -307,75 +220,14 @@ public partial class TabbedHostWindow
             DoReposition();
     }
 
-    private readonly Dictionary<string, List<DateTime>> _relaunches = new();
+    private bool AllowRelaunch(string[] args) =>
+        _sessionCoordinator.AllowRelaunch(args);
 
-    private bool AllowRelaunch(string[] args)
-    {
-        string key = AccountKey(args);
-        if (key.Length == 0)
-            return false;
-        if (!_relaunches.TryGetValue(key, out List<DateTime>? times))
-            _relaunches[key] = times = new();
-        times.RemoveAll(t => DateTime.UtcNow - t > TimeSpan.FromMinutes(30));
-        if (times.Count >= 5)
-        {
-            HostLog(args, " the client keeps crashing (5 times in 30 minutes); not starting it again.");
-            return false;
-        }
-        times.Add(DateTime.UtcNow);
-        return true;
-    }
+    internal static string[] WithLastScript(string[] args, int pid) =>
+        Skua.App.Avalonia.Services.Host.HostSessionCoordinator.WithLastScript(args, pid);
 
-    internal static string[] WithLastScript(string[] args, int pid)
-    {
-        try
-        {
-            string file = Path.Combine(ClientFileSources.TabsDIR, $"{pid}.state");
-            if (!File.Exists(file))
-                return args;
-            string[] lines = File.ReadAllLines(file);
-            File.Delete(file);
-            string script = lines.Length > 0 ? lines[0].Trim() : "";
-            bool running = lines.Length > 1 && lines[1].Trim() == "1";
-            if (script.Length == 0 || !File.Exists(script))
-                return args;
-            List<string> result = new();
-            for (int i = 0; i < args.Length; i++)
-            {
-                if (args[i] is "--run-script" or "--load-script")
-                {
-                    i++;
-                    continue;
-                }
-                if (args[i] == "--unattended")
-                    continue;
-                result.Add(args[i]);
-            }
-            result.Add(running ? "--run-script" : "--load-script");
-            result.Add(script);
-            if (running)
-                result.Add("--unattended");
-            return result.ToArray();
-        }
-        catch
-        {
-            return args;
-        }
-    }
-
-    private static void HostLog(string[] args, string message)
-    {
-        try
-        {
-            string who = AccountKey(args);
-            string path = Path.Combine(ClientFileSources.SkuaDIR, "client-recovery.log");
-            FileInfo info = new(path);
-            if (info.Exists && info.Length > 200_000)
-                info.Delete();
-            File.AppendAllText(path, $"{DateTime.Now:yyyy-MM-dd HH:mm:ss} [{(who.Length > 0 ? who : "?")}] (tab host){message}{Environment.NewLine}");
-        }
-        catch { }
-    }
+    private static void HostLog(string[] args, string message) =>
+        Skua.App.Avalonia.Services.Host.HostSessionCoordinator.WriteRecoveryLog(args, message);
 
     public void AddNewInstance(string rawArgs)
     {
@@ -606,7 +458,6 @@ public partial class TabbedHostWindow
         {
             if (_isClosing || !_tabs.ContainsKey(newTab))
             {
-                _isSpawning = false;
                 ProcessNextSpawn();
                 return;
             }
@@ -693,13 +544,12 @@ public partial class TabbedHostWindow
             {
                 Skua.App.Avalonia.Controls.GameHost.ReleasePendingWaylandHost(wlHandle);
                 p.Dispose();
-                _isSpawning = false;
                 Trace.WriteLine($"BonxieMux failed to start child process for tab '{tabName}': {ex}");
                 Dispatcher.UIThread.Post(() =>
                 {
                     if (_tabs.ContainsKey(newTab))
                         CloseTab(newTab);
-                    ProcessNextSpawn();
+                    _sessionCoordinator.CompleteCurrentSpawn(() => _isClosing);
                 }, DispatcherPriority.Background);
                 return;
             }
@@ -746,7 +596,6 @@ public partial class TabbedHostWindow
                 {
                     Dispatcher.UIThread.Post(() =>
                     {
-                        _isSpawning = false;
                         ProcessNextSpawn();
                     });
                 }
