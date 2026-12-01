@@ -49,7 +49,7 @@ public partial class ObjectBindingGenerator : GenericFieldAttributeGenerator<Obj
         foreach (AttributeData attributeData in fieldSymbol.GetAttributes())
         {
             // Gather dependent property and command names
-            if (Execute.TryGatherBindingNames(fieldSymbol, attributeData, attributeFullName, builder, CallBindingPathNullorEmpty, out paths))
+            if (Execute.TryGatherBindingNames(fieldSymbol, attributeData, attributeFullName, builder, ObjectBindingPathNullorEmpty, out paths))
             {
                 set = attributeData.GetNamedArgument("Set", true);
                 get = attributeData.GetNamedArgument("Get", true);

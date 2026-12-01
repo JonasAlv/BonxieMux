@@ -111,4 +111,28 @@ internal static class DiagnosticDescriptors
         defaultSeverity: DiagnosticSeverity.Error,
         isEnabledByDefault: true,
         description: "The name of methods annotated with [MethodCallBinding] should use \"lowerCamel\", \"_lowerCamel\" or \"m_lowerCamel\" pattern to avoid collisions with the generated methods.");
+
+    /// <summary>
+    /// Gets a <see cref="DiagnosticDescriptor"/> indicating when a generated property created with <c>[JsonCallBinding]</c> would collide with the source field.
+    /// </summary>
+    public static DiagnosticDescriptor JsonCallBindingPropertyNameCollision = new(
+        id: "SkuaGen_008",
+        title: "Name collision for generated property",
+        messageFormat: "The field {0}.{1} cannot be used to generate a json call binding property, as its name would collide with the field name (instance fields should use the \"lowerCamel\", \"_lowerCamel\" or \"m_lowerCamel\" pattern)",
+        category: typeof(JsonCallBindingGenerator).FullName,
+        defaultSeverity: DiagnosticSeverity.Error,
+        isEnabledByDefault: true,
+        description: "The name of fields annotated with [JsonCallBinding] should use \"lowerCamel\", \"_lowerCamel\" or \"m_lowerCamel\" pattern to avoid collisions with the generated properties.");
+
+    /// <summary>
+    /// Gets a <see cref="DiagnosticDescriptor"/> indicating when a generated property created with <c>[JsonCallBinding]</c> doesn't have its FunctionName value defined.
+    /// </summary>
+    public static DiagnosticDescriptor JsonCallBindingFunctionNameNullorEmpty = new(
+        id: "SkuaGen_009",
+        title: "The FunctionName for the binding is null, empty or whitespace.",
+        messageFormat: "The field {0}.{1} cannot be used to generate a json call binding property, as its FunctionName value is not defined.",
+        category: typeof(JsonCallBindingGenerator).FullName,
+        defaultSeverity: DiagnosticSeverity.Error,
+        isEnabledByDefault: true,
+        description: "The FunctionName property of a Json Call Binding needs to have a valid value to be generated.");
 }

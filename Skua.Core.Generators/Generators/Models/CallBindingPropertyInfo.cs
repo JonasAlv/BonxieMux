@@ -28,7 +28,9 @@ public sealed record CallBindingPropertyInfo(
             hashCode.Add(obj.FieldName);
             hashCode.Add(obj.PropertyName);
             hashCode.Add(obj.PropertyType);
-            hashCode.Add(obj.Values.Path);
+            hashCode.Add(obj.IsNullable);
+            hashCode.Add(obj.NotifyProp);
+            hashCode.Add(obj.Values);
         }
 
         /// <inheritdoc/>
@@ -38,7 +40,9 @@ public sealed record CallBindingPropertyInfo(
                 x.FieldName == y.FieldName &&
                 x.PropertyName == y.PropertyName &&
                 x.PropertyType == y.PropertyType &&
-                x.Values.Path == y.Values.Path;
+                x.IsNullable == y.IsNullable &&
+                x.NotifyProp == y.NotifyProp &&
+                x.Values == y.Values;
         }
     }
 }

@@ -66,7 +66,7 @@ public class JsonCallBindingGenerator : GenericFieldAttributeGenerator<JsonCallB
         if (fieldName == propertyName)
         {
             builder.Add(
-                CallBindingPropertyNameCollision,
+                JsonCallBindingPropertyNameCollision,
                 fieldSymbol,
                 fieldSymbol.ContainingType,
                 fieldSymbol.Name);
@@ -81,7 +81,7 @@ public class JsonCallBindingGenerator : GenericFieldAttributeGenerator<JsonCallB
         foreach (AttributeData attributeData in fieldSymbol.GetAttributes())
         {
             // Gather dependent property and command names
-            if (Execute.TryGatherBindingName(fieldSymbol, attributeData, attributeFullName, builder, CallBindingPathNullorEmpty, out functionName))
+            if (Execute.TryGatherBindingName(fieldSymbol, attributeData, attributeFullName, builder, JsonCallBindingFunctionNameNullorEmpty, out functionName))
             {
                 get = attributeData.GetNamedArgument("Get", true);
                 hasSetter = attributeData.GetNamedArgument("HasSetter", false);

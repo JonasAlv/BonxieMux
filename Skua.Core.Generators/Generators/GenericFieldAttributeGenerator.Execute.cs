@@ -118,6 +118,16 @@ public partial class GenericFieldAttributeGenerator<TInfo>
                         return false;
                     }
                 }
+                if (names.Count == 0)
+                {
+                    diagnostics.Add(
+                        descriptor,
+                        fieldSymbol,
+                        fieldSymbol.ContainingType,
+                        fieldSymbol.Name);
+                    bindingNames = Array.Empty<string>();
+                    return false;
+                }
                 bindingNames = names.ToArray();
                 return true;
             }

@@ -1,6 +1,7 @@
 ﻿using Skua.Core.Generators.Helpers;
 using System;
 using System.Collections.Generic;
+using System.Linq;
 
 namespace Skua.Core.Generators.Models;
 
@@ -23,7 +24,17 @@ public sealed record ObjectBindingPropertyInfo(
             hashCode.Add(obj.FieldName);
             hashCode.Add(obj.PropertyName);
             hashCode.Add(obj.PropertyType);
-            hashCode.Add(obj.Values.Paths[0]);
+            hashCode.Add(obj.IsNullable);
+            hashCode.Add(obj.NotifyProp);
+            foreach (string path in obj.Values.Paths)
+                hashCode.Add(path);
+            hashCode.Add(obj.Values.Get);
+            hashCode.Add(obj.Values.Set);
+            hashCode.Add(obj.Values.Select);
+            hashCode.Add(obj.Values.RequireNotNull);
+            hashCode.Add(obj.Values.Default);
+            hashCode.Add(obj.Values.IsStatic);
+            hashCode.Add(obj.Values.HasSetter);
         }
 
         /// <inheritdoc/>
@@ -33,7 +44,10 @@ public sealed record ObjectBindingPropertyInfo(
                 x.FieldName == y.FieldName &&
                 x.PropertyName == y.PropertyName &&
                 x.PropertyType == y.PropertyType &&
-                x.Values.Paths[0] == y.Values.Paths[0];
+                x.IsNullable == y.IsNullable &&
+                x.NotifyProp == y.NotifyProp &&
+                x.Values.Paths.SequenceEqual(y.Values.Paths) &&
+                (x.Values with { Paths = y.Values.Paths }) == y.Values;
         }
     }
 }

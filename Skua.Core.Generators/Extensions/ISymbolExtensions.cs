@@ -24,7 +24,9 @@ internal static class ISymbolExtensions
 
         return new ClassInfo(
             classSymbol.Name,
-            classSymbol.ContainingNamespace.ToDisplayString(),
+            classSymbol.ContainingNamespace.IsGlobalNamespace
+                ? string.Empty
+                : classSymbol.ContainingNamespace.ToDisplayString(),
             inheritances);
     }
 

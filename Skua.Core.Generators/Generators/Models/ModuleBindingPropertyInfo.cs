@@ -23,6 +23,7 @@ public sealed record ModuleBindingPropertyInfo(
             hashCode.Add(obj.PropertyName);
             hashCode.Add(obj.PropertyType);
             hashCode.Add(obj.ModuleName);
+            hashCode.Add(obj.NotifyProp);
         }
 
         /// <inheritdoc/>
@@ -32,7 +33,8 @@ public sealed record ModuleBindingPropertyInfo(
                 x.FieldName == y.FieldName &&
                 x.PropertyName == y.PropertyName &&
                 x.PropertyType == y.PropertyType &&
-                x.ModuleName == y.ModuleName;
+                x.ModuleName == y.ModuleName &&
+                x.NotifyProp == y.NotifyProp;
         }
     }
 }

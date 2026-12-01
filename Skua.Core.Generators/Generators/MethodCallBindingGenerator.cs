@@ -17,28 +17,21 @@ public partial class MethodCallBindingGenerator : IIncrementalGenerator
         // Register the attribute source
         context.RegisterPostInitializationOutput(i => i.AddSource($"{MethodCallBindingName}Attribute.g.cs", MethodCallBindingSource));
 
-        // Get all method declarations with at least one attribute
-        IncrementalValuesProvider<(IMethodSymbol Symbol, MethodDeclarationSyntax Declaration)> methodSymbols =
-            context.SyntaxProvider
-            .CreateSyntaxProvider(
-                static (node, _) => node is MethodDeclarationSyntax method && method.AttributeLists.Count > 0,
-                static (context, _) => ((IMethodSymbol)context.SemanticModel.GetDeclaredSymbol(context.Node)!, (MethodDeclarationSyntax)context.Node)!);
-
-        // Filter the methods using [MethodCallBinding]
-        IncrementalValuesProvider<(IMethodSymbol Symbol, MethodDeclarationSyntax Declaration)> methodSymbolsWithAttribute =
-            methodSymbols
-            .Where(static item => item.Symbol.HasAttributeWithFullyQualifiedName(MethodCallBindingFullName));
-
-        // Gather info for all annotated methods
+        // Gather info for all annotated methods using ForAttributeWithMetadataName
         IncrementalValuesProvider<(ClassInfo ClassInfo, Result<MethodCallBindingPropertyInfo?> Info)> methodInfoWithErrors =
-            methodSymbolsWithAttribute
-            .Select(static (item, _) =>
-            {
-                ClassInfo classInfo = item.Symbol.GetClassInfo();
-                MethodCallBindingPropertyInfo? methodInfo = Execute.TryGetInfo(item.Symbol, item.Declaration, out ImmutableArray<Diagnostic> diagnostics);
+            context.SyntaxProvider
+            .ForAttributeWithMetadataName(
+                MethodCallBindingFullName,
+                static (node, _) => node is MethodDeclarationSyntax,
+                static (ctx, _) =>
+                {
+                    IMethodSymbol methodSymbol = (IMethodSymbol)ctx.TargetSymbol;
+                    MethodDeclarationSyntax methodDeclaration = (MethodDeclarationSyntax)ctx.TargetNode;
+                    ClassInfo classInfo = methodSymbol.GetClassInfo();
+                    MethodCallBindingPropertyInfo? methodInfo = Execute.TryGetInfo(methodSymbol, methodDeclaration, out ImmutableArray<Diagnostic> diagnostics);
 
-                return (classInfo, new Result<MethodCallBindingPropertyInfo?>(methodInfo, diagnostics));
-            });
+                    return (classInfo, new Result<MethodCallBindingPropertyInfo?>(methodInfo, diagnostics));
+                });
 
         // Output the diagnostics
         context.ReportDiagnostics(methodInfoWithErrors.Select(static (item, _) => item.Info.Errors));

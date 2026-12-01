@@ -1,6 +1,7 @@
 ﻿using Skua.Core.Generators.Helpers;
 using System;
 using System.Collections.Generic;
+using System.Linq;
 
 namespace Skua.Core.Generators.Models;
 
@@ -8,6 +9,7 @@ public sealed record MethodCallBindingPropertyInfo(
     string MethodName,
     string NewMethodName,
     string ReturnTypeString,
+    bool ReturnsVoid,
     bool IsNullable,
     string MethodParams,
     string[] MethodParamNames,
@@ -25,9 +27,13 @@ public sealed record MethodCallBindingPropertyInfo(
             hashCode.Add(obj.MethodName);
             hashCode.Add(obj.NewMethodName);
             hashCode.Add(obj.ReturnTypeString);
+            hashCode.Add(obj.ReturnsVoid);
+            hashCode.Add(obj.IsNullable);
             hashCode.Add(obj.MethodParams);
+            foreach (string paramName in obj.MethodParamNames)
+                hashCode.Add(paramName);
             hashCode.Add(obj.MethodBody);
-            hashCode.Add(obj.Values.Path);
+            hashCode.Add(obj.Values);
         }
 
         /// <inheritdoc/>
@@ -37,9 +43,12 @@ public sealed record MethodCallBindingPropertyInfo(
                 x.MethodName == y.MethodName &&
                 x.NewMethodName == y.NewMethodName &&
                 x.ReturnTypeString == y.ReturnTypeString &&
+                x.ReturnsVoid == y.ReturnsVoid &&
+                x.IsNullable == y.IsNullable &&
                 x.MethodParams == y.MethodParams &&
+                x.MethodParamNames.SequenceEqual(y.MethodParamNames) &&
                 x.MethodBody == y.MethodBody &&
-                x.Values.Path == y.Values.Path;
+                x.Values == y.Values;
         }
     }
 }
