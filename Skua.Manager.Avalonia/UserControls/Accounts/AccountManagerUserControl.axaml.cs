@@ -20,7 +20,6 @@ public partial class AccountManagerUserControl : UserControl
         DataContext = _viewModel;
 
         StrongReferenceMessenger.Default.Register<AccountManagerUserControl, ClearPasswordBoxMessage>(this, ClearPasswordBox);
-        AttachedToVisualTree += (_, _) => _viewModel.ReloadAccountsAndGroups();
         Unloaded += OnUnloaded;
     }
 

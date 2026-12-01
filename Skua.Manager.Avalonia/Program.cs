@@ -17,6 +17,22 @@ namespace Skua.Manager.Avalonia;
 internal static class Program
 {
     private static FileStream? _singleInstanceLockStream;
+    private static Socket? _listenerSocket;
+    private static string? _singleInstanceSocketPath;
+
+    public static void ReleaseSingleInstanceLock()
+    {
+        try { _listenerSocket?.Dispose(); } catch { }
+        _listenerSocket = null;
+        try
+        {
+            if (!string.IsNullOrEmpty(_singleInstanceSocketPath) && File.Exists(_singleInstanceSocketPath))
+                File.Delete(_singleInstanceSocketPath);
+        }
+        catch { }
+        try { _singleInstanceLockStream?.Dispose(); } catch { }
+        _singleInstanceLockStream = null;
+    }
 
     static Program()
     {
@@ -58,6 +74,8 @@ internal static class Program
         try
         {
             Socket listenerSocket = new(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
+            _listenerSocket = listenerSocket;
+            _singleInstanceSocketPath = socketPath;
             listenerSocket.Bind(new UnixDomainSocketEndPoint(socketPath));
             ClientFileSources.RestrictFilePermissions(socketPath);
             listenerSocket.Listen(5);
@@ -86,12 +104,7 @@ internal static class Program
                 }
             });
 
-            AppDomain.CurrentDomain.ProcessExit += (_, _) =>
-            {
-                try { listenerSocket.Dispose(); } catch { }
-                try { if (File.Exists(socketPath)) File.Delete(socketPath); } catch { }
-                try { _singleInstanceLockStream?.Dispose(); } catch { }
-            };
+            AppDomain.CurrentDomain.ProcessExit += (_, _) => ReleaseSingleInstanceLock();
         }
         catch
         {

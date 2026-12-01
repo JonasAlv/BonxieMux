@@ -54,11 +54,6 @@ public partial class MainWindow : Window
         {
             try { ThemeResourceApplicator.ApplyTitleBarTheme(this); } catch { }
         };
-
-        Activated += (_, _) =>
-        {
-            try { _accountManagerViewModel?.ScheduleReload(); } catch { }
-        };
     }
 
     protected override void OnClosing(WindowClosingEventArgs e)

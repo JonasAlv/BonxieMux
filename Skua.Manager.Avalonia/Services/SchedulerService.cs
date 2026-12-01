@@ -129,7 +129,16 @@ public sealed class SchedulerService : ISchedulerService, IDisposable
         jobVm.AddLog("Job manually stopped by user.");
     }
 
-    public void SaveJobs() => _jobStore.SaveJobs(Jobs.Select(j => j.Job));
+    public void SaveJobs()
+    {
+        if (!Dispatcher.UIThread.CheckAccess())
+        {
+            Dispatcher.UIThread.Post(SaveJobs);
+            return;
+        }
+
+        _jobStore.SaveJobs(Jobs.Select(j => j.Job).ToList());
+    }
 
     public void LoadJobs()
     {
@@ -153,34 +162,40 @@ public sealed class SchedulerService : ISchedulerService, IDisposable
             return;
 
         _isEvaluating = true;
-        try
+        Dispatcher.UIThread.Post(() =>
         {
-            DateTime now = DateTime.Now;
-            foreach (ScheduledJobViewModel jobVm in Jobs.ToList())
+            try
             {
-                Dispatcher.UIThread.Post(jobVm.RefreshDisplayStrings);
+                if (!IsRunning)
+                    return;
 
-                if (!jobVm.IsEnabled || jobVm.IsRunning)
-                    continue;
-
-                if (!jobVm.Job.NextRunTime.HasValue)
+                DateTime now = DateTime.Now;
+                foreach (ScheduledJobViewModel jobVm in Jobs.ToList())
                 {
-                    jobVm.Job.NextRunTime = CalculateNextRun(jobVm.Job.Trigger, now);
-                    continue;
-                }
+                    jobVm.RefreshCountdown();
 
-                if (now >= jobVm.Job.NextRunTime.Value)
-                    _ = Task.Run(() => ExecuteJobAsync(jobVm, isManualTrigger: false));
+                    if (!jobVm.IsEnabled || jobVm.IsRunning)
+                        continue;
+
+                    if (!jobVm.Job.NextRunTime.HasValue)
+                    {
+                        jobVm.Job.NextRunTime = CalculateNextRun(jobVm.Job.Trigger, now);
+                        continue;
+                    }
+
+                    if (now >= jobVm.Job.NextRunTime.Value)
+                        _ = Task.Run(() => ExecuteJobAsync(jobVm, isManualTrigger: false));
+                }
             }
-        }
-        catch (Exception ex)
-        {
-            Trace.WriteLine($"[SchedulerService] Tick error: {ex.Message}");
-        }
-        finally
-        {
-            _isEvaluating = false;
-        }
+            catch (Exception ex)
+            {
+                Trace.WriteLine($"[SchedulerService] Tick error: {ex.Message}");
+            }
+            finally
+            {
+                _isEvaluating = false;
+            }
+        });
     }
 
     private async Task ExecuteJobAsync(ScheduledJobViewModel jobVm, bool isManualTrigger)
@@ -202,7 +217,7 @@ public sealed class SchedulerService : ISchedulerService, IDisposable
 
         try
         {
-            jobVm.SetStatus("Running", JobStatusKind.Running);
+            Dispatcher.UIThread.Post(() => jobVm.SetStatus("Running", JobStatusKind.Running));
             jobVm.AddLog($"--- Job '{jobVm.Name}' Started {(isManualTrigger ? "(Manual Run)" : "(Scheduled)")} ---");
 
             await _executor.ExecuteAsync(jobVm.Job, observer, token);
@@ -234,18 +249,16 @@ public sealed class SchedulerService : ISchedulerService, IDisposable
             DateTime endTime = DateTime.Now;
             jobVm.RecordExecution(startTime, endTime, finalStatus, finalMessage);
 
-            if (jobVm.Job.Trigger.TriggerType == ScheduleTriggerType.Once)
-            {
-                jobVm.IsEnabled = false;
+            bool disableOnce = jobVm.Job.Trigger.TriggerType == ScheduleTriggerType.Once;
+            if (disableOnce)
                 jobVm.Job.NextRunTime = null;
-            }
             else
-            {
                 jobVm.Job.NextRunTime = CalculateNextRun(jobVm.Job.Trigger, DateTime.Now);
-            }
 
             Dispatcher.UIThread.Post(() =>
             {
+                if (disableOnce)
+                    jobVm.IsEnabled = false;
                 jobVm.RefreshDisplayStrings();
                 SaveJobs();
             });

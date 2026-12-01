@@ -707,9 +707,7 @@ public partial class TabbedHostWindow
                 }
             }
 
-            _draggedTab = newTab;
-            _dragStartPos = ev.GetPosition(this);
-            _isDraggingTab = false;
+            _tabDragController.BeginCandidate(newTab, ev.GetPosition(this));
             ev.Pointer.Capture(this);
             InstancesTabControl.SelectedItem = newTab;
 

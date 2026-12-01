@@ -284,6 +284,26 @@ public partial class ScheduledJobViewModel : ObservableObject
 
     public void RefreshDisplayStrings() => RefreshDisplayStrings(true, null);
 
+    public void RefreshCountdown()
+    {
+        if (!IsEnabled)
+        {
+            if (NextRunCountdownText != "Disabled")
+                NextRunCountdownText = "Disabled";
+            if (NextRunFormatted != "Schedule paused")
+                NextRunFormatted = "Schedule paused";
+            return;
+        }
+
+        if (Job.NextRunTime.HasValue)
+        {
+            bool use24H = _settingsService?.Get("SchedulerUse24HourTime", false) ?? false;
+            (NextRunCountdownText, NextRunFormatted) = ScheduleDisplayFormatter.FormatNextRun(Job.NextRunTime.Value, DateTime.Now, use24H);
+            if (!IsRunning && StatusText != "Scheduled")
+                SetStatus("Scheduled", JobStatusKind.Scheduled);
+        }
+    }
+
     public void RefreshDisplayStrings(bool fullRefresh, bool? override24H = null)
     {
         if (Name != Job.Name)

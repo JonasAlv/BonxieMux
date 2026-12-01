@@ -43,6 +43,7 @@ python3 scripts/lint-ui.py
 cargo clippy --locked --manifest-path Skua.WaylandHost/Cargo.toml --all-targets -- -D warnings
 cargo test --locked --manifest-path Skua.WaylandHost/Cargo.toml
 dotnet build Skua.sln -c Release --no-restore -m:1
+dotnet test Skua.Tests/Skua.Tests.csproj -c Release --no-build
 ```
 
 All checks must pass with **0 violations, 0 warnings, and 0 errors** (`TreatWarningsAsErrors` and Roslyn analyzers in `.editorconfig` / `Directory.Build.props`, plus strict Clippy lints in `Skua.WaylandHost/Cargo.toml`, are enforced on every build).
@@ -56,3 +57,9 @@ All checks must pass with **0 violations, 0 warnings, and 0 errors** (`TreatWarn
   3. **Measurable performance bottlenecks** (hot-path allocations, hidden-tab CPU/GPU wakeups, redundant I/O).
   4. **High-leverage structural deepening (`Strong` only)** — collapses significant duplication, breaks up a god-class, or fixes a real untestable seam (never `Speculative` ideas or minor micro-refactors).
 - **Zero-Finding Stop Rule:** If nothing clears the floor, state **"No high-severity findings"** and stop — never invent minor suggestions to fill a list.
+
+## 6. Readability & Invariants (Cognitive Load)
+
+- **Early returns over deep nesting:** Prefer guard clauses over nested `if/else` pyramids; only extract helpers when they collapse real duplication or encapsulate an invariant (never 1-caller shallow wrappers).
+- **Comment the *why*, never the *what*:** Document non-obvious invariants, thread-affinity contracts, and native FFI/teardown ordering (e.g., stopping a native handle before freeing its `GCHandle`), never restating self-evident code.
+- **Scoped to touched code:** Apply readability cleanup only to code you are already modifying unless a god-class clears Section 5's `Strong` bar.

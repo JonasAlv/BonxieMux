@@ -21,6 +21,7 @@ internal sealed unsafe class WaylandSessionAdapter : IDisposable
 {
     private static readonly ConcurrentDictionary<int, (IntPtr Handle, string Socket)> s_pendingHosts = new();
     private static readonly ConcurrentDictionary<IntPtr, byte> s_liveHosts = new();
+    private static readonly object s_liveHostsGate = new();
     private static (PixelRect Bounds, uint RefreshMhz)[] s_cachedOutputs = Array.Empty<(PixelRect, uint)>();
     private static volatile bool s_uncapped = ReadInitialUncapped();
     private static volatile bool s_interpolation = ReadInitialInterpolation();
@@ -80,9 +81,12 @@ internal sealed unsafe class WaylandSessionAdapter : IDisposable
     {
         s_uncapped = uncapped;
         byte flag = uncapped ? (byte)1 : (byte)0;
-        foreach (IntPtr handle in s_liveHosts.Keys)
+        lock (s_liveHostsGate)
         {
-            try { BonxieWaylandNative.SetUncapped(handle, flag); } catch { }
+            foreach (IntPtr handle in s_liveHosts.Keys)
+            {
+                try { BonxieWaylandNative.SetUncapped(handle, flag); } catch { }
+            }
         }
     }
 
@@ -90,9 +94,12 @@ internal sealed unsafe class WaylandSessionAdapter : IDisposable
     {
         s_interpolation = enabled;
         byte flag = enabled ? (byte)1 : (byte)0;
-        foreach (IntPtr handle in s_liveHosts.Keys)
+        lock (s_liveHostsGate)
         {
-            try { BonxieWaylandNative.SetInterpolation(handle, flag); } catch { }
+            foreach (IntPtr handle in s_liveHosts.Keys)
+            {
+                try { BonxieWaylandNative.SetInterpolation(handle, flag); } catch { }
+            }
         }
     }
 
@@ -155,10 +162,13 @@ internal sealed unsafe class WaylandSessionAdapter : IDisposable
             var (handle, socket) = BonxieWaylandNative.StartHost(width, height, true);
             if (handle != IntPtr.Zero)
             {
-                s_liveHosts[handle] = 0;
-                BonxieWaylandNative.SetRefreshMhz(handle, DetectDisplayRefreshMhz());
-                BonxieWaylandNative.SetUncapped(handle, s_uncapped ? (byte)1 : (byte)0);
-                BonxieWaylandNative.SetInterpolation(handle, s_interpolation ? (byte)1 : (byte)0);
+                lock (s_liveHostsGate)
+                {
+                    s_liveHosts[handle] = 0;
+                    BonxieWaylandNative.SetRefreshMhz(handle, DetectDisplayRefreshMhz());
+                    BonxieWaylandNative.SetUncapped(handle, s_uncapped ? (byte)1 : (byte)0);
+                    BonxieWaylandNative.SetInterpolation(handle, s_interpolation ? (byte)1 : (byte)0);
+                }
             }
             return (handle, socket);
         }
@@ -178,8 +188,26 @@ internal sealed unsafe class WaylandSessionAdapter : IDisposable
     {
         if (handle != IntPtr.Zero)
         {
-            s_liveHosts.TryRemove(handle, out _);
-            try { BonxieWaylandNative.Stop(handle); } catch { }
+            lock (s_liveHostsGate)
+            {
+                s_liveHosts.TryRemove(handle, out _);
+                try { BonxieWaylandNative.Stop(handle); } catch { }
+            }
+        }
+    }
+
+    public static void ReleasePendingByPid(int childPid)
+    {
+        if (childPid > 0 && s_pendingHosts.TryRemove(childPid, out var pending))
+            ReleasePending(pending.Handle);
+    }
+
+    public static void ReleaseAllPending()
+    {
+        foreach (int pid in s_pendingHosts.Keys)
+        {
+            if (s_pendingHosts.TryRemove(pid, out var pending))
+                ReleasePending(pending.Handle);
         }
     }
 
@@ -340,8 +368,13 @@ internal sealed unsafe class WaylandSessionAdapter : IDisposable
         _handle = IntPtr.Zero;
         if (h != IntPtr.Zero)
         {
-            BonxieWaylandNative.SetClipboardCallback(h, null, 0);
-            BonxieWaylandNative.SetCursorShapeCallback(h, null, 0);
+            lock (s_liveHostsGate)
+            {
+                BonxieWaylandNative.SetClipboardCallback(h, null, 0);
+                BonxieWaylandNative.SetCursorShapeCallback(h, null, 0);
+                s_liveHosts.TryRemove(h, out _);
+                try { BonxieWaylandNative.Stop(h); } catch { }
+            }
         }
         if (_callbackHandle.IsAllocated)
         {
@@ -350,11 +383,5 @@ internal sealed unsafe class WaylandSessionAdapter : IDisposable
         }
         _onClipboardCopy = null;
         _onCursorShape = null;
-
-        if (h != IntPtr.Zero)
-        {
-            s_liveHosts.TryRemove(h, out _);
-            try { BonxieWaylandNative.Stop(h); } catch { }
-        }
     }
 }

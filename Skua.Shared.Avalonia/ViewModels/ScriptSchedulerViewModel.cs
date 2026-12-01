@@ -244,20 +244,20 @@ public partial class ScriptSchedulerViewModel : BotControlViewModelBase, IScript
             item.Status = "Queued";
 
         _queueCts?.Dispose();
-        _queueCts = new CancellationTokenSource();
-        CancellationToken token = _queueCts.Token;
+        CancellationTokenSource runCts = new();
+        _queueCts = runCts;
         List<(string Path, string Name, string Storage)> snapshot = ScriptQueue
             .Select(x => (x.Path, x.Name, x.Storage))
             .ToList();
 
-        _ = RunQueueLoopAsync(snapshot, token);
+        _ = RunQueueLoopAsync(snapshot, runCts);
     }
 
-    private async Task RunQueueLoopAsync(List<(string Path, string Name, string Storage)> snapshot, CancellationToken token)
+    private async Task RunQueueLoopAsync(List<(string Path, string Name, string Storage)> snapshot, CancellationTokenSource runCts)
     {
         try
         {
-            await _runner.RunAsync(snapshot, this, token);
+            await _runner.RunAsync(snapshot, this, runCts.Token);
         }
         catch (OperationCanceledException)
         {
@@ -270,10 +270,13 @@ public partial class ScriptSchedulerViewModel : BotControlViewModelBase, IScript
         {
             Dispatcher.UIThread.Post(() =>
             {
-                IsRunningQueue = false;
-                QueueStartedTime = string.Empty;
-                _queueCts?.Dispose();
-                _queueCts = null;
+                if (ReferenceEquals(_queueCts, runCts))
+                {
+                    IsRunningQueue = false;
+                    QueueStartedTime = string.Empty;
+                    _queueCts = null;
+                }
+                try { runCts.Dispose(); } catch { }
             });
         }
     }

@@ -33,7 +33,7 @@ public partial class TabbedHostWindow
 
     private readonly QuickBarControls _mainQuickBar = new();
     private QuickBarControls? FindDetachedQuickBar(int childPid) =>
-        _detachedTabs.Values.FirstOrDefault(d => d.ChildPid == childPid)?.QuickBar;
+        _viewportShell.DetachedWindows.FirstOrDefault(d => d.ChildPid == childPid)?.QuickBar;
     private Menu? _topMenuBar;
     private MenuItem? _overflowMenuItem;
     private readonly List<(TopMenuSpec Spec, MenuItem Item, double Width)> _topMenuEntries = new();
@@ -58,7 +58,7 @@ public partial class TabbedHostWindow
             new("Combat", null, ["Skills", "Stats", "Runtime"]),
             new("Bank", pid => { if (pid > 0) TabIpc.SendCommand(pid, "BANK"); else SendActiveChildCommand("BANK"); }, []),
             new("Diagnostics", null, ["Logs", "Console", "Spammer", "Logger", "Interceptor"]),
-            new("Plugins", null, ["View Plugins", "ButlerV5 Avalonia", "Daily Tracker", "Cosmetics", "Perf Recorder"], IsPlugins: true)
+            new("Plugins", null, ["View Plugins", "ButlerV5 Avalonia", "Daily Tracker", "Cosmetics"], IsPlugins: true)
         ];
 
         foreach (TopMenuSpec spec in specs)
@@ -258,8 +258,7 @@ public partial class TabbedHostWindow
             "View Plugins",
             "ButlerV5 Avalonia",
             "Daily Tracker",
-            "Cosmetics",
-            "Perf Recorder");
+            "Cosmetics");
 
         parent.SubmenuOpened += (_, _) =>
         {

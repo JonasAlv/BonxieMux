@@ -526,7 +526,7 @@ internal sealed class DmabufDrawOperation : ICustomDrawOperation
 
 internal sealed unsafe class WaylandDmabufViewport : Control
 {
-    private readonly IntPtr _waylandHost;
+    private IntPtr _waylandHost;
     private readonly DmabufSkiaRenderer _renderer;
     private readonly Action _invalidateAction;
     private readonly Action _scheduleWakeAction;
@@ -580,7 +580,7 @@ internal sealed unsafe class WaylandDmabufViewport : Control
 
     public void DisposeRenderer()
     {
-        DetachCallback();
+        DetachCallback(clearHost: true);
         _renderer.DetachHostAndRetire();
     }
 
@@ -656,12 +656,14 @@ internal sealed unsafe class WaylandDmabufViewport : Control
         }
     }
 
-    public void DetachCallback()
+    public void DetachCallback(bool clearHost = false)
     {
         lock (_cbLock)
         {
             if (_waylandHost != IntPtr.Zero)
                 BonxieWaylandNative.SetFrameCallback(_waylandHost, null, 0);
+            if (clearHost)
+                _waylandHost = IntPtr.Zero;
 
             if (_selfHandle.IsAllocated)
             {

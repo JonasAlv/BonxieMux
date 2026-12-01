@@ -135,7 +135,7 @@ public partial class TabbedHostWindow
         TabInfo? activeInfo = ResolveStatusTabInfo();
         HostStatusBar.ApplySnapshot(BuildStatusSnapshot(activeInfo, _isGridViewEnabled, _stretchGame, _activeTabAutoRunning, autoHeadless));
 
-        foreach (DetachedTabWindow ctx in _detachedTabs.Values)
+        foreach (DetachedTabWindow ctx in _viewportShell.DetachedWindows)
         {
             if (ctx.StatusBar == null)
                 continue;

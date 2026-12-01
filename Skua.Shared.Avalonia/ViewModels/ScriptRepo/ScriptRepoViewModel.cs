@@ -94,7 +94,10 @@ public partial class ScriptRepoViewModel : BotControlViewModelBase
             Progress<string> progress = new(ProgressHandler);
             await _getScriptsService.GetScriptsAsync(progress, default);
         }
-        catch { }
+        catch (Exception ex)
+        {
+            ProgressReportMessage = $"Failed to load scripts: {ex.Message}";
+        }
         finally
         {
             ExitBusy();
@@ -239,6 +242,8 @@ public partial class ScriptRepoViewModel : BotControlViewModelBase
         try { previous?.Cancel(); } catch { }
         try { previous?.Dispose(); } catch { }
         CancellationToken token = nextCts.Token;
+        ScriptInfoViewModel[] snapshot = _scripts.ToArray();
+        string scope = SearchScope;
 
         _ = Task.Run(async () =>
         {
@@ -247,7 +252,7 @@ public partial class ScriptRepoViewModel : BotControlViewModelBase
                 await Task.Delay(100, token);
                 if (token.IsCancellationRequested) return;
 
-                List<ScriptInfoViewModel> matches = FindMatches(value, SearchScope);
+                List<ScriptInfoViewModel> matches = ScriptCatalogIndex.FilterMatches(snapshot, value, scope);
                 if (token.IsCancellationRequested) return;
 
                 await global::Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
@@ -533,68 +538,63 @@ public partial class ScriptRepoViewModel : BotControlViewModelBase
         if (target is null)
             return;
 
-        IsBusy = true;
-
-        if (target.Info.Tags.Contains("Local"))
+        EnterBusy();
+        try
         {
-            if (target.Info.Tags.Contains("Single"))
+            if (target.Info.Tags.Contains("Local"))
             {
-                DialogResult? result = _dialogService.ShowMessageBox(
-                    $"Do you want to permanently delete {target.FileName} from your computer, or just remove it from the Custom Scripts list?",
-                    "Remove Custom Script", "Cancel", "Remove from List", "Delete File");
-
-                if (result == null || result.Text == "Cancel" || string.IsNullOrEmpty(result.Text))
+                if (target.Info.Tags.Contains("Single"))
                 {
-                    IsBusy = false;
-                    return;
+                    DialogResult? result = _dialogService.ShowMessageBox(
+                        $"Do you want to permanently delete {target.FileName} from your computer, or just remove it from the Custom Scripts list?",
+                        "Remove Custom Script", "Cancel", "Remove from List", "Delete File");
+
+                    if (result == null || result.Text == "Cancel" || string.IsNullOrEmpty(result.Text))
+                        return;
+
+                    if (result.Text == "Delete File")
+                        await _getScriptsService.DeleteScriptAsync(target.Info);
+
+                    _catalogIndex.RemoveCustomScriptFile(target.Info.FilePath);
                 }
-
-                if (result.Text == "Delete File")
-                    await _getScriptsService.DeleteScriptAsync(target.Info);
-
-                _catalogIndex.RemoveCustomScriptFile(target.Info.FilePath);
-            }
-            else
-            {
-                DialogResult? result = _dialogService.ShowMessageBox(
-                    $"This script is inside your Custom Scripts Folder.\r\nDo you want to permanently delete {target.FileName} from your computer?",
-                    "Delete Local Script", "No", "Yes");
-
-                if (result != null && result.Text == "Yes")
-                    await _getScriptsService.DeleteScriptAsync(target.Info);
                 else
                 {
-                    IsBusy = false;
-                    return;
+                    DialogResult? result = _dialogService.ShowMessageBox(
+                        $"This script is inside your Custom Scripts Folder.\r\nDo you want to permanently delete {target.FileName} from your computer?",
+                        "Delete Local Script", "No", "Yes");
+
+                    if (result != null && result.Text == "Yes")
+                        await _getScriptsService.DeleteScriptAsync(target.Info);
+                    else
+                        return;
                 }
+
+                target.Downloaded = false;
+                await RefreshScriptsList();
+                return;
             }
 
+            DialogResult? repoResult = _dialogService.ShowMessageBox(
+                $"Are you sure you want to delete {target.FileName} from your downloaded scripts?",
+                "Delete Script", "No", "Yes");
+
+            if (repoResult == null || repoResult.Text != "Yes")
+                return;
+
+            ProgressReportMessage = $"Deleting {target.FileName}.";
+            await _getScriptsService.DeleteScriptAsync(target.Info);
+            ProgressReportMessage = $"Deleted {target.FileName}.";
             target.Downloaded = false;
-            await RefreshScriptsList();
-            IsBusy = false;
-            return;
+            target.LocalSize = 0;
+            target.Info.CachedDownloaded = false;
+            target.Info.CachedLocalSize = 0;
+            OnPropertyChanged(nameof(ScriptQuantity));
+            await UpdateCountsAsync();
         }
-
-        DialogResult? repoResult = _dialogService.ShowMessageBox(
-            $"Are you sure you want to delete {target.FileName} from your downloaded scripts?",
-            "Delete Script", "No", "Yes");
-
-        if (repoResult == null || repoResult.Text != "Yes")
+        finally
         {
-            IsBusy = false;
-            return;
+            ExitBusy();
         }
-
-        ProgressReportMessage = $"Deleting {target.FileName}.";
-        await _getScriptsService.DeleteScriptAsync(target.Info);
-        ProgressReportMessage = $"Deleted {target.FileName}.";
-        target.Downloaded = false;
-        target.LocalSize = 0;
-        target.Info.CachedDownloaded = false;
-        target.Info.CachedLocalSize = 0;
-        OnPropertyChanged(nameof(ScriptQuantity));
-        await UpdateCountsAsync();
-        IsBusy = false;
     }
 
     [RelayCommand]
@@ -739,6 +739,7 @@ public partial class ScriptRepoViewModel : BotControlViewModelBase
         else
             ProgressReportMessage = string.Empty;
 
+        Volatile.Write(ref _busyOperations, 0);
         IsBusy = false;
     }
 

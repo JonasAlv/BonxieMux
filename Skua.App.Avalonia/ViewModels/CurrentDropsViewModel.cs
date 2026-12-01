@@ -112,7 +112,7 @@ public partial class CurrentDropsViewModel : BotControlViewModelBase
 
     private void CurrentDropsChanged(CurrentDropsViewModel recipient, ItemDroppedMessage message)
     {
-        recipient.RefreshDrops();
+        Dispatcher.UIThread.Post(recipient.RefreshDrops);
     }
 
     private void PickupResultReceived(CurrentDropsViewModel recipient, DropPickupResultMessage message)

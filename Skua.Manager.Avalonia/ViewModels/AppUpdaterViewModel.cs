@@ -121,6 +121,7 @@ public partial class AppUpdaterViewModel : ObservableObject
 
             if (!string.IsNullOrEmpty(restartPath) && File.Exists(restartPath))
             {
+                Program.ReleaseSingleInstanceLock();
                 ProcessStartInfo psi = new(restartPath)
                 {
                     UseShellExecute = false,

@@ -35,6 +35,10 @@ public class GameHost : Control, ICustomHitTest
         WaylandSessionAdapter.RegisterPending(childPid, handle, socket);
     public static void ReleasePendingWaylandHost(IntPtr handle) =>
         WaylandSessionAdapter.ReleasePending(handle);
+    public static void ReleasePendingWaylandHostForPid(int childPid) =>
+        WaylandSessionAdapter.ReleasePendingByPid(childPid);
+    public static void ReleaseAllPendingWaylandHosts() =>
+        WaylandSessionAdapter.ReleaseAllPending();
 
     private FlashUtil? _flash;
     private readonly int _remoteChildPid;

@@ -198,29 +198,53 @@ public sealed class ScheduledJobExecutor
         IScheduledJobObserver observer,
         CancellationToken token)
     {
-        List<Task> tasks = new(accounts.Count);
-        for (int i = 0; i < accounts.Count; i++)
+        if (conflictPolicy == ScheduleConflictPolicy.SkipTrigger)
         {
-            token.ThrowIfCancellationRequested();
-            AccountRecord acc = accounts[i];
-            await HandleConcurrencyPolicyAsync(conflictPolicy, acc.Username, observer, token);
-
-            tasks.Add(ExecuteWithLoginRetryAsync(
-                acc,
-                scriptPath,
-                optionsStorage,
-                playlistPath,
-                server,
-                exitOnFinish,
-                stepLabel,
-                observer,
-                token));
-
-            if (i < accounts.Count - 1)
-                await Task.Delay(3000, token);
+            foreach (AccountRecord acc in accounts)
+            {
+                if (_clientProcessService.FindProcessesForAccount(acc.Username).Count > 0)
+                {
+                    observer.OnLog($"Account '{acc.Username}' is currently busy in an active session.");
+                    throw new OperationCanceledException($"Account '{acc.Username}' is busy; trigger skipped as per conflict policy.");
+                }
+            }
         }
 
-        await Task.WhenAll(tasks);
+        List<Task> tasks = new(accounts.Count);
+        bool allAwaited = false;
+        try
+        {
+            for (int i = 0; i < accounts.Count; i++)
+            {
+                token.ThrowIfCancellationRequested();
+                AccountRecord acc = accounts[i];
+                await HandleConcurrencyPolicyAsync(conflictPolicy, acc.Username, observer, token);
+
+                tasks.Add(ExecuteWithLoginRetryAsync(
+                    acc,
+                    scriptPath,
+                    optionsStorage,
+                    playlistPath,
+                    server,
+                    exitOnFinish,
+                    stepLabel,
+                    observer,
+                    token));
+
+                if (i < accounts.Count - 1)
+                    await Task.Delay(3000, token);
+            }
+
+            await Task.WhenAll(tasks);
+            allAwaited = true;
+        }
+        finally
+        {
+            if (!allAwaited && tasks.Count > 0)
+            {
+                try { await Task.WhenAll(tasks); } catch { }
+            }
+        }
     }
 
     private async Task ExecuteWithLoginRetryAsync(

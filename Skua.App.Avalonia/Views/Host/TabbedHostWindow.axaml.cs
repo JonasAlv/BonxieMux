@@ -273,7 +273,17 @@ public partial class TabbedHostWindow : Window
         GridViewBorder.PointerExited += GridViewBorder_PointerExited;
         GlobeBorder.PointerEntered += GlobeBorder_PointerEntered;
         GlobeBorder.PointerExited += GlobeBorder_PointerExited;
-        SetupTabDragHandlers();
+        _tabDragController = new TabDragReorderController(
+            this,
+            InstancesTabControl,
+            GetTabTitle,
+            (tab, pos) => DetachTab(tab, pos),
+            action =>
+            {
+                _ignoreSelectionChange = true;
+                try { action(); }
+                finally { _ignoreSelectionChange = false; }
+            });
 
         AddHandler(InputElement.KeyDownEvent, (s, e) =>
         {
@@ -293,361 +303,7 @@ public partial class TabbedHostWindow : Window
         }, RoutingStrategies.Tunnel);
     }
 
-    #region Tab Drag & Reordering System
-    private static readonly global::Avalonia.Input.Cursor _horizontalDragCursor = new(global::Avalonia.Input.StandardCursorType.SizeWestEast);
-    private TabItem? _draggedTab;
-    private Point _dragStartPos;
-    private bool _isDraggingTab;
-    private TearOffGhostWindow? _ghostWindow;
-    private int _lastGhostX = int.MinValue;
-    private int _lastGhostY = int.MinValue;
-    private bool _lastGhostAsWindow = true;
-
-    private class TearOffGhostWindow : Window
-    {
-        private readonly TextBlock _titleText;
-        private readonly Border _bodyArea;
-        private readonly Border _rootBorder;
-        private readonly Border _titleBorder;
-        private bool _isWindowMode = true;
-
-        public TearOffGhostWindow()
-        {
-            WindowStartupLocation = WindowStartupLocation.Manual;
-            WindowDecorations = global::Avalonia.Controls.WindowDecorations.None;
-            ShowInTaskbar = false;
-            CanResize = false;
-            ShowActivated = false;
-            Focusable = false;
-            Width = 948;
-            Height = 600;
-            Opacity = 0.85;
-            Background = Brushes.Transparent;
-            Topmost = true;
-            IsHitTestVisible = false;
-
-            double padMd = UiTokens.GetDouble(UiTokens.UiGapMd, 8);
-            double padBase = UiTokens.GetDouble(UiTokens.UiGapBase, 10);
-            double cardRadius = UiTokens.GetDouble(UiTokens.UiRadiusCard, 6);
-
-            _titleText = new TextBlock
-            {
-                FontWeight = FontWeight.SemiBold,
-                VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(padMd, 0, padMd, 0),
-                TextTrimming = TextTrimming.CharacterEllipsis
-            };
-            UiTokens.Bind(_titleText, TextBlock.ForegroundProperty, UiTokens.SkuaTextBrush);
-            UiTokens.Bind(_titleText, TextBlock.FontSizeProperty, UiTokens.UiFontBody);
-
-            var titleRow = new StackPanel
-            {
-                Orientation = Orientation.Horizontal,
-                VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(padBase, 0, padBase, 0),
-                Children = { _titleText }
-            };
-
-            var ghostIcon = new Codicon
-            {
-                Kind = CodiconKind.OpenInWindow
-            };
-            UiTokens.Bind(ghostIcon, Codicon.WidthProperty, UiTokens.UiIconLg);
-            UiTokens.Bind(ghostIcon, Codicon.HeightProperty, UiTokens.UiIconLg);
-            UiTokens.Bind(ghostIcon, Codicon.ForegroundProperty, UiTokens.SkuaAccentBrush);
-
-            _bodyArea = new Border
-            {
-                [Grid.RowProperty] = 1,
-                Child = new Viewbox
-                {
-                    Stretch = Stretch.Uniform,
-                    Opacity = 0.3,
-                    Child = ghostIcon
-                }
-            };
-
-            _titleBorder = new Border
-            {
-                CornerRadius = new CornerRadius(cardRadius, cardRadius, 0, 0),
-                Child = titleRow
-            };
-            UiTokens.Bind(_titleBorder, Border.BackgroundProperty, UiTokens.SkuaSurfaceBrush);
-
-            _rootBorder = new Border
-            {
-                Child = new Grid
-                {
-                    RowDefinitions = new RowDefinitions($"{UiTokens.GetDouble(UiTokens.UiControlHeight, 32)},*"),
-                    Children =
-                    {
-                        _titleBorder,
-                        _bodyArea
-                    }
-                }
-            };
-            Skua.Shared.Avalonia.Theming.UiTokens.Bind(_rootBorder, Border.BackgroundProperty, Skua.Shared.Avalonia.Theming.UiTokens.SkuaPageBrush);
-            Skua.Shared.Avalonia.Theming.UiTokens.Bind(_rootBorder, Border.BorderBrushProperty, Skua.Shared.Avalonia.Theming.UiTokens.SkuaAccentBrush);
-            Skua.Shared.Avalonia.Theming.UiTokens.Bind(_rootBorder, Border.BorderThicknessProperty, Skua.Shared.Avalonia.Theming.UiTokens.UiFocusBorderThickness);
-            Skua.Shared.Avalonia.Theming.UiTokens.Bind(_rootBorder, Border.CornerRadiusProperty, Skua.Shared.Avalonia.Theming.UiTokens.UiRadiusCard);
-
-            Content = _rootBorder;
-        }
-
-        public void SetMode(bool asWindow)
-        {
-            if (_isWindowMode == asWindow) return;
-            _isWindowMode = asWindow;
-            if (asWindow)
-            {
-                Width = 948;
-                Height = 600;
-                _bodyArea.IsVisible = true;
-                UiTokens.Bind(_rootBorder, Border.CornerRadiusProperty, UiTokens.UiRadiusCard);
-                _titleBorder.CornerRadius = new CornerRadius(6, 6, 0, 0);
-            }
-            else
-            {
-                Width = 140;
-                Height = 34;
-                _bodyArea.IsVisible = false;
-                UiTokens.Bind(_rootBorder, Border.CornerRadiusProperty, UiTokens.UiRadiusCard);
-                UiTokens.Bind(_titleBorder, Border.CornerRadiusProperty, UiTokens.UiRadiusControl);
-            }
-        }
-
-        public void UpdateTitle(string title)
-        {
-            _titleText.Text = string.IsNullOrWhiteSpace(title) ? "Skua Client" : title;
-        }
-    }
-
-    private void ShowGhostPreview(string title, int screenX, int screenY, bool asWindow)
-    {
-        if (OperatingSystem.IsLinux())
-        {
-            Cursor = asWindow
-                ? new global::Avalonia.Input.Cursor(global::Avalonia.Input.StandardCursorType.DragMove)
-                : _horizontalDragCursor;
-            return;
-        }
-
-        if (_ghostWindow == null)
-        {
-            _ghostWindow = new TearOffGhostWindow();
-        }
-        bool modeChanged = _lastGhostAsWindow != asWindow;
-        _lastGhostAsWindow = asWindow;
-        _ghostWindow.SetMode(asWindow);
-        _ghostWindow.UpdateTitle(title);
-        if (!_ghostWindow.IsVisible)
-        {
-            _ghostWindow.Position = new PixelPoint(screenX, screenY);
-            _lastGhostX = screenX;
-            _lastGhostY = screenY;
-            _ghostWindow.Show();
-        }
-        else if (modeChanged || Math.Abs(screenX - _lastGhostX) >= 2 || Math.Abs(screenY - _lastGhostY) >= 2)
-        {
-            _ghostWindow.Position = new PixelPoint(screenX, screenY);
-            _lastGhostX = screenX;
-            _lastGhostY = screenY;
-        }
-    }
-
-    private void HideGhostPreview()
-    {
-        if (_ghostWindow != null && _ghostWindow.IsVisible)
-        {
-            _ghostWindow.Hide();
-            _lastGhostX = int.MinValue;
-            _lastGhostY = int.MinValue;
-        }
-    }
-
-    private void ApplyTabDragVisuals(TabItem tab)
-    {
-        if (!tab.Classes.Contains("tab-dragging"))
-        {
-            tab.Classes.Add("tab-dragging");
-        }
-        if (tab.Header is StackPanel sp)
-        {
-            Skua.Shared.Avalonia.Theming.UiTokens.Bind(sp, Panel.BackgroundProperty, Skua.Shared.Avalonia.Theming.UiTokens.SkuaSelectionBrush);
-        }
-        Cursor = _horizontalDragCursor;
-    }
-
-    private void ClearTabDragVisuals(TabItem tab)
-    {
-        tab.Classes.Remove("tab-dragging");
-        if (tab.Header is StackPanel sp)
-        {
-            sp.Background = Brushes.Transparent;
-        }
-        Cursor = global::Avalonia.Input.Cursor.Default;
-    }
-
-    private void SetupTabDragHandlers()
-    {
-        this.AddHandler(InputElement.PointerMovedEvent, OnWindowPointerMoved, RoutingStrategies.Tunnel | RoutingStrategies.Bubble, handledEventsToo: true);
-        this.AddHandler(InputElement.PointerReleasedEvent, OnWindowPointerReleased, RoutingStrategies.Tunnel | RoutingStrategies.Bubble, handledEventsToo: true);
-        this.AddHandler(InputElement.PointerCaptureLostEvent, (s, e) =>
-        {
-            if (_draggedTab != null)
-            {
-                try { e.Pointer.Capture(this); } catch { }
-                return;
-            }
-
-            HideGhostPreview();
-            _isDraggingTab = false;
-        }, RoutingStrategies.Tunnel | RoutingStrategies.Bubble, handledEventsToo: true);
-    }
-
-    private void OnWindowPointerMoved(object? sender, PointerEventArgs ev)
-    {
-        if (_draggedTab == null) return;
-
-        var prop = ev.GetCurrentPoint(this).Properties;
-        if (!prop.IsLeftButtonPressed)
-        {
-            if (_draggedTab != null)
-            {
-                ev.Pointer.Capture(null);
-                HideGhostPreview();
-                ClearTabDragVisuals(_draggedTab);
-                _draggedTab = null;
-                _isDraggingTab = false;
-            }
-            return;
-        }
-
-        Point currentPoint = ev.GetPosition(this);
-        Vector diff = currentPoint - _dragStartPos;
-        if (!_isDraggingTab && (Math.Abs(diff.X) > 6 || Math.Abs(diff.Y) > 6))
-        {
-            _isDraggingTab = true;
-            ApplyTabDragVisuals(_draggedTab);
-        }
-
-        if (_isDraggingTab)
-        {
-            if (ev.Pointer.Captured != this)
-            {
-                ev.Pointer.Capture(this);
-            }
-
-            var tabCtrlPos = InstancesTabControl.TranslatePoint(new Point(0, 0), this);
-            double tabTop = tabCtrlPos?.Y ?? 0;
-            double tabBottom = tabTop + Math.Max(InstancesTabControl.Bounds.Height, 34);
-
-            bool isOutsideTabStrip = currentPoint.Y < tabTop - 15 || 
-                                     currentPoint.Y > tabBottom + 30 ||
-                                     currentPoint.X < -15 ||
-                                     currentPoint.X > this.Bounds.Width + 15;
-
-            if (isOutsideTabStrip)
-            {
-                int targetX = (int)(this.Position.X + currentPoint.X - 200);
-                int targetY = (int)(this.Position.Y + currentPoint.Y - 16);
-
-                ShowGhostPreview(GetTabTitle(_draggedTab), targetX, targetY, asWindow: true);
-            }
-            else
-            {
-                int tabGhostX = (int)(this.Position.X + currentPoint.X - 40);
-                int tabGhostY = (int)(this.Position.Y + currentPoint.Y - 17);
-
-                ShowGhostPreview(GetTabTitle(_draggedTab), tabGhostX, tabGhostY, asWindow: false);
-
-                int currentIndex = InstancesTabControl.Items.IndexOf(_draggedTab);
-                if (currentIndex >= 0)
-                {
-                    var tabItems = InstancesTabControl.Items.OfType<TabItem>().ToList();
-                    foreach (var otherTab in tabItems)
-                    {
-                        if (otherTab == _draggedTab) continue;
-                        var otherBounds = otherTab.TranslatePoint(new Point(0, 0), this);
-                        if (otherBounds.HasValue)
-                        {
-                            double otherCenterX = otherBounds.Value.X + (otherTab.Bounds.Width / 2.0);
-                            int otherIndex = InstancesTabControl.Items.IndexOf(otherTab);
-                            if (currentIndex < otherIndex && currentPoint.X > otherCenterX)
-                            {
-                                _ignoreSelectionChange = true;
-                                try
-                                {
-                                    InstancesTabControl.Items.Remove(_draggedTab);
-                                    InstancesTabControl.Items.Insert(otherIndex, _draggedTab);
-                                    InstancesTabControl.SelectedItem = _draggedTab;
-                                }
-                                finally
-                                {
-                                    _ignoreSelectionChange = false;
-                                }
-                                ApplyTabDragVisuals(_draggedTab);
-                                break;
-                            }
-                            else if (currentIndex > otherIndex && currentPoint.X < otherCenterX)
-                            {
-                                _ignoreSelectionChange = true;
-                                try
-                                {
-                                    InstancesTabControl.Items.Remove(_draggedTab);
-                                    InstancesTabControl.Items.Insert(otherIndex, _draggedTab);
-                                    InstancesTabControl.SelectedItem = _draggedTab;
-                                }
-                                finally
-                                {
-                                    _ignoreSelectionChange = false;
-                                }
-                                ApplyTabDragVisuals(_draggedTab);
-                                break;
-                            }
-                        }
-                    }
-                }
-            }
-            ev.Handled = true;
-        }
-    }
-
-    private void OnWindowPointerReleased(object? sender, PointerReleasedEventArgs ev)
-    {
-        if (_draggedTab == null) return;
-
-        TabItem tabToProcess = _draggedTab;
-        bool wasDragging = _isDraggingTab;
-
-        ev.Pointer.Capture(null);
-        HideGhostPreview();
-        ClearTabDragVisuals(tabToProcess);
-        _draggedTab = null;
-        _isDraggingTab = false;
-
-        if (wasDragging)
-        {
-            Point releasePoint = ev.GetPosition(this);
-            var tabCtrlPos = InstancesTabControl.TranslatePoint(new Point(0, 0), this);
-            double tabTop = tabCtrlPos?.Y ?? 0;
-            double tabBottom = tabTop + Math.Max(InstancesTabControl.Bounds.Height, 34);
-
-            bool isOutsideTabStrip = releasePoint.Y < tabTop - 15 || 
-                                     releasePoint.Y > tabBottom + 30 ||
-                                     releasePoint.X < -15 ||
-                                     releasePoint.X > this.Bounds.Width + 15;
-
-            if (isOutsideTabStrip)
-            {
-                int targetX = (int)(this.Position.X + releasePoint.X - 200);
-                int targetY = (int)(this.Position.Y + releasePoint.Y - 16);
-                DetachTab(tabToProcess, new PixelPoint(targetX, targetY));
-            }
-            ev.Handled = true;
-        }
-    }
-    #endregion
+    private readonly TabDragReorderController _tabDragController;
 
     private int _syncTabTitlesInFlight;
     private readonly Dictionary<int, DateTime> _lastTitleWriteUtc = new();
@@ -661,6 +317,7 @@ public partial class TabbedHostWindow : Window
         try { UpdateFollowGroups(); } catch { }
 
         var entries = _tabs.Select(kvp => (Tab: kvp.Key, Pid: kvp.Value?.Process?.Id ?? 0)).ToList();
+        var knownScriptPids = _childScriptStates.Keys.ToHashSet();
         
         Task.Run(() =>
         {
@@ -718,7 +375,7 @@ public partial class TabbedHostWindow : Window
                             }
                         }
 
-                        if (!_childScriptStates.ContainsKey(pid))
+                        if (!knownScriptPids.Contains(pid))
                         {
                             string stateFile = Path.Combine(dir, $"{pid}.state");
                             if (File.Exists(stateFile))
@@ -1039,7 +696,7 @@ public partial class TabbedHostWindow : Window
         _sleepInhibitor.Dispose();
         App.DisposeTrayIcon();
         try { _ipcServer?.Dispose(); } catch { }
-        try { _ghostWindow?.Close(); _ghostWindow = null; } catch { }
+        _tabDragController.Dispose();
 
         PlatformClearAllViewports();
 

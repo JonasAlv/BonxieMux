@@ -51,7 +51,8 @@ public partial class TabbedHostWindow
                 Dispatcher.UIThread.Post(() =>
                 {
                     if (Skua.Core.AppStartup.HotKeys.ActiveChildHwnd != IntPtr.Zero &&
-                        _detachedTabs.TryGetValue(Skua.Core.AppStartup.HotKeys.ActiveChildHwnd, out DetachedTabWindow? detTab))
+                        _viewportShell.TryGetDetached(Skua.Core.AppStartup.HotKeys.ActiveChildHwnd, out DetachedTabWindow? detTab) &&
+                        detTab != null)
                     {
                         detTab.ToggleFullScreen();
                         return;
@@ -64,7 +65,8 @@ public partial class TabbedHostWindow
                 Dispatcher.UIThread.Post(() =>
                 {
                     if (Skua.Core.AppStartup.HotKeys.ActiveChildHwnd != IntPtr.Zero &&
-                        _detachedTabs.TryGetValue(Skua.Core.AppStartup.HotKeys.ActiveChildHwnd, out DetachedTabWindow? detTab))
+                        _viewportShell.TryGetDetached(Skua.Core.AppStartup.HotKeys.ActiveChildHwnd, out DetachedTabWindow? detTab) &&
+                        detTab != null)
                     {
                         detTab.ToggleGameOnly();
                         return;
@@ -131,17 +133,23 @@ public partial class TabbedHostWindow
                 break;
 
             case MugetsuSettingMessage mugetsu:
-                if (mugetsu.Name == "uncapped")
-                    Controls.GameHost.SetAllUncapped(mugetsu.Value == "true");
-                else if (mugetsu.Name == "interpolation")
-                    Controls.GameHost.SetAllInterpolation(mugetsu.Value == "true");
-
-                var payload = new { input = "mugetsu_setting", name = mugetsu.Name, value = mugetsu.Value };
-                foreach (TabInfo tab in _tabs.Values)
+                Dispatcher.UIThread.Post(() =>
                 {
-                    if (tab.Process is { HasExited: false } proc)
-                        TabIpc.SendInput(proc.Id, payload);
-                }
+                    if (_isClosing)
+                        return;
+
+                    if (mugetsu.Name == "uncapped")
+                        Controls.GameHost.SetAllUncapped(mugetsu.Value == "true");
+                    else if (mugetsu.Name == "interpolation")
+                        Controls.GameHost.SetAllInterpolation(mugetsu.Value == "true");
+
+                    var payload = new { input = "mugetsu_setting", name = mugetsu.Name, value = mugetsu.Value };
+                    foreach (TabInfo tab in _tabs.Values)
+                    {
+                        if (tab.Process is { HasExited: false } proc)
+                            TabIpc.SendInput(proc.Id, payload);
+                    }
+                });
                 break;
 
             case HeadlessStateMessage headless:

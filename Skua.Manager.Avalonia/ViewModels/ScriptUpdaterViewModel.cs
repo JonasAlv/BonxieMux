@@ -35,13 +35,6 @@ public partial class ScriptUpdaterViewModel : BotControlViewModelBase
     [ObservableProperty]
     private bool _isBusy;
 
-    protected override void OnDeactivated()
-    {
-        StrongReferenceMessenger.Default.UnregisterAll(this);
-        _messageRegistered = false;
-        base.OnDeactivated();
-    }
-
     protected override void OnActivated()
     {
         RegisterMessageHandler();

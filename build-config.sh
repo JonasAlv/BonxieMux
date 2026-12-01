@@ -239,6 +239,7 @@ assemble_payload() {
     fi
     dotnet restore "$SCRIPT_DIR/Skua.sln" -r linux-x64 -p:PublishReadyToRun=true
     dotnet build "${dotnet_args[@]}"
+    dotnet test "$SCRIPT_DIR/Skua.Tests/Skua.Tests.csproj" -c Release --no-build
 
     echo "--- Publishing self-contained .NET runtime (linux-x64) ---"
     local pub_app="$BUILD_DIR/.publish_app"
