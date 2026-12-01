@@ -13,15 +13,13 @@ public static class CryptoUtils
     private const int GcmNonceBytes = 12;
     private const int GcmTagBytes = 16;
 
-    private static readonly byte[] LegacySalt = { 0x49, 0x76, 0x61, 0x6e, 0x20, 0x4d, 0x65, 0x64, 0x76, 0x65, 0x64, 0x65, 0x76 };
     private static readonly object KeyLock = new();
     private static byte[]? _cachedMasterKey;
 
     public static bool IsEncrypted(string? value)
     {
         return !string.IsNullOrEmpty(value) &&
-               (value.StartsWith("enc2:", StringComparison.Ordinal) ||
-                value.StartsWith("enc:", StringComparison.Ordinal));
+               value.StartsWith("enc2:", StringComparison.Ordinal);
     }
 
     private static byte[] GetOrCreateMasterKey()
@@ -95,20 +93,6 @@ public static class CryptoUtils
         }
     }
 
-    private static byte[] GetLegacyKey()
-    {
-        string machineName = Environment.MachineName ?? "UnknownMachine";
-        string userName = Environment.UserName ?? "UnknownUser";
-        string passPhrase = $"{machineName}-{userName}-SkuaSecureKey";
-
-        return Rfc2898DeriveBytes.Pbkdf2(passPhrase, LegacySalt, 10000, HashAlgorithmName.SHA256, 32); // 256 bits
-    }
-
-    private static byte[] GetLegacyIV()
-    {
-        return Rfc2898DeriveBytes.Pbkdf2("SkuaStaticIV-DoNotChange", LegacySalt, 10000, HashAlgorithmName.SHA256, 16); // 128 bits
-    }
-
     public static string Encrypt(string plainText)
     {
         if (string.IsNullOrEmpty(plainText))
@@ -117,90 +101,47 @@ public static class CryptoUtils
         if (plainText.StartsWith("enc2:", StringComparison.Ordinal))
             return plainText;
 
-        if (plainText.StartsWith("enc:", StringComparison.Ordinal))
-        {
-            string decryptedLegacy = Decrypt(plainText);
-            if (decryptedLegacy.StartsWith("enc:", StringComparison.Ordinal))
-                return plainText;
-            plainText = decryptedLegacy;
-        }
+        byte[] key = GetOrCreateMasterKey();
+        byte[] plainBytes = Encoding.UTF8.GetBytes(plainText);
+        byte[] combined = new byte[GcmNonceBytes + GcmTagBytes + plainBytes.Length];
 
-        try
-        {
-            byte[] key = GetOrCreateMasterKey();
-            byte[] plainBytes = Encoding.UTF8.GetBytes(plainText);
-            byte[] combined = new byte[GcmNonceBytes + GcmTagBytes + plainBytes.Length];
+        Span<byte> nonce = combined.AsSpan(0, GcmNonceBytes);
+        Span<byte> tag = combined.AsSpan(GcmNonceBytes, GcmTagBytes);
+        Span<byte> cipher = combined.AsSpan(GcmNonceBytes + GcmTagBytes, plainBytes.Length);
 
-            Span<byte> nonce = combined.AsSpan(0, GcmNonceBytes);
-            Span<byte> tag = combined.AsSpan(GcmNonceBytes, GcmTagBytes);
-            Span<byte> cipher = combined.AsSpan(GcmNonceBytes + GcmTagBytes, plainBytes.Length);
+        RandomNumberGenerator.Fill(nonce);
+        using AesGcm aesGcm = new(key, GcmTagBytes);
+        aesGcm.Encrypt(nonce, plainBytes, cipher, tag);
 
-            RandomNumberGenerator.Fill(nonce);
-            using AesGcm aesGcm = new(key, GcmTagBytes);
-            aesGcm.Encrypt(nonce, plainBytes, cipher, tag);
-
-            return "enc2:" + Convert.ToBase64String(combined);
-        }
-        catch (Exception ex)
-        {
-            System.Diagnostics.Trace.WriteLine($"[CryptoUtils.Encrypt] Failed: {ex.Message}");
-            return plainText;
-        }
+        return "enc2:" + Convert.ToBase64String(combined);
     }
 
     public static string Decrypt(string cipherText)
     {
-        if (string.IsNullOrEmpty(cipherText))
-            return cipherText;
-
-        if (cipherText.StartsWith("enc2:", StringComparison.Ordinal))
-        {
-            try
-            {
-                byte[] combined = Convert.FromBase64String(cipherText.Substring(5));
-                if (combined.Length < GcmNonceBytes + GcmTagBytes)
-                    return cipherText;
-
-                byte[] key = GetOrCreateMasterKey();
-                int cipherLen = combined.Length - GcmNonceBytes - GcmTagBytes;
-                byte[] plainBytes = new byte[cipherLen];
-
-                ReadOnlySpan<byte> nonce = combined.AsSpan(0, GcmNonceBytes);
-                ReadOnlySpan<byte> tag = combined.AsSpan(GcmNonceBytes, GcmTagBytes);
-                ReadOnlySpan<byte> cipher = combined.AsSpan(GcmNonceBytes + GcmTagBytes, cipherLen);
-
-                using AesGcm aesGcm = new(key, GcmTagBytes);
-                aesGcm.Decrypt(nonce, cipher, tag, plainBytes);
-                return Encoding.UTF8.GetString(plainBytes);
-            }
-            catch (Exception ex)
-            {
-                System.Diagnostics.Trace.WriteLine($"[CryptoUtils.Decrypt] Failed (enc2): {ex.Message}");
-                return cipherText;
-            }
-        }
-
-        if (!cipherText.StartsWith("enc:", StringComparison.Ordinal))
+        if (string.IsNullOrEmpty(cipherText) || !cipherText.StartsWith("enc2:", StringComparison.Ordinal))
             return cipherText;
 
         try
         {
-            string actualCipher = cipherText.Substring(4);
-            byte[] cipherBytes = Convert.FromBase64String(actualCipher);
+            byte[] combined = Convert.FromBase64String(cipherText.Substring(5));
+            if (combined.Length < GcmNonceBytes + GcmTagBytes)
+                return cipherText;
 
-            using Aes aes = Aes.Create();
-            aes.Key = GetLegacyKey();
-            aes.IV = GetLegacyIV();
+            byte[] key = GetOrCreateMasterKey();
+            int cipherLen = combined.Length - GcmNonceBytes - GcmTagBytes;
+            byte[] plainBytes = new byte[cipherLen];
 
-            ICryptoTransform decryptor = aes.CreateDecryptor(aes.Key, aes.IV);
-            using MemoryStream ms = new MemoryStream(cipherBytes);
-            using CryptoStream cs = new CryptoStream(ms, decryptor, CryptoStreamMode.Read);
-            using StreamReader sr = new StreamReader(cs, Encoding.UTF8);
-            return sr.ReadToEnd();
+            ReadOnlySpan<byte> nonce = combined.AsSpan(0, GcmNonceBytes);
+            ReadOnlySpan<byte> tag = combined.AsSpan(GcmNonceBytes, GcmTagBytes);
+            ReadOnlySpan<byte> cipher = combined.AsSpan(GcmNonceBytes + GcmTagBytes, cipherLen);
+
+            using AesGcm aesGcm = new(key, GcmTagBytes);
+            aesGcm.Decrypt(nonce, cipher, tag, plainBytes);
+            return Encoding.UTF8.GetString(plainBytes);
         }
         catch (Exception ex)
         {
-            System.Diagnostics.Trace.WriteLine($"[CryptoUtils.Decrypt] Failed (legacy): {ex.Message}");
+            System.Diagnostics.Trace.WriteLine($"[CryptoUtils.Decrypt] Failed (enc2): {ex.Message}");
             return cipherText;
         }
     }

@@ -105,12 +105,13 @@ public class Decamelizer : IDecamelizer
                     case UnicodeCategory.SpacingCombiningMark:
                         if (keepFormat && (c == '{'))
                         {
-                            while (c != '}')
+                            while (c != '}' && i < text.Length)
                             {
                                 c = text[i++];
                                 sb.Append(c);
                             }
-                            i--;
+                            if (c == '}')
+                                i--;
                             separated = true;
                             break;
                         }

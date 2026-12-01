@@ -19,6 +19,6 @@ public class UnixDateTimeConverter : JsonConverter
 
     public override void WriteJson(JsonWriter writer, object value, JsonSerializer serializer)
     {
-        writer.WriteRawValue(((DateTime)value - _epoch).ToString());
+        writer.WriteValue((long)(((DateTime)value).ToUniversalTime() - _epoch).TotalMilliseconds);
     }
 }

@@ -8,9 +8,6 @@ namespace Skua.Core.Utils;
 /// </summary>
 public class WebClient : HttpClient
 {
-    //private readonly string _authString1 = Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes("726820423be5c752df62:63b2a5b1a55fbeade88deab3b6c8914808bad7a6"));
-    private readonly string _authString2 = Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes("449f889db3d655d2ef4a:27863d426bc5bb46c410daf7ed6b479ba4a9f7eb"));
-
     /// <param name="accJson"></param>
     public WebClient(bool accJson) : this(accJson, includeGitHubAuth: true)
     {
@@ -20,15 +17,7 @@ public class WebClient : HttpClient
     /// <param name="includeGitHubAuth"></param>
     public WebClient(bool accJson, bool includeGitHubAuth) : base(CreateHttpClientHandler())
     {
-        if (includeGitHubAuth)
-        {
-            DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Basic", _authString2);
-            DefaultRequestHeaders.UserAgent.ParseAdd("Skua");
-        }
-        else
-        {
-            DefaultRequestHeaders.UserAgent.ParseAdd("Mozilla/5.0");
-        }
+        DefaultRequestHeaders.UserAgent.ParseAdd(includeGitHubAuth ? "Skua" : "Mozilla/5.0");
         if (accJson)
             DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
         Timeout = TimeSpan.FromSeconds(60);
@@ -113,17 +102,26 @@ public static class HttpClients
     /// <summary>
     /// Makes a GitHub API request with automatic rate limiting and validation
     /// </summary>
+    private static readonly SemaphoreSlim _rateLimitGate = new(1, 1);
+
     public static async Task<HttpResponseMessage> MakeGitHubApiRequestAsync(string url)
     {
         await _githubApiSemaphore.WaitAsync();
         try
         {
-            TimeSpan timeSinceLastCall = DateTime.UtcNow - _lastGitHubApiCall;
-            if (timeSinceLastCall < _minDelayBetweenCalls)
+            await _rateLimitGate.WaitAsync();
+            try
             {
-                await Task.Delay(_minDelayBetweenCalls - timeSinceLastCall);
+                TimeSpan timeSinceLastCall = DateTime.UtcNow - _lastGitHubApiCall;
+                if (timeSinceLastCall < _minDelayBetweenCalls)
+                    await Task.Delay(_minDelayBetweenCalls - timeSinceLastCall);
+                _lastGitHubApiCall = DateTime.UtcNow;
             }
-            _lastGitHubApiCall = DateTime.UtcNow;
+            finally
+            {
+                _rateLimitGate.Release();
+            }
+
             HttpClient client = GetGHClient();
             HttpResponseMessage response = await ValidatedHttpExtensions.GetAsyncWithRetry(client, url, CancellationToken.None);
 
@@ -222,26 +220,30 @@ public static class ValidatedHttpExtensions
 
         for (int attempt = 0; attempt < MaxRetries; attempt++)
         {
+            HttpResponseMessage? response = null;
             try
             {
-                HttpResponseMessage response = await client.GetAsync(requestUri, cancellationToken);
+                response = await client.GetAsync(requestUri, cancellationToken);
                 response.EnsureSuccessStatusCode();
                 return response;
             }
             catch (HttpRequestException ex) when (attempt < MaxRetries - 1 && !cancellationToken.IsCancellationRequested)
             {
+                response?.Dispose();
                 lastException = ex;
                 await Task.Delay(delayMs, cancellationToken);
                 delayMs *= 2;
             }
             catch (TaskCanceledException ex) when (attempt < MaxRetries - 1 && !ex.CancellationToken.IsCancellationRequested)
             {
+                response?.Dispose();
                 lastException = ex;
                 await Task.Delay(delayMs, cancellationToken);
                 delayMs *= 2;
             }
-            catch (Exception ex)
+            catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
             {
+                response?.Dispose();
                 lastException = ex;
                 if (attempt >= MaxRetries - 1)
                     break;
