@@ -113,7 +113,7 @@ public interface IScriptServers : INotifyPropertyChanged
     bool Connect(string serverName)
     {
         Server? s = ServerList.Find(x => x.Name.Contains(serverName));
-        return s is not null && Connect(s.IP);
+        return s is not null && ConnectIP(s.IP);
     }
 
     /// <summary>
