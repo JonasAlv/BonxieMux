@@ -250,7 +250,7 @@ public static class TabIpc
                                     long.TryParse(parts[1], out long wParam) &&
                                     long.TryParse(parts[2], out long lParam))
                                 {
-                                    postToUi(() => onIpcMessage(msg, (IntPtr)wParam, (IntPtr)lParam));
+                                    postToUi(() => onIpcMessage(msg, new IntPtr(wParam), new IntPtr(lParam)));
                                 }
                             }
                         }

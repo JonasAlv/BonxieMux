@@ -1,25 +1,10 @@
-using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
-using CommunityToolkit.Mvvm.Messaging;
 using Skua.Core.Interfaces;
 using Skua.Core.Interfaces.ViewModels;
-using Skua.Core.Messaging;
 using Skua.Core.Models;
-using Skua.Manager.Avalonia.Services;
-using System;
-using System.Collections.Generic;
 using System.Collections.ObjectModel;
-using System.ComponentModel;
-using System.Diagnostics;
 using System.IO;
-using System.Linq;
-using System.Text.Json;
-using System.Threading;
-using System.Text.RegularExpressions;
-using System.Threading.Tasks;
-using CommunityToolkit.Mvvm.DependencyInjection;
-using Skua.Shared.Avalonia.ViewModels.ScriptRepo;
 
 namespace Skua.Manager.Avalonia.ViewModels;
 
@@ -42,10 +27,20 @@ public partial class AccountPickerItemViewModel : ObservableObject
 
 public partial class ArmyQueueMemberViewModel : ObservableObject
 {
-    public ArmyQueueMemberViewModel(string username, string displayName, string? scriptPath = null)
+    private readonly IFileDialogService _fileDialogService;
+    private readonly IProcessService? _processService;
+
+    public ArmyQueueMemberViewModel(
+        string username,
+        string displayName,
+        IFileDialogService fileDialogService,
+        IProcessService? processService = null,
+        string? scriptPath = null)
     {
         _username = username;
         _displayName = displayName;
+        _fileDialogService = fileDialogService;
+        _processService = processService;
         _scriptPath = scriptPath;
     }
 
@@ -77,21 +72,18 @@ public partial class ArmyQueueMemberViewModel : ObservableObject
     [RelayCommand]
     private void BrowseScript()
     {
-        var fileService = CommunityToolkit.Mvvm.DependencyInjection.Ioc.Default.GetRequiredService<IFileDialogService>();
         string initialDir = !string.IsNullOrWhiteSpace(ScriptPath) && File.Exists(ScriptPath)
             ? Path.GetDirectoryName(ScriptPath) ?? ClientFileSources.SkuaScriptsDIR
             : ClientFileSources.SkuaScriptsDIR;
-        string? script = fileService.OpenFile(initialDir, "Script Files (*.cs)|*.cs|All Files (*.*)|*.*");
+        string? script = _fileDialogService.OpenFile(initialDir, "Script Files (*.cs)|*.cs|All Files (*.*)|*.*");
         if (!string.IsNullOrWhiteSpace(script))
-        {
             ScriptPath = script;
-        }
     }
 
     [RelayCommand]
     private void OpenScriptsFolder()
     {
-        Ioc.Default.GetService<IProcessService>()?.OpenFolder(ClientFileSources.SkuaScriptsDIR);
+        _processService?.OpenFolder(ClientFileSources.SkuaScriptsDIR);
     }
 
     [RelayCommand]
@@ -103,8 +95,16 @@ public partial class ArmyQueueMemberViewModel : ObservableObject
 
 public partial class ArmyQueueStepViewModel : ObservableObject
 {
-    public ArmyQueueStepViewModel(string name = "Squad 1")
+    private readonly IFileDialogService _fileDialogService;
+    private readonly IProcessService? _processService;
+
+    public ArmyQueueStepViewModel(
+        IFileDialogService fileDialogService,
+        IProcessService? processService = null,
+        string name = "Squad 1")
     {
+        _fileDialogService = fileDialogService;
+        _processService = processService;
         _name = name;
         Members = new ObservableCollection<ArmyQueueMemberViewModel>();
     }
@@ -131,21 +131,18 @@ public partial class ArmyQueueStepViewModel : ObservableObject
     [RelayCommand]
     private void BrowseStepScript()
     {
-        var fileService = CommunityToolkit.Mvvm.DependencyInjection.Ioc.Default.GetRequiredService<IFileDialogService>();
         string initialDir = !string.IsNullOrWhiteSpace(StepScriptPath) && File.Exists(StepScriptPath)
             ? Path.GetDirectoryName(StepScriptPath) ?? ClientFileSources.SkuaScriptsDIR
             : ClientFileSources.SkuaScriptsDIR;
-        string? script = fileService.OpenFile(initialDir, "Script Files (*.cs)|*.cs|All Files (*.*)|*.*");
+        string? script = _fileDialogService.OpenFile(initialDir, "Script Files (*.cs)|*.cs|All Files (*.*)|*.*");
         if (!string.IsNullOrWhiteSpace(script))
-        {
             StepScriptPath = script;
-        }
     }
 
     [RelayCommand]
     private void OpenScriptsFolder()
     {
-        Ioc.Default.GetService<IProcessService>()?.OpenFolder(ClientFileSources.SkuaScriptsDIR);
+        _processService?.OpenFolder(ClientFileSources.SkuaScriptsDIR);
     }
 
     [RelayCommand]

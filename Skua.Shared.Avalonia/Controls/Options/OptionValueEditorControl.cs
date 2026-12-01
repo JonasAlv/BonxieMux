@@ -76,7 +76,7 @@ public class OptionValueEditorControl : ContentControl
         {
             MinWidth = 140,
             MaxWidth = 220,
-            Padding = new Thickness(8, 4),
+            Padding = new Thickness(UiTokens.GetDouble(UiTokens.UiGapMd, 8), UiTokens.GetDouble(UiTokens.UiGapXs, 4)),
             VerticalContentAlignment = VerticalAlignment.Center,
             HorizontalAlignment = HorizontalAlignment.Right,
             VerticalAlignment = VerticalAlignment.Center
@@ -92,21 +92,7 @@ public class OptionValueEditorControl : ContentControl
     private static Control? BuildCommandOptionEditor(CommandOptionItemViewModel option)
     {
         if (option.DisplayType == typeof(bool))
-        {
-            ToggleSwitch toggle = new()
-            {
-                IsChecked = option.Value is bool value && value,
-                OnContent = string.Empty,
-                OffContent = string.Empty,
-                VerticalAlignment = VerticalAlignment.Center
-            };
-            toggle.IsCheckedChanged += (_, _) =>
-            {
-                if (toggle.IsChecked is bool value && option.Command.CanExecute(value))
-                    option.Command.Execute(value);
-            };
-            return toggle;
-        }
+            return OptionItemControl.CreateBoundBoolSwitch(option, bindTwoWay: false);
 
         if (option.DisplayType == typeof(int))
         {
@@ -119,7 +105,7 @@ public class OptionValueEditorControl : ContentControl
                 Text = Convert.ToString(option.Value, CultureInfo.InvariantCulture) ?? string.Empty,
                 PlaceholderText = option.MinValue.HasValue && option.MaxValue.HasValue ? $"{minimum}–{maximum}" : string.Empty,
                 Width = 104,
-                Padding = new Thickness(8, 4),
+                Padding = new Thickness(UiTokens.GetDouble(UiTokens.UiGapMd, 8), UiTokens.GetDouble(UiTokens.UiGapXs, 4)),
                 VerticalContentAlignment = VerticalAlignment.Center,
                 HorizontalContentAlignment = HorizontalAlignment.Right,
             };

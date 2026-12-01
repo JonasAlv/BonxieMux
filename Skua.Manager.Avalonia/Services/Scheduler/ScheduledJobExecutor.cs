@@ -15,7 +15,7 @@ namespace Skua.Manager.Avalonia.Services.Scheduler;
 public interface IScheduledJobObserver
 {
     void OnLog(string message);
-    void OnStatusChanged(string status, string colorHex);
+    void OnStatusChanged(string status, JobStatusKind kind);
 }
 
 /// <summary>
@@ -64,7 +64,7 @@ public sealed class ScheduledJobExecutor
                     throw new InvalidOperationException("No account username specified.");
                 AccountRecord acc = _accountStore.FindAccount(target.TargetName)
                     ?? throw new InvalidOperationException($"Account '{target.TargetName}' not found in Account Manager.");
-                await ExecuteSingleAccountPipelineAsync(job, acc, target.Server, observer, token);
+                await ExecutePipelineAsync(job, new[] { acc }, acc.DisplayOrUsername, target.Server, observer, token);
                 break;
             }
 
@@ -75,7 +75,7 @@ public sealed class ScheduledJobExecutor
                 IReadOnlyList<AccountRecord> accounts = _accountStore.GetGroupAccounts(target.TargetName);
                 if (accounts.Count == 0)
                     throw new InvalidOperationException($"Account group '{target.TargetName}' not found or has no accounts.");
-                await ExecuteBatchPipelineAsync(job, accounts, $"group '{target.TargetName}'", target.Server, observer, token);
+                await ExecutePipelineAsync(job, accounts, $"group '{target.TargetName}'", target.Server, observer, token);
                 break;
             }
 
@@ -93,7 +93,7 @@ public sealed class ScheduledJobExecutor
                 if (accounts.Count == 0)
                     throw new InvalidOperationException("None of the selected accounts could be found in Account Manager.");
 
-                await ExecuteBatchPipelineAsync(job, accounts, $"{accounts.Count} accounts", target.Server, observer, token);
+                await ExecutePipelineAsync(job, accounts, $"{accounts.Count} accounts", target.Server, observer, token);
                 break;
             }
         }
@@ -114,15 +114,14 @@ public sealed class ScheduledJobExecutor
         await _armyQueueRunner.RunAsync(config, observer: null, waitIfPausedAsync: null, ct: token);
     }
 
-    private async Task ExecuteSingleAccountPipelineAsync(
+    private async Task ExecutePipelineAsync(
         ScheduledJob job,
-        AccountRecord acc,
+        IReadOnlyList<AccountRecord> accounts,
+        string targetLabel,
         string? server,
         IScheduledJobObserver observer,
         CancellationToken token)
     {
-        await HandleConcurrencyPolicyAsync(job.ConflictPolicy, acc.Username, observer, token);
-
         SchedulePipelineConfig pipeline = job.Pipeline;
         List<ScheduleScriptStep> steps = await _jobStore.ResolvePipelineStepsAsync(pipeline, token);
         if (steps.Count == 0)
@@ -130,7 +129,7 @@ public sealed class ScheduledJobExecutor
 
         if (pipeline.RestartClientBetweenScripts && steps.Count > 1)
         {
-            observer.OnLog($"Pipeline configured with 'Restart client between each script' ({steps.Count} scripts).");
+            observer.OnLog($"Pipeline configured with 'Restart client between each script' ({steps.Count} scripts, {targetLabel}).");
             for (int i = 0; i < steps.Count; i++)
             {
                 token.ThrowIfCancellationRequested();
@@ -138,9 +137,10 @@ public sealed class ScheduledJobExecutor
                 bool isLast = i == steps.Count - 1;
                 bool exitOnStop = !isLast || job.PostRun.ExitClientOnFinish;
 
-                observer.OnLog($"[Script {i + 1}/{steps.Count}] Starting '{step.Name}'...");
-                await ExecuteWithLoginRetryAsync(
-                    acc,
+                observer.OnLog($"[Script {i + 1}/{steps.Count}] Starting '{step.Name}' ({targetLabel})...");
+                await RunAccountsAsync(
+                    job.ConflictPolicy,
+                    accounts,
                     scriptPath: step.ScriptPath,
                     optionsStorage: step.Storage,
                     playlistPath: null,
@@ -152,20 +152,21 @@ public sealed class ScheduledJobExecutor
 
                 if (!isLast)
                 {
-                    observer.OnLog($"[Script {i + 1}/{steps.Count}] '{step.Name}' completed. Cooldown before restarting client for next script...");
+                    observer.OnLog($"[Script {i + 1}/{steps.Count}] '{step.Name}' completed. Cooldown before restarting clients for next script...");
                     await Task.Delay(4000, token);
                 }
             }
 
-            observer.OnLog("All sequential script steps completed.");
+            observer.OnLog($"All sequential script steps completed for {targetLabel}.");
         }
         else
         {
             (string playlistFile, bool isTemp) = await _jobStore.PreparePlaylistFileAsync(job, token);
             try
             {
-                await ExecuteWithLoginRetryAsync(
-                    acc,
+                await RunAccountsAsync(
+                    job.ConflictPolicy,
+                    accounts,
                     scriptPath: null,
                     optionsStorage: null,
                     playlistPath: playlistFile,
@@ -185,93 +186,41 @@ public sealed class ScheduledJobExecutor
         }
     }
 
-    private async Task ExecuteBatchPipelineAsync(
-        ScheduledJob job,
+    private async Task RunAccountsAsync(
+        ScheduleConflictPolicy conflictPolicy,
         IReadOnlyList<AccountRecord> accounts,
-        string batchLabel,
+        string? scriptPath,
+        string? optionsStorage,
+        string? playlistPath,
         string? server,
+        bool exitOnFinish,
+        string? stepLabel,
         IScheduledJobObserver observer,
         CancellationToken token)
     {
-        SchedulePipelineConfig pipeline = job.Pipeline;
-        List<ScheduleScriptStep> steps = await _jobStore.ResolvePipelineStepsAsync(pipeline, token);
-        if (steps.Count == 0)
-            throw new InvalidOperationException("No scripts configured in pipeline.");
-
-        if (pipeline.RestartClientBetweenScripts && steps.Count > 1)
+        List<Task> tasks = new(accounts.Count);
+        for (int i = 0; i < accounts.Count; i++)
         {
-            observer.OnLog($"Pipeline configured with 'Restart client between each script' ({steps.Count} scripts, {batchLabel}).");
-            for (int i = 0; i < steps.Count; i++)
-            {
-                token.ThrowIfCancellationRequested();
-                ScheduleScriptStep step = steps[i];
-                bool isLast = i == steps.Count - 1;
-                bool exitOnStop = !isLast || job.PostRun.ExitClientOnFinish;
+            token.ThrowIfCancellationRequested();
+            AccountRecord acc = accounts[i];
+            await HandleConcurrencyPolicyAsync(conflictPolicy, acc.Username, observer, token);
 
-                observer.OnLog($"[Script {i + 1}/{steps.Count}] Starting '{step.Name}' across {batchLabel}...");
-                List<Process> stepProcs = new();
+            tasks.Add(ExecuteWithLoginRetryAsync(
+                acc,
+                scriptPath,
+                optionsStorage,
+                playlistPath,
+                server,
+                exitOnFinish,
+                stepLabel,
+                observer,
+                token));
 
-                foreach (AccountRecord acc in accounts)
-                {
-                    token.ThrowIfCancellationRequested();
-                    await HandleConcurrencyPolicyAsync(job.ConflictPolicy, acc.Username, observer, token);
-
-                    Process? proc = LaunchAccount(acc, step.ScriptPath, step.Storage, null, server, exitOnStop);
-                    if (proc is not null)
-                        stepProcs.Add(proc);
-
-                    await Task.Delay(3000, token);
-                }
-
-                while (stepProcs.Any(p => !p.HasExited))
-                {
-                    token.ThrowIfCancellationRequested();
-                    await Task.Delay(1500, token);
-                }
-
-                if (!isLast)
-                {
-                    observer.OnLog($"[Script {i + 1}/{steps.Count}] Finished for {batchLabel}. Cooldown before restarting clients for next script...");
-                    await Task.Delay(4000, token);
-                }
-            }
-
-            observer.OnLog($"All sequential script steps completed for {batchLabel}.");
+            if (i < accounts.Count - 1)
+                await Task.Delay(3000, token);
         }
-        else
-        {
-            (string playlistFile, bool isTemp) = await _jobStore.PreparePlaylistFileAsync(job, token);
-            try
-            {
-                List<Process> procs = new();
-                foreach (AccountRecord acc in accounts)
-                {
-                    token.ThrowIfCancellationRequested();
-                    await HandleConcurrencyPolicyAsync(job.ConflictPolicy, acc.Username, observer, token);
 
-                    observer.OnLog($"Launching account '{acc.DisplayOrUsername}'...");
-                    Process? proc = LaunchAccount(acc, null, null, playlistFile, server, job.PostRun.ExitClientOnFinish);
-                    if (proc is not null)
-                        procs.Add(proc);
-
-                    await Task.Delay(3000, token);
-                }
-
-                observer.OnLog($"All {procs.Count} clients launched. Awaiting completion...");
-                while (procs.Any(p => !p.HasExited))
-                {
-                    token.ThrowIfCancellationRequested();
-                    await Task.Delay(1500, token);
-                }
-            }
-            finally
-            {
-                if (isTemp && File.Exists(playlistFile))
-                {
-                    try { File.Delete(playlistFile); } catch { }
-                }
-            }
-        }
+        await Task.WhenAll(tasks);
     }
 
     private async Task ExecuteWithLoginRetryAsync(
@@ -389,14 +338,14 @@ public sealed class ScheduledJobExecutor
 
             case ScheduleConflictPolicy.WaitUntilFree:
             default:
-                observer.OnStatusChanged("Waiting for Account", "#FF9800");
+                observer.OnStatusChanged("Waiting for Account", JobStatusKind.Waiting);
                 observer.OnLog($"Waiting for account '{username}' to exit...");
                 while (IsAccountBusy())
                 {
                     token.ThrowIfCancellationRequested();
                     await Task.Delay(3000, token);
                 }
-                observer.OnStatusChanged("Running", "#4CAF50");
+                observer.OnStatusChanged("Running", JobStatusKind.Running);
                 observer.OnLog($"Account '{username}' is now free. Proceeding with launch...");
                 break;
         }

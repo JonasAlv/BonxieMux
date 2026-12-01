@@ -174,9 +174,9 @@ pub unsafe extern "C" fn bonxie_wl_poll_dmabuf(
     for (i, p) in frame.planes.iter().take(4).enumerate() {
         let dup_fd = libc::dup(p.fd.as_raw_fd());
         if dup_fd < 0 {
-            for j in 0..i {
-                if out.planes[j].fd >= 0 {
-                    libc::close(out.planes[j].fd);
+            for plane in &out.planes[..i] {
+                if plane.fd >= 0 {
+                    libc::close(plane.fd);
                 }
             }
             return -1;
@@ -377,19 +377,15 @@ impl Dispatch<WlOutput, usize> for OutputProbeState {
                 info.y = y;
             }
             wl_output::Event::Mode {
-                flags,
+                flags: wayland_client::WEnum::Value(f),
                 width,
                 height,
                 refresh,
-            } => {
-                if let wayland_client::WEnum::Value(f) = flags {
-                    if f.contains(wl_output::Mode::Current) {
-                        info.width = width;
-                        info.height = height;
-                        if refresh > 0 {
-                            info.refresh_mhz = refresh as u32;
-                        }
-                    }
+            } if f.contains(wl_output::Mode::Current) => {
+                info.width = width;
+                info.height = height;
+                if refresh > 0 {
+                    info.refresh_mhz = refresh as u32;
                 }
             }
             _ => {}

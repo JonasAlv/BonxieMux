@@ -1,17 +1,14 @@
 using Avalonia;
 using Avalonia.Controls;
-using Avalonia.Controls.Primitives;
 using Avalonia.Controls.Templates;
-using Avalonia.Layout;
-using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.Layout;
+using Skua.Shared.Avalonia.Controls.Shell;
+using Skua.Shared.Avalonia.Services;
+using Skua.Shared.Avalonia.Theming;
 using System;
-using System.Collections;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
-using System.Linq;
-using System.ComponentModel;
-using System.Reflection;
 
 namespace Skua.Shared.Avalonia.Controls;
 
@@ -51,69 +48,14 @@ public partial class PropertyGridControl : UserControl
         base.OnPropertyChanged(change);
 
         if (change.Property == SelectedObjectProperty)
-        {
             RebuildProperties();
-        }
     }
 
     private void RebuildProperties()
     {
         _properties.Clear();
-        object? obj = SelectedObject;
-
-        if (obj == null)
-        {
-            UpdateVisibility();
-            return;
-        }
-
-        Type type = obj.GetType();
-        PropertyInfo[] properties = type.GetProperties(BindingFlags.Public | BindingFlags.Instance);
-
-        foreach (PropertyInfo pi in properties)
-        {
-            if (!pi.CanRead || pi.GetIndexParameters().Length > 0)
-                continue;
-
-            try
-            {
-                object? val = pi.GetValue(obj);
-                bool isCollection = val is IEnumerable && val is not string;
-                IReadOnlyList<object> collectionItems = Array.Empty<object>();
-
-                if (isCollection && val is IEnumerable enumerable)
-                {
-                    collectionItems = enumerable.Cast<object?>()
-                        .Where(item => item != null)
-                        .Cast<object>()
-                        .ToArray();
-                }
-
-                string strVal = val switch
-                {
-                    null => "null",
-                    bool b => b ? "True" : "False",
-                    _ when isCollection => $"{collectionItems.Count} items",
-                    _ => val.ToString() ?? string.Empty
-                };
-
-                string desc = pi.GetCustomAttribute<DescriptionAttribute>()?.Description ?? pi.Name;
-                string category = pi.GetCustomAttribute<CategoryAttribute>()?.Category ?? "General";
-
-                _properties.Add(new PropertyItemRow
-                {
-                    Name = pi.Name,
-                    Value = strVal,
-                    Description = desc,
-                    Category = category,
-                    IsCollection = isCollection,
-                    CollectionItems = collectionItems
-                });
-            }
-            catch
-            {
-            }
-        }
+        foreach (PropertyItemRow row in ObjectPropertyInspector.Inspect(SelectedObject))
+            _properties.Add(row);
 
         UpdateVisibility();
     }
@@ -123,6 +65,9 @@ public partial class PropertyGridControl : UserControl
         if (sender is not Button { DataContext: PropertyItemRow row } || row.CollectionItems.Count == 0)
             return;
 
+        double itemPadV = UiTokens.GetDouble(UiTokens.UiGap2xs, 2);
+        double itemPadH = UiTokens.GetDouble(UiTokens.UiGapSm, 6);
+
         ListBox entriesList = new()
         {
             ItemsSource = row.CollectionItems,
@@ -130,101 +75,52 @@ public partial class PropertyGridControl : UserControl
             ItemTemplate = new FuncDataTemplate<object>((item, _) =>
                 new TextBlock
                 {
-                    Text = FormatCollectionEntry(item),
+                    Text = ObjectPropertyInspector.FormatCollectionEntry(item),
                     VerticalAlignment = VerticalAlignment.Center,
-                    Margin = new Thickness(6, 3)
+                    Margin = new Thickness(itemPadH, itemPadV)
                 })
         };
 
-        PropertyGridControl selectedItemProperties = new();
-        selectedItemProperties.SelectedObject = entriesList.SelectedItem;
+        PropertyGridControl selectedItemProperties = new()
+        {
+            SelectedObject = entriesList.SelectedItem
+        };
         entriesList.SelectionChanged += (_, _) =>
             selectedItemProperties.SelectedObject = entriesList.SelectedItem;
 
         Grid content = new()
         {
-            RowDefinitions = new RowDefinitions("*,Auto"),
-            ColumnDefinitions = new ColumnDefinitions("*,5,*"),
-            Margin = new Thickness(10)
+            ColumnDefinitions = new ColumnDefinitions("*,5,*")
         };
 
-        Grid.SetRow(entriesList, 0);
         Grid.SetColumn(entriesList, 0);
-        Grid.SetRow(selectedItemProperties, 0);
-        Grid.SetColumn(selectedItemProperties, 2);
-
         GridSplitter splitter = new()
         {
             Width = 5,
             HorizontalAlignment = HorizontalAlignment.Stretch,
             VerticalAlignment = VerticalAlignment.Stretch
         };
-        Grid.SetRow(splitter, 0);
         Grid.SetColumn(splitter, 1);
-
-        Button closeButton = new()
-        {
-            Content = "Close",
-            HorizontalAlignment = HorizontalAlignment.Right,
-            Margin = new Thickness(0, 10, 0, 0)
-        };
-        Grid.SetRow(closeButton, 1);
-        Grid.SetColumn(closeButton, 0);
-        Grid.SetColumnSpan(closeButton, 3);
-
-        Window editor = new()
-        {
-            Title = $"{row.Name} - Collection Viewer",
-            Width = 700,
-            Height = 500,
-            Content = content,
-            WindowStartupLocation = WindowStartupLocation.CenterOwner
-        };
+        Grid.SetColumn(selectedItemProperties, 2);
 
         content.Children.Add(entriesList);
         content.Children.Add(splitter);
         content.Children.Add(selectedItemProperties);
-        content.Children.Add(closeButton);
 
-        closeButton.Click += (_, _) => editor.Close();
-        editor.KeyDown += (_, args) =>
+        ModalDialogWindow dialog = new($"{row.Name} - Collection Viewer", 700)
         {
-            if (args.Key == Key.Escape)
-                editor.Close();
+            SizeToContent = SizeToContent.Manual,
+            Height = 500,
+            CanResize = true
         };
+        dialog.SetBody(content);
+        dialog.AddButton("Close", () => dialog.Close(), isPrimary: true, isDefault: true, isCancel: true);
 
-        Window? owner = TopLevel.GetTopLevel(this) as Window;
-        if (owner != null)
-            editor.Show(owner);
+        WindowPlacementHelper.CenterOnActiveScreen(dialog);
+        if (TopLevel.GetTopLevel(this) is Window owner)
+            _ = dialog.ShowDialog(owner);
         else
-            editor.Show();
-    }
-
-    private static string FormatCollectionEntry(object? item)
-    {
-        if (item == null)
-            return "(null)";
-
-        try
-        {
-            Type itemType = item.GetType();
-            PropertyInfo? nameProperty = itemType.GetProperty("Name", BindingFlags.Public | BindingFlags.Instance);
-            PropertyInfo? idProperty = itemType.GetProperty("ID", BindingFlags.Public | BindingFlags.Instance);
-
-            string name = nameProperty?.GetValue(item)?.ToString()
-                ?? item.ToString()
-                ?? itemType.Name;
-            string? id = idProperty?.GetValue(item)?.ToString();
-            PropertyInfo? quantityProperty = itemType.GetProperty("Quantity", BindingFlags.Public | BindingFlags.Instance);
-            string? quantity = quantityProperty?.GetValue(item)?.ToString();
-
-            string displayName = !string.IsNullOrWhiteSpace(quantity) ? $"{name} x{quantity}" : name;
-            return !string.IsNullOrWhiteSpace(id) ? $"[{id}] {displayName}" : displayName;
-        }
-        catch
-        {
-            return item.ToString() ?? item.GetType().Name;
-        }
+            dialog.Show();
     }
 
     private void UpdateVisibility()

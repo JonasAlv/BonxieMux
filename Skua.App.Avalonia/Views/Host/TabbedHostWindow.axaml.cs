@@ -10,6 +10,7 @@ using CommunityToolkit.Mvvm.DependencyInjection;
 using CommunityToolkit.Mvvm.Messaging;
 using Skua.Shared.Avalonia.Controls.Icons;
 using Skua.App.Avalonia.Services;
+using Skua.App.Avalonia.Services.Host;
 using Skua.Backend.Army;
 using Skua.Backend.Ipc;
 using Skua.Core.Interfaces;
@@ -37,6 +38,8 @@ namespace Skua.App.Avalonia.Views;
 
 public partial class TabbedHostWindow : Window
 {
+    private readonly SleepInhibitorService _sleepInhibitor = new();
+
     private IntPtr SendChildMessage(TabInfo info, uint msg, IntPtr wParam, IntPtr lParam)
     {
         if (msg == (uint)SkuaIpcMessages.CheckLogin)
@@ -97,8 +100,6 @@ public partial class TabbedHostWindow : Window
     private int _childOffsetY = 0;
     private int _childWidth = 0;
     private int _childHeight = 0;
-    private int _lastFastX = -99999;
-    private int _lastFastY = -99999;
     private bool _isDraggingWindow = false;
 
     private struct GridTile
@@ -230,6 +231,10 @@ public partial class TabbedHostWindow : Window
                     if (info.ChildHwnd != IntPtr.Zero)
                         r.PostChildBusMessage(info.ChildHwnd, optMsg);
             }
+            else if (m.Key == "PreventSystemSleep" && m.Value is bool preventSleep)
+            {
+                r._sleepInhibitor.SetEnabled(preventSleep);
+            }
         });
 
         StartPipeServer();
@@ -261,6 +266,8 @@ public partial class TabbedHostWindow : Window
 
         _gridLayout = NormalGridLayout(Ioc.Default.GetService<ISettingsService>()?.Get("BonxieMuxGridLayout", "auto"));
         LoadGameSizeSetting(Ioc.Default.GetService<ISettingsService>()?.Get("BonxieMuxGameSize", "stretch"));
+        _sleepInhibitor.SetEnabled(Ioc.Default.GetService<ISettingsService>()?.Get("PreventSystemSleep", true) ?? true);
+        WireHostStatusBar();
         UpdateStatusBar();
         GridViewBorder.PointerEntered += GridViewBorder_PointerEntered;
         GridViewBorder.PointerExited += GridViewBorder_PointerExited;
@@ -319,23 +326,35 @@ public partial class TabbedHostWindow : Window
             Topmost = true;
             IsHitTestVisible = false;
 
+            double padMd = UiTokens.GetDouble(UiTokens.UiGapMd, 8);
+            double padBase = UiTokens.GetDouble(UiTokens.UiGapBase, 10);
+            double cardRadius = UiTokens.GetDouble(UiTokens.UiRadiusCard, 6);
+
             _titleText = new TextBlock
             {
                 FontWeight = FontWeight.SemiBold,
                 VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(8, 0, 8, 0),
+                Margin = new Thickness(padMd, 0, padMd, 0),
                 TextTrimming = TextTrimming.CharacterEllipsis
             };
-            Skua.Shared.Avalonia.Theming.UiTokens.Bind(_titleText, TextBlock.ForegroundProperty, Skua.Shared.Avalonia.Theming.UiTokens.SkuaTextBrush);
-            Skua.Shared.Avalonia.Theming.UiTokens.Bind(_titleText, TextBlock.FontSizeProperty, Skua.Shared.Avalonia.Theming.UiTokens.UiFontBody);
+            UiTokens.Bind(_titleText, TextBlock.ForegroundProperty, UiTokens.SkuaTextBrush);
+            UiTokens.Bind(_titleText, TextBlock.FontSizeProperty, UiTokens.UiFontBody);
 
             var titleRow = new StackPanel
             {
                 Orientation = Orientation.Horizontal,
                 VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(10, 0, 10, 0),
+                Margin = new Thickness(padBase, 0, padBase, 0),
                 Children = { _titleText }
             };
+
+            var ghostIcon = new Codicon
+            {
+                Kind = CodiconKind.OpenInWindow
+            };
+            UiTokens.Bind(ghostIcon, Codicon.WidthProperty, UiTokens.UiIconLg);
+            UiTokens.Bind(ghostIcon, Codicon.HeightProperty, UiTokens.UiIconLg);
+            UiTokens.Bind(ghostIcon, Codicon.ForegroundProperty, UiTokens.SkuaAccentBrush);
 
             _bodyArea = new Border
             {
@@ -344,28 +363,22 @@ public partial class TabbedHostWindow : Window
                 {
                     Stretch = Stretch.Uniform,
                     Opacity = 0.3,
-                    Child = new Codicon
-                    {
-                        Kind = CodiconKind.OpenInWindow,
-                        Width = 96,
-                        Height = 96,
-                        [!Codicon.ForegroundProperty] = new global::Avalonia.Markup.Xaml.MarkupExtensions.DynamicResourceExtension(Skua.Shared.Avalonia.Theming.UiTokens.SkuaAccentBrush)
-                    }
+                    Child = ghostIcon
                 }
             };
 
             _titleBorder = new Border
             {
-                CornerRadius = new CornerRadius(6, 6, 0, 0),
+                CornerRadius = new CornerRadius(cardRadius, cardRadius, 0, 0),
                 Child = titleRow
             };
-            Skua.Shared.Avalonia.Theming.UiTokens.Bind(_titleBorder, Border.BackgroundProperty, Skua.Shared.Avalonia.Theming.UiTokens.SkuaSurfaceBrush);
+            UiTokens.Bind(_titleBorder, Border.BackgroundProperty, UiTokens.SkuaSurfaceBrush);
 
             _rootBorder = new Border
             {
                 Child = new Grid
                 {
-                    RowDefinitions = new RowDefinitions("32,*"),
+                    RowDefinitions = new RowDefinitions($"{UiTokens.GetDouble(UiTokens.UiControlHeight, 32)},*"),
                     Children =
                     {
                         _titleBorder,
@@ -536,17 +549,15 @@ public partial class TabbedHostWindow : Window
 
             if (isOutsideTabStrip)
             {
-                var (gx, gy) = GetGlobalPointerPosition();
-                int targetX = gx >= 0 ? gx - 200 : (int)(this.Position.X + currentPoint.X - 200);
-                int targetY = gy >= 0 ? gy - 16 : (int)(this.Position.Y + currentPoint.Y - 16);
+                int targetX = (int)(this.Position.X + currentPoint.X - 200);
+                int targetY = (int)(this.Position.Y + currentPoint.Y - 16);
 
                 ShowGhostPreview(GetTabTitle(_draggedTab), targetX, targetY, asWindow: true);
             }
             else
             {
-                var (gx, gy) = GetGlobalPointerPosition();
-                int tabGhostX = gx >= 0 ? gx - 40 : (int)(this.Position.X + currentPoint.X - 40);
-                int tabGhostY = gy >= 0 ? gy - 17 : (int)(this.Position.Y + currentPoint.Y - 17);
+                int tabGhostX = (int)(this.Position.X + currentPoint.X - 40);
+                int tabGhostY = (int)(this.Position.Y + currentPoint.Y - 17);
 
                 ShowGhostPreview(GetTabTitle(_draggedTab), tabGhostX, tabGhostY, asWindow: false);
 
@@ -629,9 +640,8 @@ public partial class TabbedHostWindow : Window
 
             if (isOutsideTabStrip)
             {
-                var (gx, gy) = GetGlobalPointerPosition();
-                int targetX = gx >= 0 ? gx - 200 : (int)(this.Position.X + releasePoint.X - 200);
-                int targetY = gy >= 0 ? gy - 16 : (int)(this.Position.Y + releasePoint.Y - 16);
+                int targetX = (int)(this.Position.X + releasePoint.X - 200);
+                int targetY = (int)(this.Position.Y + releasePoint.Y - 16);
                 DetachTab(tabToProcess, new PixelPoint(targetX, targetY));
             }
             ev.Handled = true;
@@ -915,8 +925,8 @@ public partial class TabbedHostWindow : Window
         MainTitleBar.IsVisible = !on;
         ActivityBarBorder.IsVisible = !on;
         TabBarBorder.IsVisible = !on;
-        if (HostStatusBarBorder != null)
-            HostStatusBarBorder.IsVisible = !on;
+        if (HostStatusBar != null)
+            HostStatusBar.IsVisible = !on;
         if (!on)
         {
             MainTitleBar.InvalidateMeasure();
@@ -1026,6 +1036,7 @@ public partial class TabbedHostWindow : Window
     private void OnWindowClosing(object? sender, WindowClosingEventArgs e)
     {
         _isClosing = true;
+        _sleepInhibitor.Dispose();
         App.DisposeTrayIcon();
         try { _ipcServer?.Dispose(); } catch { }
         try { _ghostWindow?.Close(); _ghostWindow = null; } catch { }

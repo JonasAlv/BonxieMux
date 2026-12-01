@@ -172,8 +172,7 @@ public partial class ScriptSchedulerViewModel : BotControlViewModelBase, IScript
             return;
         }
 
-        if (ScriptQueue.Contains(item))
-            ScriptQueue.Remove(item);
+        ScriptQueue.Remove(item);
     }
 
     [RelayCommand]

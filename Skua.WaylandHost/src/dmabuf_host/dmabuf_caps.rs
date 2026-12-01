@@ -113,7 +113,7 @@ fn probe_host_dmabuf_caps() -> DmabufCaps {
                     let mut file = std::fs::File::from(fd);
                     let mut buf = vec![0u8; size as usize];
                     if file.read_exact(&mut buf).is_ok() {
-                        for chunk in buf.chunks_exact(16) {
+                        for chunk in buf.as_chunks::<16>().0 {
                             let fmt = u32::from_ne_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
                             let modifier = u64::from_ne_bytes([
                                 chunk[8], chunk[9], chunk[10], chunk[11], chunk[12], chunk[13],

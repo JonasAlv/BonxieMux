@@ -256,7 +256,7 @@ internal static class SwfSourceIndexer
             Match classMatch = ClassNameRegex.Match(source);
             string name = classMatch.Success ? classMatch.Groups[1].Value : Path.GetFileNameWithoutExtension(filePath);
             string category = ClassifySource(relativePath, source);
-            int functionCount = FunctionRegex.Matches(source).Count;
+            int functionCount = FunctionRegex.Count(source);
             string[] matchingSignals = new[] { "achievement", "badge", "quest", "shop", "drop", "mapitem", "reward", "requirement" }
                 .Where(signal => source.Contains(signal, StringComparison.OrdinalIgnoreCase))
                 .ToArray();

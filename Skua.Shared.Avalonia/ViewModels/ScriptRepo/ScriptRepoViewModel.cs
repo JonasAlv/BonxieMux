@@ -29,7 +29,8 @@ public partial class ScriptRepoViewModel : BotControlViewModelBase
         ISettingsService settingsService,
         IFileDialogService fileDialogService,
         IDialogService dialogService,
-        IScriptManager? scriptManager = null)
+        IScriptManager? scriptManager = null,
+        IMessenger? messenger = null)
         : base("Search Scripts", 969, 500)
     {
         _getScriptsService = getScripts;
@@ -37,18 +38,37 @@ public partial class ScriptRepoViewModel : BotControlViewModelBase
         _fileDialogService = fileDialogService;
         _dialogService = dialogService;
         _scriptManager = scriptManager;
+        _messenger = messenger ?? StrongReferenceMessenger.Default;
         _catalogIndex = new ScriptCatalogIndex(settingsService, customScripts);
         OpenScriptFolderCommand = new RelayCommand(_processService.OpenVSC);
     }
 
+    private readonly IMessenger _messenger;
     private bool _isLoadingInitial;
-    private readonly SemaphoreSlim _refreshSemaphore = new(1, 1);
+    private bool _refreshRunning;
+    private bool _refreshDirty;
+    private int _busyOperations;
+
+    private void EnterBusy()
+    {
+        if (Interlocked.Increment(ref _busyOperations) == 1)
+            IsBusy = true;
+    }
+
+    private void ExitBusy()
+    {
+        if (Interlocked.Decrement(ref _busyOperations) <= 0)
+        {
+            Volatile.Write(ref _busyOperations, 0);
+            IsBusy = false;
+        }
+    }
 
     protected override void OnActivated()
     {
         _getScriptsService.PropertyChanged += GetScriptsService_PropertyChanged;
-        if (!StrongReferenceMessenger.Default.IsRegistered<ScriptStartedMessage, int>(this, (int)MessageChannels.ScriptStatus))
-            StrongReferenceMessenger.Default.Register<ScriptRepoViewModel, ScriptStartedMessage, int>(this, (int)MessageChannels.ScriptStatus, (r, _) => r.OnScriptStarted());
+        if (!_messenger.IsRegistered<ScriptStartedMessage, int>(this, (int)MessageChannels.ScriptStatus))
+            _messenger.Register<ScriptRepoViewModel, ScriptStartedMessage, int>(this, (int)MessageChannels.ScriptStatus, (r, _) => r.OnScriptStarted());
 
         if (IsBusy || IsAnyTaskRunning())
             return;
@@ -68,7 +88,7 @@ public partial class ScriptRepoViewModel : BotControlViewModelBase
         if (_isLoadingInitial) return;
         _isLoadingInitial = true;
         IsLoadingScripts = true;
-        IsBusy = true;
+        EnterBusy();
         try
         {
             Progress<string> progress = new(ProgressHandler);
@@ -77,7 +97,7 @@ public partial class ScriptRepoViewModel : BotControlViewModelBase
         catch { }
         finally
         {
-            IsBusy = false;
+            ExitBusy();
             _isLoadingInitial = false;
         }
         await RefreshScriptsList();
@@ -86,7 +106,7 @@ public partial class ScriptRepoViewModel : BotControlViewModelBase
     protected override void OnDeactivated()
     {
         _getScriptsService.PropertyChanged -= GetScriptsService_PropertyChanged;
-        StrongReferenceMessenger.Default.Unregister<ScriptStartedMessage, int>(this, (int)MessageChannels.ScriptStatus);
+        _messenger.Unregister<ScriptStartedMessage, int>(this, (int)MessageChannels.ScriptStatus);
     }
 
     private void GetScriptsService_PropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
@@ -214,27 +234,35 @@ public partial class ScriptRepoViewModel : BotControlViewModelBase
     
     partial void OnSearchTextChanged(string value)
     {
-        _searchCts?.Cancel();
-        _searchCts?.Dispose();
-        _searchCts = new CancellationTokenSource();
-        CancellationToken token = _searchCts.Token;
+        CancellationTokenSource nextCts = new();
+        CancellationTokenSource? previous = Interlocked.Exchange(ref _searchCts, nextCts);
+        try { previous?.Cancel(); } catch { }
+        try { previous?.Dispose(); } catch { }
+        CancellationToken token = nextCts.Token;
 
         _ = Task.Run(async () =>
         {
-            await Task.Delay(100, token);
-            if (token.IsCancellationRequested) return;
-
-            List<ScriptInfoViewModel> matches = FindMatches(value, SearchScope);
-
-            if (token.IsCancellationRequested) return;
-
-            await global::Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
+            try
             {
-                FilteredScripts.ReplaceRange(matches);
-                if (SelectedItem != null && !matches.Contains(SelectedItem))
-                    SelectedItem = null;
-            });
-        }, token);
+                await Task.Delay(100, token);
+                if (token.IsCancellationRequested) return;
+
+                List<ScriptInfoViewModel> matches = FindMatches(value, SearchScope);
+                if (token.IsCancellationRequested) return;
+
+                await global::Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
+                {
+                    if (!token.IsCancellationRequested)
+                    {
+                        FilteredScripts.ReplaceRange(matches);
+                        if (SelectedItem != null && !matches.Contains(SelectedItem))
+                            SelectedItem = null;
+                    }
+                });
+            }
+            catch (OperationCanceledException) { }
+            catch (ObjectDisposedException) { }
+        });
     }
 
     partial void OnSortByChanged(string value)
@@ -325,7 +353,7 @@ public partial class ScriptRepoViewModel : BotControlViewModelBase
             FilterBy = "Local";
             await RefreshScriptsList();
 
-            StrongReferenceMessenger.Default.Send<LoadScriptMessage, int>(new(path), (int)MessageChannels.ScriptStatus);
+            _messenger.Send<LoadScriptMessage, int>(new(path), (int)MessageChannels.ScriptStatus);
         }
     }
 
@@ -342,7 +370,7 @@ public partial class ScriptRepoViewModel : BotControlViewModelBase
     [RelayCommand]
     private async Task RefreshScripts(CancellationToken token)
     {
-        IsBusy = true;
+        EnterBusy();
         try
         {
             await Task.Run(async () =>
@@ -361,7 +389,7 @@ public partial class ScriptRepoViewModel : BotControlViewModelBase
         }
         finally
         {
-            IsBusy = false;
+            ExitBusy();
         }
         await RefreshScriptsList();
     }
@@ -388,7 +416,7 @@ public partial class ScriptRepoViewModel : BotControlViewModelBase
         _updateDatesCts = CancellationTokenSource.CreateLinkedTokenSource(token);
         var linkedToken = _updateDatesCts.Token;
 
-        IsBusy = true;
+        EnterBusy();
         try
         {
             Progress<string> progress = new(s => ProgressReportMessage = s);
@@ -409,43 +437,50 @@ public partial class ScriptRepoViewModel : BotControlViewModelBase
         {
             _updateDatesCts?.Dispose();
             _updateDatesCts = null;
-            IsBusy = false;
+            ExitBusy();
         }
         await RefreshScriptsList();
     }
 
     private async Task RefreshScriptsList()
     {
-        if (!await _refreshSemaphore.WaitAsync(0))
+        if (_refreshRunning)
+        {
+            _refreshDirty = true;
             return;
+        }
 
+        _refreshRunning = true;
         IsLoadingScripts = true;
         try
         {
-            string filterBy = FilterBy;
-            bool sortByDate = IsSortedByDate;
-            string sortBy = SortBy;
-            bool sortDescending = SortDescending;
+            do
+            {
+                _refreshDirty = false;
+                string filterBy = FilterBy;
+                bool sortByDate = IsSortedByDate;
+                string sortBy = SortBy;
+                bool sortDescending = SortDescending;
 
-            List<ScriptInfoViewModel> scriptViewModels = await Task.Run(() =>
-                _catalogIndex.BuildCatalog(_getScriptsService?.Scripts, filterBy, sortByDate, sortDescending));
+                List<ScriptInfoViewModel> scriptViewModels = await Task.Run(() =>
+                    _catalogIndex.BuildCatalog(_getScriptsService?.Scripts, filterBy, sortByDate, sortDescending));
 
-            if (sortBy != SortBy || sortDescending != SortDescending)
-                scriptViewModels.Sort(CurrentSortOrder());
+                if (sortBy != SortBy || sortDescending != SortDescending)
+                    scriptViewModels.Sort(CurrentSortOrder());
 
-            _scripts.ReplaceRange(scriptViewModels);
+                _scripts.ReplaceRange(scriptViewModels);
 
-            ApplySearchFilter();
-            OnPropertyChanged(nameof(Scripts));
-            OnPropertyChanged(nameof(ScriptQuantity));
-            OnPropertyChanged(nameof(PinnedQuantity));
-            if (_updateDatesCts == null || _updateDatesCts.IsCancellationRequested)
-                IsBusy = false;
+                ApplySearchFilter();
+                OnPropertyChanged(nameof(Scripts));
+                OnPropertyChanged(nameof(ScriptQuantity));
+                OnPropertyChanged(nameof(PinnedQuantity));
+            }
+            while (_refreshDirty);
         }
         finally
         {
+            _refreshRunning = false;
             IsLoadingScripts = _isLoadingInitial;
-            _refreshSemaphore.Release();
         }
 
         await UpdateCountsAsync();
@@ -569,7 +604,7 @@ public partial class ScriptRepoViewModel : BotControlViewModelBase
         if (target is null)
             return;
 
-        IsBusy = true;
+        EnterBusy();
         try
         {
             ProgressReportMessage = $"Downloading {target.FileName}...";
@@ -588,7 +623,7 @@ public partial class ScriptRepoViewModel : BotControlViewModelBase
         }
         finally
         {
-            IsBusy = false;
+            ExitBusy();
         }
         OnPropertyChanged(nameof(ScriptQuantity));
         await UpdateCountsAsync();
@@ -597,7 +632,7 @@ public partial class ScriptRepoViewModel : BotControlViewModelBase
     [RelayCommand]
     private async Task UpdateAll(CancellationToken token)
     {
-        IsBusy = true;
+        EnterBusy();
         try
         {
             IProgress<string> progress = new Progress<string>(ProgressHandler);
@@ -618,7 +653,7 @@ public partial class ScriptRepoViewModel : BotControlViewModelBase
         }
         finally
         {
-            IsBusy = false;
+            ExitBusy();
         }
         await RefreshScriptsList();
     }
@@ -626,7 +661,7 @@ public partial class ScriptRepoViewModel : BotControlViewModelBase
     [RelayCommand]
     private async Task DownloadAll(CancellationToken token)
     {
-        IsBusy = true;
+        EnterBusy();
         try
         {
             IProgress<string> progress = new Progress<string>(ProgressHandler);
@@ -647,7 +682,7 @@ public partial class ScriptRepoViewModel : BotControlViewModelBase
         }
         finally
         {
-            IsBusy = false;
+            ExitBusy();
         }
         await RefreshScriptsList();
     }

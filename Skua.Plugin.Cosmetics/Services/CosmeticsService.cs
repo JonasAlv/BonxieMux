@@ -339,9 +339,8 @@ public class CosmeticsService : IDisposable
     public void ToggleFavorite(CosmeticItem item)
     {
         string key = GetItemKey(item.ID, item.Path);
-        if (_favoriteKeys.Contains(key))
+        if (_favoriteKeys.Remove(key))
         {
-            _favoriteKeys.Remove(key);
             item.IsFavorite = false;
             FavoriteItems.RemoveAll(x => GetItemKey(x.ID, x.Path) == key);
         }
@@ -377,9 +376,8 @@ public class CosmeticsService : IDisposable
 
     public void RemoveSavedSet(CosmeticSet set)
     {
-        if (SavedSets.Contains(set))
+        if (SavedSets.Remove(set))
         {
-            SavedSets.Remove(set);
             SaveSets();
             SetsUpdated?.Invoke();
         }

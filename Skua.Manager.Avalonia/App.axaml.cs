@@ -23,6 +23,8 @@ namespace Skua.Manager.Avalonia;
 
 public partial class App : Application
 {
+    private ServiceProvider? _serviceProvider;
+
     public override void Initialize()
     {
         AvaloniaXamlLoader.Load(this);
@@ -51,17 +53,18 @@ public partial class App : Application
         services.AddSingleton<IFileDialogService, Skua.Shared.Avalonia.Services.FileDialogService>();
         services.AddSingleton<IWindowService, Skua.Shared.Avalonia.Services.WindowServiceBase>();
         services.AddSingleton<IClientFilesService, ClientFilesService>();
-        services.AddSingleton<IThemeService, Skua.Shared.Avalonia.Services.AvaloniaThemeService>();
+        services.AddSingleton<IThemeService>(s => new AvaloniaThemeService(s.GetRequiredService<ISettingsService>(), Skua.Core.Models.AppRole.Manager));
         services.AddSkuaManagerViewModels();
 
-        Ioc.Default.ConfigureServices(services.BuildServiceProvider());
-        Ioc.Default.GetRequiredService<IDiagnosticsService>().Start();
-        Ioc.Default.GetRequiredService<ISettingsService>().SetApplicationVersion();
+        _serviceProvider = services.BuildServiceProvider();
+        Ioc.Default.ConfigureServices(_serviceProvider);
+        _serviceProvider.GetRequiredService<IDiagnosticsService>().Start();
+        _serviceProvider.GetRequiredService<ISettingsService>().SetApplicationVersion();
         ColorSpectrumFix.Initialize();
-        IThemeService themeService = Ioc.Default.GetRequiredService<IThemeService>();
+        IThemeService themeService = _serviceProvider.GetRequiredService<IThemeService>();
         ThemeResourceApplicator.AttachThemeService(this, themeService);
 
-        IClientFilesService clientFiles = Ioc.Default.GetRequiredService<IClientFilesService>();
+        IClientFilesService clientFiles = _serviceProvider.GetRequiredService<IClientFilesService>();
         clientFiles.CreateDirectories();
         clientFiles.CreateFiles();
 
@@ -75,17 +78,17 @@ public partial class App : Application
         {
             try
             {
-                IGetScriptsService? getScripts = Ioc.Default.GetService<IGetScriptsService>();
+                IGetScriptsService? getScripts = _serviceProvider?.GetService<IGetScriptsService>();
                 if (getScripts is null)
                     return;
 
                 await getScripts.RefreshScriptsAsync(null, default);
 
-                ISettingsService settings = Ioc.Default.GetRequiredService<ISettingsService>();
+                ISettingsService settings = _serviceProvider!.GetRequiredService<ISettingsService>();
                 if (settings.Get<bool>("CheckBotScriptsUpdates") && settings.Get<bool>("AutoUpdateBotScripts")
                     && (getScripts.Missing > 0 || getScripts.Outdated > 0))
                 {
-                    await ScriptStartupUpdater.DownloadMissingAndOutdatedAsync(getScripts, Ioc.Default.GetRequiredService<IDialogService>());
+                    await ScriptStartupUpdater.DownloadMissingAndOutdatedAsync(getScripts, _serviceProvider!.GetRequiredService<IDialogService>());
                 }
             }
             catch { }
@@ -102,29 +105,38 @@ public partial class App : Application
 
     private void OnStartup(object? sender, ControlledApplicationLifetimeStartupEventArgs e)
     {
-        var mainWindow = new Views.MainWindow();
+        if (_serviceProvider is null)
+            return;
+
+        var mainWindow = _serviceProvider.GetRequiredService<Views.MainWindow>();
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
             desktop.MainWindow = mainWindow;
         mainWindow.Show();
 
-        AppUpdaterViewModel appUpdater = Ioc.Default.GetRequiredService<AppUpdaterViewModel>();
-        if (Ioc.Default.GetRequiredService<ISettingsService>().Get("CheckClientUpdates", true))
+        AppUpdaterViewModel appUpdater = _serviceProvider.GetRequiredService<AppUpdaterViewModel>();
+        ISettingsService settings = _serviceProvider.GetRequiredService<ISettingsService>();
+        if (settings.Get("CheckClientUpdates", true))
             _ = appUpdater.CheckForUpdateAsync();
 
-        if (Ioc.Default.GetRequiredService<ISettingsService>().Get("SchedulerAutoStart", true))
-            Ioc.Default.GetService<Services.ISchedulerService>()?.Start();
+        if (settings.Get("SchedulerAutoStart", true))
+            _serviceProvider.GetService<Services.ISchedulerService>()?.Start();
     }
 
     private async void OnDesktopExit(object? sender, ControlledApplicationLifetimeExitEventArgs e)
     {
         try
         {
-            if (Ioc.Default.GetService<IThemeService>() is AvaloniaThemeService ats)
+            if (_serviceProvider?.GetService<IThemeService>() is AvaloniaThemeService ats)
                 ats.FlushPendingSave();
         }
         catch { }
 
-        await Ioc.Default.GetRequiredService<IDiagnosticsService>().DisposeAsync();
+        if (_serviceProvider != null)
+        {
+            await _serviceProvider.GetRequiredService<IDiagnosticsService>().DisposeAsync();
+            await _serviceProvider.DisposeAsync();
+            _serviceProvider = null;
+        }
     }
 
     private void TrayShowManager_Click(object? sender, EventArgs e)
@@ -139,8 +151,9 @@ public partial class App : Application
 
     private void TrayLaunchClient_Click(object? sender, EventArgs e)
     {
-        LauncherViewModel launcher = Ioc.Default.GetRequiredService<LauncherViewModel>();
-        _ = launcher.LaunchSkua();
+        LauncherViewModel? launcher = _serviceProvider?.GetService<LauncherViewModel>();
+        if (launcher != null)
+            _ = launcher.LaunchSkua();
     }
 
     private void TrayUpdateScripts_Click(object? sender, EventArgs e)

@@ -301,6 +301,50 @@ def main() -> int:
         parity_issues.append(f"UiTokens.cs has extra key '{k}' not in Tokens.axaml/Colors.axaml")
     results.append(("UiTokens.cs 1:1 parity with Tokens.axaml + Colors.axaml", parity_issues))
 
+    # 19. No Application.Current in ViewModels
+    vm_app_current: list[str] = []
+    for p, text in cs_cache.items():
+        r = rel(p)
+        if not r.startswith(ui_prefixes) or "/ViewModels/" not in r:
+            continue
+        for i, line in enumerate(text.splitlines(), 1):
+            if "Application.Current" in line:
+                vm_app_current.append(f"{r}:{i}: Application.Current in ViewModel (inject a service)")
+    results.append(("No Application.Current in ViewModels", vm_app_current))
+
+    # 20. No Assembly.GetEntryAssembly() process-name heuristics in Avalonia UI projects
+    entry_asm: list[str] = []
+    for p, text in cs_cache.items():
+        r = rel(p)
+        if not r.startswith(ui_prefixes):
+            continue
+        for i, line in enumerate(text.splitlines(), 1):
+            if "GetEntryAssembly(" in line:
+                entry_asm.append(f"{r}:{i}: Assembly.GetEntryAssembly() heuristic (pass AppRole via DI)")
+    results.append(("No Assembly.GetEntryAssembly() heuristics in UI projects", entry_asm))
+
+    # 21. No Ioc.Default service locator in Shared/Manager Services or ViewModels
+    ioc_allowlist = {
+        "Skua.Shared.Avalonia/Services/WindowServiceBase.cs",
+        "Skua.Manager.Avalonia/ViewModels/AccountManagerViewModel.cs",
+    }
+    ioc_leaks: list[str] = []
+    for p, text in cs_cache.items():
+        r = rel(p)
+        if not (r.startswith("Skua.Shared.Avalonia/") or r.startswith("Skua.Manager.Avalonia/")):
+            continue
+        if "/Services/" not in r and "/ViewModels/" not in r:
+            continue
+        if r in ioc_allowlist:
+            continue
+        for i, line in enumerate(text.splitlines(), 1):
+            stripped = line.lstrip()
+            if stripped.startswith("//"):
+                continue
+            if "Ioc.Default" in line:
+                ioc_leaks.append(f"{r}:{i}: Ioc.Default in Service/ViewModel (use constructor injection)")
+    results.append(("No Ioc.Default in Shared/Manager Services or ViewModels", ioc_leaks))
+
     total_violations = 0
     for name, issues in results:
         status = "PASS" if not issues else f"FAIL ({len(issues)})"

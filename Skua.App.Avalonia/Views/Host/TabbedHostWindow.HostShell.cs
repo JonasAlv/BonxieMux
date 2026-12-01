@@ -9,6 +9,7 @@ using Avalonia.Media;
 using Avalonia.Threading;
 using Skua.Shared.Avalonia.Controls.Icons;
 using Newtonsoft.Json.Linq;
+using Skua.App.Avalonia.Services.Host;
 using Skua.Backend.Ipc;
 using Skua.Shared.Avalonia.Controls.Shell;
 using Skua.Shared.Avalonia.Services;
@@ -75,28 +76,10 @@ public partial class TabbedHostWindow : Window
 
     private void OnHostKeyDown(object? sender, KeyEventArgs e)
     {
-        if (e.Key == Key.Escape)
-        {
-            if (_mainQuickBar.AutoToggle?.IsChecked == true)
-            {
-                _mainQuickBar.AutoToggle.IsChecked = false;
-                e.Handled = true;
-                return;
-            }
-            if (_mainQuickBar.JumpToggle?.IsChecked == true)
-            {
-                _mainQuickBar.JumpToggle.IsChecked = false;
-                e.Handled = true;
-                return;
-            }
-            if (AccountLaunchToggle?.IsChecked == true)
-            {
-                AccountLaunchToggle.IsChecked = false;
-                e.Handled = true;
-                return;
-            }
-        }
-        if (FocusManager?.GetFocusedElement() is TextBox)
+        if (GameInputForwarder.TryDismissPopupOnEscape(e, _mainQuickBar.AutoToggle, _mainQuickBar.JumpToggle, AccountLaunchToggle))
+            return;
+
+        if (GameInputForwarder.IsTextBoxFocused(FocusManager))
             return;
 
         if (e.KeyModifiers == KeyModifiers.Control)
@@ -137,7 +120,7 @@ public partial class TabbedHostWindow : Window
 
         if (e.Key == Key.Escape && (_gameOnly || WindowState == WindowState.FullScreen))
             return;
-        MainWindow.ForwardKeyEvent(true, e);
+        GameInputForwarder.ForwardKeyEvent(true, e);
     }
 
     private void OpenHostCommandPalette()
@@ -164,9 +147,9 @@ public partial class TabbedHostWindow : Window
 
     private void OnHostKeyUp(object? sender, KeyEventArgs e)
     {
-        if (FocusManager?.GetFocusedElement() is TextBox)
+        if (GameInputForwarder.IsTextBoxFocused(FocusManager))
             return;
-        MainWindow.ForwardKeyEvent(false, e);
+        GameInputForwarder.ForwardKeyEvent(false, e);
     }
 
     #region Platform Window Operations
@@ -235,10 +218,10 @@ public partial class TabbedHostWindow : Window
         var icon = new Codicon
         {
             Kind = CodiconKind.EyeClosed,
-            Width = 36,
-            Height = 36,
             HorizontalAlignment = HorizontalAlignment.Center
         };
+        UiTokens.Bind(icon, Codicon.WidthProperty, UiTokens.UiActivityBarWidth);
+        UiTokens.Bind(icon, Codicon.HeightProperty, UiTokens.UiActivityBarWidth);
         UiTokens.Bind(icon, Codicon.ForegroundProperty, UiTokens.SkuaMutedTextBrush);
 
         var title = new TextBlock
@@ -408,7 +391,7 @@ public partial class TabbedHostWindow : Window
         }
 
         TabInfo? info = _tabs.Values.FirstOrDefault(t => t.ChildHwnd == childHwnd);
-        int childPid = info?.Process?.Id ?? (int)childHwnd;
+        int childPid = info?.Process?.Id ?? childHwnd.ToInt32();
         bool showDetachedChar = Skua.Core.Services.StreamerModePolicy.GetEffectiveSetting(
             Ioc.Default.GetService<ISettingsService>(),
             Ioc.Default.GetService<IScriptOption>(),
@@ -554,7 +537,7 @@ public partial class TabbedHostWindow : Window
             StretchGame = _stretchGame
         };
 
-        Border statusBar = BuildDetachedStatusBar(det);
+        HostStatusBarControl statusBar = CreateDetachedStatusBar(det);
         Grid.SetRow(statusBar, 2);
         layout.Children.Add(statusBar);
         _detachedTabs[childHwnd] = det;
@@ -577,20 +560,11 @@ public partial class TabbedHostWindow : Window
         };
         detachedWindow.AddHandler(InputElement.KeyDownEvent, (_, e) =>
         {
+            if (GameInputForwarder.TryDismissPopupOnEscape(e, detachedQuickBar.AutoToggle, detachedQuickBar.JumpToggle))
+                return;
+
             if (e.Key == Key.Escape)
             {
-                if (detachedQuickBar.AutoToggle?.IsChecked == true)
-                {
-                    detachedQuickBar.AutoToggle.IsChecked = false;
-                    e.Handled = true;
-                    return;
-                }
-                if (detachedQuickBar.JumpToggle?.IsChecked == true)
-                {
-                    detachedQuickBar.JumpToggle.IsChecked = false;
-                    e.Handled = true;
-                    return;
-                }
                 if (det.GameOnly)
                 {
                     det.ToggleGameOnly();
@@ -604,7 +578,7 @@ public partial class TabbedHostWindow : Window
                     return;
                 }
             }
-            if (detachedWindow.FocusManager?.GetFocusedElement() is TextBox)
+            if (GameInputForwarder.IsTextBoxFocused(detachedWindow.FocusManager))
                 return;
 
             if (e.Key == Key.F11)
@@ -618,14 +592,14 @@ public partial class TabbedHostWindow : Window
             }
 
             HotKeys.ActiveChildHwnd = childHwnd;
-            MainWindow.ForwardKeyEvent(true, e);
+            GameInputForwarder.ForwardKeyEvent(true, e);
         }, RoutingStrategies.Tunnel);
         detachedWindow.AddHandler(InputElement.KeyUpEvent, (_, e) =>
         {
-            if (detachedWindow.FocusManager?.GetFocusedElement() is TextBox)
+            if (GameInputForwarder.IsTextBoxFocused(detachedWindow.FocusManager))
                 return;
             HotKeys.ActiveChildHwnd = childHwnd;
-            MainWindow.ForwardKeyEvent(false, e);
+            GameInputForwarder.ForwardKeyEvent(false, e);
         }, RoutingStrategies.Tunnel);
 
         detachedWindow.Closing += (_, e) =>
@@ -701,11 +675,6 @@ public partial class TabbedHostWindow : Window
     {
         if (_detachedTabs.TryGetValue(childHwnd, out DetachedTabWindow? detached))
             detached.Raise();
-    }
-
-    public static (int rootX, int rootY) GetGlobalPointerPosition()
-    {
-        return (-1, -1);
     }
 
     private void PlatformMoveResizeChild(IntPtr childHwnd, int x, int y, int width, int height, bool focus = false)

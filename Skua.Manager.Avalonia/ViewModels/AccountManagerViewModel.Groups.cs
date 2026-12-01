@@ -97,11 +97,8 @@ public sealed partial class AccountManagerViewModel
 
     private void _RemoveAccountFromGroup(IGroupItemViewModel group, IAccountItemViewModel account)
     {
-        if (group.Accounts.Contains(account))
-        {
-            group.Accounts.Remove(account);
+        if (group.Accounts.Remove(account))
             _SaveGroups();
-        }
     }
 
     private void _ReplaceAccountInGroup(IGroupItemViewModel group, IAccountItemViewModel currentAccount, IAccountItemViewModel replacementAccount)

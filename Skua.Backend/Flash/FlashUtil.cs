@@ -84,9 +84,11 @@ public class FlashUtil : IFlashUtil, IRestartableGamePlayer
     }
 
     [DllImport("libc", SetLastError = true)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
     private static extern uint geteuid();
 
     [DllImport("libc", SetLastError = true)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
     private static extern int getsockopt(int sockfd, int level, int optname, out LinuxUcred optval, ref uint optlen);
 
     public FlashUtil(IMessenger messenger, Lazy<IScriptManager> manager, ILogService? logger = null)

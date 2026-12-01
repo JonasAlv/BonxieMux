@@ -458,22 +458,7 @@ public partial class TabbedHostWindow
             return;
 
         if (_childWidth <= 1 || _childHeight <= 1)
-        {
             DoReposition();
-            return;
-        }
-
-        if (newPos.X == _lastFastX && newPos.Y == _lastFastY)
-            return;
-
-        _lastFastX = newPos.X;
-        _lastFastY = newPos.Y;
-
-        FastReposition(newPos);
-    }
-
-    private void FastReposition(PixelPoint newPos)
-    {
     }
 
     private void ScheduleReposition()
@@ -559,8 +544,6 @@ public partial class TabbedHostWindow
             _childOffsetY = y - Position.Y;
             _childWidth = w;
             _childHeight = h;
-            _lastFastX = Position.X;
-            _lastFastY = Position.Y;
 
             var activeWindows = InstancesTabControl.Items.OfType<TabItem>()
                 .Where(t => _tabs.ContainsKey(t))

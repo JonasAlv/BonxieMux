@@ -704,10 +704,13 @@ impl Dispatch<WlDataDevice, ()> for DmabufState {
                 return;
             };
             let mut fds = [-1i32; 2];
+            // SAFETY: fds points to a valid 2-element i32 array for pipe2.
             if unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC) } != 0 {
                 return;
             }
+            // SAFETY: pipe2 succeeded and returned two valid, owned file descriptors.
             let read_fd = unsafe { OwnedFd::from_raw_fd(fds[0]) };
+            // SAFETY: pipe2 succeeded and returned two valid, owned file descriptors.
             let write_fd = unsafe { OwnedFd::from_raw_fd(fds[1]) };
             src.send(mime, write_fd.as_fd());
             drop(write_fd);

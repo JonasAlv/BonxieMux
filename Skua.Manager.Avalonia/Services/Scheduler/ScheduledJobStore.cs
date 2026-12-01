@@ -99,12 +99,15 @@ public sealed class ScheduledJobStore
                 Id = item.Id,
                 Name = !string.IsNullOrWhiteSpace(item.Name) ? item.Name : Path.GetFileNameWithoutExtension(item.Path),
                 ScriptPath = item.Path,
-                Storage = $"Queue_{Path.GetFileNameWithoutExtension(item.Path)}_{item.Id}"
+                Storage = GetStepStorageName(item.Path, item.Id)
             }).ToList();
         }
 
         return new List<ScheduleScriptStep>();
     }
+
+    public static string GetStepStorageName(string scriptPath, Guid id)
+        => $"Queue_{Path.GetFileNameWithoutExtension(scriptPath)}_{id}";
 
     public async Task<(string Path, bool IsTemp)> PreparePlaylistFileAsync(ScheduledJob job, CancellationToken token)
     {

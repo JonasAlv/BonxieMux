@@ -1,7 +1,6 @@
 using Skua.Core.Models;
 using System;
 using System.IO;
-using System.Reflection;
 using System.Text.Json;
 
 namespace Skua.Shared.Avalonia.Services.Theming;
@@ -33,9 +32,9 @@ public sealed class ThemeStateStore
     private static readonly JsonSerializerOptions s_jsonOptions = new() { WriteIndented = true };
     private readonly string _filePath;
 
-    public ThemeStateStore(string? filePath = null)
+    public ThemeStateStore(AppRole role = AppRole.Client, string? filePath = null)
     {
-        _filePath = string.IsNullOrEmpty(filePath) ? ResolveDefaultFilePath() : filePath;
+        _filePath = string.IsNullOrEmpty(filePath) ? ResolveDefaultFilePath(role) : filePath;
     }
 
     public bool Exists => File.Exists(_filePath);
@@ -71,10 +70,9 @@ public sealed class ThemeStateStore
         catch { }
     }
 
-    private static string ResolveDefaultFilePath()
+    private static string ResolveDefaultFilePath(AppRole role)
     {
-        bool isManager = Assembly.GetEntryAssembly()?.GetName().Name?.Contains("Manager", StringComparison.OrdinalIgnoreCase) ?? false;
-        return isManager
+        return role == AppRole.Manager
             ? Path.Combine(ClientFileSources.ManagerDIR, "manager-theme.json")
             : Path.Combine(ClientFileSources.SkuaDIR, "app-theme.json");
     }

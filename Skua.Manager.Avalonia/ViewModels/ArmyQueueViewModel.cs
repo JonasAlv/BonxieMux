@@ -26,6 +26,7 @@ public partial class ArmyQueueViewModel : ObservableRecipient
     private readonly ISettingsService _settingsService;
     private readonly IDialogService _dialogService;
     private readonly IFileDialogService _fileService;
+    private readonly IProcessService? _processService;
     private readonly IScriptConfigLauncher _scriptConfigLauncher;
     private readonly IArmyQueueStore _armyQueueStore;
     private readonly IArmyQueueRunner _armyQueueRunner;
@@ -44,12 +45,14 @@ public partial class ArmyQueueViewModel : ObservableRecipient
         IFileDialogService fileService,
         IScriptConfigLauncher scriptConfigLauncher,
         IArmyQueueStore armyQueueStore,
-        IArmyQueueRunner armyQueueRunner)
+        IArmyQueueRunner armyQueueRunner,
+        IProcessService? processService = null)
     {
         _accountManager = accountManager;
         _settingsService = settingsService;
         _dialogService = dialogService;
         _fileService = fileService;
+        _processService = processService;
         _scriptConfigLauncher = scriptConfigLauncher;
         _armyQueueStore = armyQueueStore;
         _armyQueueRunner = armyQueueRunner;
@@ -263,7 +266,7 @@ public partial class ArmyQueueViewModel : ObservableRecipient
     [RelayCommand]
     public void AddStep()
     {
-        ArmyQueueStepViewModel step = new($"Squad {Steps.Count + 1}");
+        ArmyQueueStepViewModel step = new(_fileService, _processService, $"Squad {Steps.Count + 1}");
         AttachStepEvents(step);
         Steps.Add(step);
         SelectedStep = step;
@@ -420,7 +423,7 @@ public partial class ArmyQueueViewModel : ObservableRecipient
         {
             if (!SelectedStep.Members.Any(m => m.Username.Equals(item.Username, StringComparison.OrdinalIgnoreCase)))
             {
-                var newMember = new ArmyQueueMemberViewModel(item.Username, item.DisplayName);
+                var newMember = new ArmyQueueMemberViewModel(item.Username, item.DisplayName, _fileService, _processService);
                 newMember.PropertyChanged += OnMemberPropertyChanged;
                 SelectedStep.Members.Add(newMember);
             }
@@ -467,10 +470,10 @@ public partial class ArmyQueueViewModel : ObservableRecipient
         SelectGroupDialogViewModel dialog = new(_accountManager.Groups);
         if (_dialogService.ShowDialog(dialog, "Import Group as Squad") == true && dialog.SelectedGroup != null)
         {
-            ArmyQueueStepViewModel step = new(dialog.SelectedGroup.Name);
+            ArmyQueueStepViewModel step = new(_fileService, _processService, dialog.SelectedGroup.Name);
             foreach (IAccountItemViewModel acc in dialog.SelectedGroup.Accounts)
             {
-                step.Members.Add(new ArmyQueueMemberViewModel(acc.Username, acc.DisplayOrUsername));
+                step.Members.Add(new ArmyQueueMemberViewModel(acc.Username, acc.DisplayOrUsername, _fileService, _processService));
             }
             AttachStepEvents(step);
             Steps.Add(step);
@@ -591,12 +594,12 @@ public partial class ArmyQueueViewModel : ObservableRecipient
         Steps.Clear();
         foreach (ArmyQueueStep s in config.Steps)
         {
-            ArmyQueueStepViewModel stepVm = new(s.Name)
+            ArmyQueueStepViewModel stepVm = new(_fileService, _processService, s.Name)
             {
                 StepScriptPath = s.StepScriptPath
             };
             foreach (ArmyQueueAccount a in s.Accounts)
-                stepVm.Members.Add(new ArmyQueueMemberViewModel(a.Username, a.DisplayName, a.ScriptPath));
+                stepVm.Members.Add(new ArmyQueueMemberViewModel(a.Username, a.DisplayName, _fileService, _processService, a.ScriptPath));
             AttachStepEvents(stepVm);
             Steps.Add(stepVm);
         }
@@ -677,7 +680,7 @@ public partial class ArmyQueueViewModel : ObservableRecipient
 
     private void AddDefaultStep()
     {
-        ArmyQueueStepViewModel step1 = new("Squad 1");
+        ArmyQueueStepViewModel step1 = new(_fileService, _processService, "Squad 1");
         AttachStepEvents(step1);
         Steps.Add(step1);
         SelectedStep = step1;

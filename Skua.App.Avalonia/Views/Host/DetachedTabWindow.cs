@@ -25,25 +25,7 @@ internal sealed class DetachedTabWindow
     public required Border HeadlessOverlay { get; init; }
     public required TabbedHostWindow.QuickBarControls QuickBar { get; init; }
 
-    public Border? StatusBarBorder { get; set; }
-    public Codicon? ButlerIcon { get; set; }
-    public TextBlock? ButlerText { get; set; }
-    public Button? ButlerButton { get; set; }
-    public Codicon? WatchdogIcon { get; set; }
-    public TextBlock? WatchdogText { get; set; }
-    public Button? WatchdogButton { get; set; }
-    public Codicon? LocationIcon { get; set; }
-    public TextBlock? LocationText { get; set; }
-    public Button? LocationButton { get; set; }
-    public Codicon? ScriptIcon { get; set; }
-    public TextBlock? ScriptText { get; set; }
-    public Button? ScriptButton { get; set; }
-    public Button? AutoButton { get; set; }
-    public Codicon? HeadlessIcon { get; set; }
-    public TextBlock? HeadlessText { get; set; }
-    public Button? HeadlessButton { get; set; }
-    public TextBlock? GameSizeText { get; set; }
-    public Button? GameSizeButton { get; set; }
+    public HostStatusBarControl? StatusBar { get; set; }
     public bool StretchGame { get; set; } = true;
 
     private readonly FullscreenStateMachine _fullscreen = new();
@@ -81,8 +63,8 @@ internal sealed class DetachedTabWindow
     {
         Layout.RowDefinitions = on ? new RowDefinitions("0,*,0") : new RowDefinitions("Auto,*,Auto");
         TitleBar.IsVisible = !on;
-        if (StatusBarBorder != null)
-            StatusBarBorder.IsVisible = !on;
+        if (StatusBar != null)
+            StatusBar.IsVisible = !on;
         ApplyViewportSizing();
         if (!on)
         {

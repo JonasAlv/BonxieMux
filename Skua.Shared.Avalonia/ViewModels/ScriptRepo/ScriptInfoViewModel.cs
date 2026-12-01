@@ -16,10 +16,18 @@ namespace Skua.Shared.Avalonia.ViewModels.ScriptRepo;
 
 public partial class ScriptInfoViewModel : ObservableObject
 {
-    public ScriptInfoViewModel(ScriptInfo info, string? localFileOverride = null, bool isCustom = false, bool? isDownloaded = null, int? localSize = null, bool isPinned = false)
+    public ScriptInfoViewModel(
+        ScriptInfo info,
+        string? localFileOverride = null,
+        bool isCustom = false,
+        bool? isDownloaded = null,
+        int? localSize = null,
+        bool isPinned = false,
+        IMessenger? messenger = null)
     {
         Info = info;
         _localFileOverride = localFileOverride;
+        _messenger = messenger ?? StrongReferenceMessenger.Default;
         IsCustom = isCustom;
         _downloaded = isDownloaded ?? info.CachedDownloaded ?? DownloadedFileExists;
         _localSize = localSize ?? info.CachedLocalSize ?? (Downloaded ? (int)new FileInfo(LocalFile).Length : 0);
@@ -30,6 +38,7 @@ public partial class ScriptInfoViewModel : ObservableObject
 
     public ScriptInfo Info { get; }
     private readonly string? _localFileOverride;
+    private readonly IMessenger _messenger;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(Outdated), nameof(StatusText), nameof(StatusColor))]
@@ -140,7 +149,7 @@ public partial class ScriptInfoViewModel : ObservableObject
         if (selectedScript is null || !selectedScript.Downloaded)
             return;
 
-        StrongReferenceMessenger.Default.Send<LoadScriptMessage, int>(new(selectedScript.LocalFile), (int)MessageChannels.ScriptStatus);
+        _messenger.Send<LoadScriptMessage, int>(new(selectedScript.LocalFile), (int)MessageChannels.ScriptStatus);
     }
 
     [RelayCommand]
@@ -149,7 +158,7 @@ public partial class ScriptInfoViewModel : ObservableObject
         if (selectedScript is null || !selectedScript.Downloaded)
             return;
 
-        StrongReferenceMessenger.Default.Send<QueueScriptMessage, int>(new(selectedScript.LocalFile), (int)MessageChannels.ScriptStatus);
+        _messenger.Send<QueueScriptMessage, int>(new(selectedScript.LocalFile), (int)MessageChannels.ScriptStatus);
     }
 
     [RelayCommand]
@@ -158,7 +167,7 @@ public partial class ScriptInfoViewModel : ObservableObject
         if (selectedScript is null || !selectedScript.Downloaded)
             return;
 
-        StrongReferenceMessenger.Default.Send<StartScriptMessage, int>(new(selectedScript.LocalFile), (int)MessageChannels.ScriptStatus);
+        _messenger.Send<StartScriptMessage, int>(new(selectedScript.LocalFile), (int)MessageChannels.ScriptStatus);
     }
 
     public override string ToString()

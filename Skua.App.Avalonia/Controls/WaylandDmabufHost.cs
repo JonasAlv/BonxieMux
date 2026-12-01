@@ -289,7 +289,7 @@ internal sealed class DmabufSkiaRenderer
                         && cached.Width == fw
                         && cached.Height == fh)
                     {
-                        BonxieWaylandNative.RebindDmabufTexture(cached.GlTex, cached.EglImage);
+                        _ = BonxieWaylandNative.RebindDmabufTexture(cached.GlTex, cached.EglImage);
                         grContext.ResetContext(GRGlBackendState.TextureBinding);
                         _activeEntry = cached;
                         Volatile.Write(ref _lastSeq, (long)seq);

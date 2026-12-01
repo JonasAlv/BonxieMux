@@ -11,14 +11,8 @@ public class SelectedAccountsContextMenu : ContextMenu
     {
         MenuItem startSelected = CreateBoundMenuItem("Start Selected", "StartAccountsCommand");
         MenuItem startWithScript = CreateBoundMenuItem("Start Selected With Script", "StartSelectedAccountsWithScriptCommand");
-        MenuItem addTags = CreateClickMenuItem("Add Tags to Selected", (_, _) =>
-        {
-            FindOwner()?.AddTagsToSelectedAction();
-        });
-        MenuItem addToGroup = CreateClickMenuItem("Add Selected to Group", (_, _) =>
-        {
-            FindOwner()?.AddSelectedToGroupAction();
-        });
+        MenuItem addTags = CreateBoundMenuItem("Add Tags to Selected", "AddTagsToSelectedPromptCommand");
+        MenuItem addToGroup = CreateBoundMenuItem("Add Selected to Group", "AddSelectedToGroupPromptCommand");
         MenuItem selectAll = CreateBoundMenuItem("Select All", "SelectAllCommand");
         MenuItem deselectAll = CreateBoundMenuItem("Deselect All", "DeselectAllCommand");
 
@@ -34,33 +28,10 @@ public class SelectedAccountsContextMenu : ContextMenu
         Items.Add(CreateBoundMenuItem("Remove Selected", "RemoveAccountsCommand"));
     }
 
-    private AccountManagerUserControl? FindOwner()
-    {
-        if (PlacementTarget is not Control current)
-            return null;
-
-        while (current is not null)
-        {
-            if (current is AccountManagerUserControl owner)
-                return owner;
-
-            current = current.Parent as Control;
-        }
-
-        return null;
-    }
-
     private static MenuItem CreateBoundMenuItem(string header, string commandPath)
     {
         MenuItem item = new() { Header = header };
         item.Bind(MenuItem.CommandProperty, new Binding(commandPath));
-        return item;
-    }
-
-    private static MenuItem CreateClickMenuItem(string header, EventHandler<RoutedEventArgs> clickHandler)
-    {
-        MenuItem item = new() { Header = header };
-        item.Click += clickHandler;
         return item;
     }
 }

@@ -5,6 +5,7 @@ using Skua.Core.Models;
 using Skua.Core.Models.Items;
 using Skua.Shared.Avalonia.ViewModels.Dialogs;
 using System;
+using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Linq;
 using System.Threading.Tasks;
@@ -17,6 +18,8 @@ public partial class LoadoutsViewModel : BotControlViewModelBase
     private readonly IDialogService _dialogService;
     private readonly IDispatcherService _dispatcherService;
     private readonly IScriptPlayer _player;
+    private readonly Func<string?, IReadOnlyList<string>> _getConnectedAccounts;
+    private readonly Action _onLoadoutsChanged;
     private bool _switchingProfile;
 
     [ObservableProperty]
@@ -25,43 +28,57 @@ public partial class LoadoutsViewModel : BotControlViewModelBase
     [ObservableProperty]
     private LoadoutProfile? _selectedLoadout;
 
+    [ObservableProperty]
+    private string _selectedLoadoutName = string.Empty;
+
     public ObservableCollection<string> Profiles { get; } = new();
 
     [ObservableProperty]
     private string? _selectedProfile;
 
-    public LoadoutsViewModel(ILoadoutService loadoutService, IDialogService dialogService, IDispatcherService dispatcherService, IScriptPlayer player)
+    public LoadoutsViewModel(
+        ILoadoutService loadoutService,
+        IDialogService dialogService,
+        IDispatcherService dispatcherService,
+        IScriptPlayer player,
+        Func<string?, IReadOnlyList<string>>? getConnectedAccounts = null)
         : base("Loadouts Manager", 600, 500)
     {
         _loadoutService = loadoutService;
         _dialogService = dialogService;
         _dispatcherService = dispatcherService;
         _player = player;
-
-        _loadoutService.LoadoutsChanged += () =>
-        {
-            _dispatcherService.Invoke(() =>
-            {
-                Loadouts.Clear();
-                foreach (var l in _loadoutService.Loadouts)
-                {
-                    Loadouts.Add(l);
-                }
-            });
-        };
+        _getConnectedAccounts = getConnectedAccounts ?? (self => ConnectedAccounts.Get(self));
+        _onLoadoutsChanged = OnLoadoutsChanged;
 
         Loadouts = new ObservableCollection<LoadoutProfile>(_loadoutService.Loadouts);
     }
 
     protected override void OnActivated()
     {
+        _loadoutService.LoadoutsChanged -= _onLoadoutsChanged;
+        _loadoutService.LoadoutsChanged += _onLoadoutsChanged;
         SetProfileSilently(_player.Username);
         base.OnActivated();
     }
 
-    public bool IsOwnProfile => string.IsNullOrEmpty(_loadoutService.Profile);
+    protected override void OnDeactivated()
+    {
+        _loadoutService.LoadoutsChanged -= _onLoadoutsChanged;
+        base.OnDeactivated();
+    }
 
-    private string Account => _loadoutService.Profile ?? _player.Username;
+    private void OnLoadoutsChanged()
+    {
+        _dispatcherService.Invoke(() =>
+        {
+            Loadouts.Clear();
+            foreach (LoadoutProfile l in _loadoutService.Loadouts)
+                Loadouts.Add(l);
+        });
+    }
+
+    public bool IsOwnProfile => string.IsNullOrEmpty(_loadoutService.Profile);
 
     public void RefreshProfiles() => SetProfileSilently(SelectedProfile);
 
@@ -71,7 +88,7 @@ public partial class LoadoutsViewModel : BotControlViewModelBase
         try
         {
             Profiles.Clear();
-            foreach (string name in ConnectedAccounts.Get(_player.Username))
+            foreach (string name in _getConnectedAccounts(_player.Username))
                 Profiles.Add(name);
             SelectedProfile = Profiles.FirstOrDefault(p => p.Equals(selected, StringComparison.OrdinalIgnoreCase)) ?? Profiles.FirstOrDefault();
         }
@@ -96,27 +113,27 @@ public partial class LoadoutsViewModel : BotControlViewModelBase
         OnPropertyChanged(nameof(IsOwnProfile));
     }
 
-    [RelayCommand]
-    private void Refresh()
+    private bool EnsureLoggedIn(string actionDescription)
     {
-        _loadoutService.Refresh();
+        if (_loadoutService.IsLoggedIn)
+            return true;
+
+        _dialogService.ShowMessageBox($"You must be logged in to {actionDescription}.", "Action Failed");
+        return false;
     }
+
+    [RelayCommand]
+    private void Refresh() => _loadoutService.Refresh();
 
     [RelayCommand]
     private async Task EquipLoadoutAsync()
     {
-        if (!_loadoutService.IsLoggedIn)
-        {
-            _dialogService.ShowMessageBox("You must be logged in to equip loadouts.", "Action Failed");
-            return;
-        }
-
-        if (SelectedLoadout == null)
+        if (!EnsureLoggedIn("equip loadouts") || SelectedLoadout is null)
             return;
 
-        var missingItems = await _loadoutService.EquipLoadoutAsync(SelectedLoadout);
+        List<string> missingItems = await _loadoutService.EquipLoadoutAsync(SelectedLoadout);
 
-        if (missingItems != null && missingItems.Count > 0)
+        if (missingItems is { Count: > 0 })
         {
             string missingList = string.Join("\n• ", missingItems);
             _dialogService.ShowMessageBox($"Loadout '{SelectedLoadout.Name}' was partially equipped.\nThe following items were missing or failed to equip:\n• {missingList}", "Equip Incomplete");
@@ -130,19 +147,15 @@ public partial class LoadoutsViewModel : BotControlViewModelBase
     [RelayCommand]
     private void SaveCurrent()
     {
-        if (!_loadoutService.IsLoggedIn)
-        {
-            _dialogService.ShowMessageBox("You must be logged in to save loadouts.", "Action Failed");
+        if (!EnsureLoggedIn("save loadouts"))
             return;
-        }
 
         InputDialogViewModel dialog = new("Save Loadout", "Enter Loadout Name:", false);
         if (_dialogService.ShowDialog(dialog) != true || string.IsNullOrWhiteSpace(dialog.DialogTextInput))
             return;
 
         string name = dialog.DialogTextInput.Trim();
-
-        var profile = _loadoutService.CreateFromCurrentEquipped(name);
+        LoadoutProfile profile = _loadoutService.CreateFromCurrentEquipped(name);
 
         if (!_loadoutService.SaveLoadout(profile))
         {
@@ -156,10 +169,8 @@ public partial class LoadoutsViewModel : BotControlViewModelBase
     private void ReloadAndSelect(string name)
     {
         Loadouts.Clear();
-        foreach (var l in _loadoutService.Loadouts)
-        {
+        foreach (LoadoutProfile l in _loadoutService.Loadouts)
             Loadouts.Add(l);
-        }
 
         SelectedLoadout = Loadouts.FirstOrDefault(l => l.Name == name);
     }
@@ -167,13 +178,10 @@ public partial class LoadoutsViewModel : BotControlViewModelBase
     [RelayCommand]
     private void DeleteLoadout()
     {
-        if (!_loadoutService.IsLoggedIn)
-        {
-            _dialogService.ShowMessageBox("You must be logged in to delete loadouts.", "Action Failed");
+        if (!EnsureLoggedIn("delete loadouts"))
             return;
-        }
 
-        if (SelectedLoadout == null || SelectedLoadout.Name == "Currently Equipped")
+        if (SelectedLoadout is null || SelectedLoadout.Name == "Currently Equipped")
             return;
 
         if (_dialogService.ShowMessageBox($"Are you sure you want to delete the '{SelectedLoadout.Name}' loadout?", "Confirm Deletion", true) != true)
@@ -186,46 +194,50 @@ public partial class LoadoutsViewModel : BotControlViewModelBase
 
     partial void OnSelectedLoadoutChanged(LoadoutProfile? value)
     {
-        OnPropertyChanged(nameof(SelectedLoadoutName));
+        SelectedLoadoutName = value?.Name ?? string.Empty;
     }
 
-    public string SelectedLoadoutName
+    [RelayCommand]
+    private void RenameLoadout()
     {
-        get => SelectedLoadout?.Name ?? string.Empty;
-        set
+        if (!EnsureLoggedIn("rename loadouts"))
+            return;
+
+        string newName = SelectedLoadoutName.Trim();
+        if (SelectedLoadout is null ||
+            string.IsNullOrWhiteSpace(newName) ||
+            SelectedLoadout.Name == "Currently Equipped" ||
+            string.Equals(SelectedLoadout.Name, newName, StringComparison.Ordinal))
         {
-            if (SelectedLoadout != null && SelectedLoadout.Name != value && SelectedLoadout.Name != "Currently Equipped")
-            {
-                if (_dialogService.ShowMessageBox($"Are you sure you want to rename '{SelectedLoadout.Name}' to '{value}'?", "Confirm Rename", true) != true)
-                {
-                    OnPropertyChanged(nameof(SelectedLoadoutName));
-                    return;
-                }
-
-                SelectedLoadout.Name = value;
-                if (!_loadoutService.SaveLoadout(SelectedLoadout))
-                {
-                    _dialogService.ShowMessageBox("You must be logged in to rename loadouts.", "Rename Failed");
-                    return;
-                }
-
-                OnPropertyChanged();
-            }
+            SelectedLoadoutName = SelectedLoadout?.Name ?? string.Empty;
+            return;
         }
+
+        if (_dialogService.ShowMessageBox($"Are you sure you want to rename '{SelectedLoadout.Name}' to '{newName}'?", "Confirm Rename", true) != true)
+        {
+            SelectedLoadoutName = SelectedLoadout.Name;
+            return;
+        }
+
+        SelectedLoadout.Name = newName;
+        if (!_loadoutService.SaveLoadout(SelectedLoadout))
+        {
+            _dialogService.ShowMessageBox("You must be logged in to rename loadouts.", "Rename Failed");
+            return;
+        }
+
+        SelectedLoadoutName = newName;
     }
 
     [RelayCommand]
     private void ShowCurrent()
     {
-        if (!_loadoutService.IsLoggedIn)
-        {
-            _dialogService.ShowMessageBox("You must be logged in to view your currently equipped items.", "Action Failed");
+        if (!EnsureLoggedIn("view your currently equipped items"))
             return;
-        }
 
-        var current = _loadoutService.CreateFromCurrentEquipped("Currently Equipped");
-        var existing = Loadouts.FirstOrDefault(l => l.Name == "Currently Equipped");
-        if (existing != null)
+        LoadoutProfile current = _loadoutService.CreateFromCurrentEquipped("Currently Equipped");
+        LoadoutProfile? existing = Loadouts.FirstOrDefault(l => l.Name == "Currently Equipped");
+        if (existing is not null)
             Loadouts.Remove(existing);
 
         Loadouts.Insert(0, current);

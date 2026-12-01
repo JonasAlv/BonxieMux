@@ -3,6 +3,7 @@ using System.Collections.ObjectModel;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using Avalonia.Media;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Skua.Core.Interfaces;
@@ -10,6 +11,7 @@ using Skua.Core.Models;
 using Skua.Manager.Avalonia.Services;
 using Skua.Manager.Avalonia.Services.Accounts;
 using Skua.Manager.Avalonia.Services.ArmyQueue;
+using Skua.Manager.Avalonia.Services.Scheduler;
 using Skua.Manager.Avalonia.Services.Scripts;
 using Skua.Manager.Avalonia.Services.Servers;
 using Skua.Shared.Avalonia.ViewModels;
@@ -19,33 +21,21 @@ namespace Skua.Manager.Avalonia.ViewModels;
 public partial class SchedulerViewModel : BotControlViewModelBase
 {
     private readonly ISchedulerService _schedulerService;
-    private readonly IAccountStore _accountStore;
-    private readonly IArmyQueueStore _armyQueueStore;
-    private readonly IServerCatalogService _serverCatalog;
-    private readonly IScriptConfigLauncher _scriptConfigLauncher;
     private readonly ISettingsService _settingsService;
     private readonly IDialogService _dialogService;
-    private readonly IFileDialogService _fileDialogService;
+    private readonly Func<ScheduledJob, JobEditorDialogViewModel> _createJobEditor;
 
     public SchedulerViewModel(
         ISchedulerService schedulerService,
-        IAccountStore accountStore,
-        IArmyQueueStore armyQueueStore,
-        IServerCatalogService serverCatalog,
-        IScriptConfigLauncher scriptConfigLauncher,
         ISettingsService settingsService,
         IDialogService dialogService,
-        IFileDialogService fileDialogService)
+        Func<ScheduledJob, JobEditorDialogViewModel> createJobEditor)
         : base("Task Scheduler")
     {
         _schedulerService = schedulerService;
-        _accountStore = accountStore;
-        _armyQueueStore = armyQueueStore;
-        _serverCatalog = serverCatalog;
-        _scriptConfigLauncher = scriptConfigLauncher;
         _settingsService = settingsService;
         _dialogService = dialogService;
-        _fileDialogService = fileDialogService;
+        _createJobEditor = createJobEditor;
 
         _isSchedulerActive = _schedulerService.IsRunning;
         _autoStartWithManager = _settingsService.Get("SchedulerAutoStart", true);
@@ -72,7 +62,7 @@ public partial class SchedulerViewModel : BotControlViewModelBase
     }
 
     public string EngineStatusText => IsSchedulerActive ? "Engine Active" : "Engine Paused";
-    public string EngineStatusBrush => IsSchedulerActive ? "#4CAF50" : "#9E9E9E";
+    public IBrush EngineStatusBrush => ScheduleThemePalette.ResolveJobStatus(IsSchedulerActive ? JobStatusKind.Running : JobStatusKind.Disabled);
 
     [ObservableProperty]
     private bool _autoStartWithManager;
@@ -104,21 +94,13 @@ public partial class SchedulerViewModel : BotControlViewModelBase
             IsEnabled = true
         };
 
-        JobEditorDialogViewModel dialogVm = new(
-            newJob,
-            _accountStore,
-            _armyQueueStore,
-            _serverCatalog,
-            _scriptConfigLauncher,
-            _fileDialogService,
-            _dialogService,
-            _settingsService);
+        JobEditorDialogViewModel dialogVm = _createJobEditor(newJob);
 
         if (_dialogService.ShowDialog(dialogVm, "Add Scheduled Task") == true)
         {
             _schedulerService.AddJob(newJob);
+            ClockFormatIndex = _settingsService.Get("SchedulerUse24HourTime", false) ? 1 : 0;
         }
-        SyncClockFormatFromSettings();
     }
 
     [RelayCommand]
@@ -127,15 +109,7 @@ public partial class SchedulerViewModel : BotControlViewModelBase
         jobVm ??= SelectedJob;
         if (jobVm == null) return;
 
-        JobEditorDialogViewModel dialogVm = new(
-            jobVm.Job,
-            _accountStore,
-            _armyQueueStore,
-            _serverCatalog,
-            _scriptConfigLauncher,
-            _fileDialogService,
-            _dialogService,
-            _settingsService);
+        JobEditorDialogViewModel dialogVm = _createJobEditor(jobVm.Job);
 
         if (_dialogService.ShowDialog(dialogVm, $"Edit Task: {jobVm.Name}") == true)
         {
@@ -145,16 +119,7 @@ public partial class SchedulerViewModel : BotControlViewModelBase
             }
             jobVm.RefreshFromJob();
             _schedulerService.SaveJobs();
-        }
-        SyncClockFormatFromSettings();
-    }
-
-    private void SyncClockFormatFromSettings()
-    {
-        int settingIndex = _settingsService.Get("SchedulerUse24HourTime", false) ? 1 : 0;
-        if (ClockFormatIndex != settingIndex)
-        {
-            ClockFormatIndex = settingIndex;
+            ClockFormatIndex = _settingsService.Get("SchedulerUse24HourTime", false) ? 1 : 0;
         }
     }
 

@@ -93,10 +93,17 @@
 </Button>
       </Grid>
 
-      <TextBox Grid.Row="1"
-               Text="{Binding SelectedLoadoutName, Mode=TwoWay, UpdateSourceTrigger=LostFocus}"
-               PlaceholderText="Select a loadout to inspect"
-               IsEnabled="{Binding SelectedLoadout, Converter={x:Static ObjectConverters.IsNotNull}}" />
+      <Grid Grid.Row="1" ColumnDefinitions="*,Auto" ColumnSpacing="{DynamicResource UiGapSm}">
+        <TextBox Grid.Column="0"
+                 Text="{Binding SelectedLoadoutName, Mode=TwoWay}"
+                 PlaceholderText="Select a loadout to inspect"
+                 IsEnabled="{Binding SelectedLoadout, Converter={x:Static ObjectConverters.IsNotNull}}" />
+        <Button Grid.Column="1" Classes="skua-button" Command="{Binding RenameLoadoutCommand}"
+                IsEnabled="{Binding SelectedLoadout, Converter={x:Static ObjectConverters.IsNotNull}}"
+                ToolTip.Tip="Rename the selected loadout">
+          <TextBlock Text="Rename" VerticalAlignment="Center" />
+        </Button>
+      </Grid>
 
       <Border Grid.Row="2"
               Background="{DynamicResource SkuaSurfaceBrush}"

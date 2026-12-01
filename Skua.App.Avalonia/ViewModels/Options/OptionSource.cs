@@ -95,6 +95,7 @@ public sealed class LocalOptionSource : OptionSource
     {
         if (_options is INotifyPropertyChanged notify)
             notify.PropertyChanged -= Forward;
+        base.Dispose();
     }
 }
 

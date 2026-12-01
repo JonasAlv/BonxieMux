@@ -40,8 +40,19 @@ For any multi-project UI or architecture change, work **bottom-up by dependency 
 
 ```bash
 python3 scripts/lint-ui.py
+cargo clippy --locked --manifest-path Skua.WaylandHost/Cargo.toml --all-targets -- -D warnings
 cargo test --locked --manifest-path Skua.WaylandHost/Cargo.toml
 dotnet build Skua.sln -c Release --no-restore -m:1
 ```
 
-All checks must pass with **0 violations, 0 warnings, and 0 errors**.
+All checks must pass with **0 violations, 0 warnings, and 0 errors** (`TreatWarningsAsErrors` and Roslyn analyzers in `.editorconfig` / `Directory.Build.props`, plus strict Clippy lints in `Skua.WaylandHost/Cargo.toml`, are enforced on every build).
+
+## 5. Linter Authority & Severity Floor
+
+- **Linter Authority (Zero Nitpicks):** `scripts/lint-ui.py`, `cargo clippy`, and Roslyn (`TreatWarningsAsErrors` / `.editorconfig`) are the sole authority for style, formatting, naming, and micro-hygiene. Never report or apply stylistic preferences or "nice-to-haves" that the linters already pass.
+- **Severity Floor:** Only report or apply improvements that meet at least one concrete bar:
+  1. **Bugs, races, or resource leaks** (crashes, data loss, disposal leaks, deadlocks, dropped state).
+  2. **Security, replicability, or `.agent/rules/` violations** (hardcoded paths, fallbacks/shims, project boundary leaks).
+  3. **Measurable performance bottlenecks** (hot-path allocations, hidden-tab CPU/GPU wakeups, redundant I/O).
+  4. **High-leverage structural deepening (`Strong` only)** — collapses significant duplication, breaks up a god-class, or fixes a real untestable seam (never `Speculative` ideas or minor micro-refactors).
+- **Zero-Finding Stop Rule:** If nothing clears the floor, state **"No high-severity findings"** and stop — never invent minor suggestions to fill a list.

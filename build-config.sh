@@ -164,6 +164,13 @@ assemble_payload() {
         return 0
     fi
 
+    echo "--- Running pre-build lint & test gates ---"
+    python3 "$SCRIPT_DIR/scripts/lint-ui.py"
+    if command -v cargo &>/dev/null; then
+        cargo clippy --locked --manifest-path "$SCRIPT_DIR/Skua.WaylandHost/Cargo.toml" --all-targets -- -D warnings
+        cargo test --locked --manifest-path "$SCRIPT_DIR/Skua.WaylandHost/Cargo.toml" --quiet
+    fi
+
     echo "--- Preparing Build directory ($BUILD_DIR) ---"
     mkdir -p "$BUILD_DIR"
     rm -rf "$CURRENT_DIR" "$BUILD_DIR/.publish_app" "$BUILD_DIR/.publish_mgr"

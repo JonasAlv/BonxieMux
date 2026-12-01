@@ -1,8 +1,9 @@
 using CommunityToolkit.Mvvm.Input;
 using Skua.Core.Interfaces;
-using Skua.Shared.Avalonia.Services;
+using Skua.Shared.Avalonia.Services.Theming;
 using System;
 using System.Collections.ObjectModel;
+using System.ComponentModel;
 
 namespace Skua.Shared.Avalonia.ViewModels;
 
@@ -15,30 +16,39 @@ public sealed record InstalledThemeItemViewModel(
 public class ApplicationThemesViewModel : BotControlViewModelBase
 {
     private readonly ISettingsService _settingsService;
+    private readonly IThemePackageStore _packageStore;
+    private readonly IThemePaletteManagement? _paletteManagement;
     private string _managerTitleBarArtworkPath;
     private string _selectedThemeSection = "Themes";
 
-    public ApplicationThemesViewModel(IThemeService themeService, ISettingsService settingsService)
+    public ApplicationThemesViewModel(
+        IThemeService themeService,
+        ISettingsService settingsService,
+        IThemePackageStore? packageStore = null)
         : base("Application Themes", 700, 620)
     {
         ThemeService = themeService;
         _settingsService = settingsService;
+        _packageStore = packageStore ?? new ThemePackageStore();
+        _paletteManagement = themeService as IThemePaletteManagement;
         _managerTitleBarArtworkPath = _settingsService.Get<string>("ManagerTitleBarArtworkPath") ?? string.Empty;
 
-        if (themeService is AvaloniaThemeService ats)
+        if (_paletteManagement is not null)
         {
-            ats.PropertyChanged += (_, e) =>
-            {
-                if (e.PropertyName == nameof(AvaloniaThemeService.IsComfortableDensity))
-                {
-                    OnPropertyChanged(nameof(IsCompactDensity));
-                    OnPropertyChanged(nameof(IsComfortableDensity));
-                }
-            };
+            _paletteManagement.PropertyChanged += OnPaletteManagementPropertyChanged;
         }
 
         UninstallInstalledThemeCommand = new RelayCommand<InstalledThemeItemViewModel?>(UninstallInstalledTheme);
         RefreshInstalledThemes();
+    }
+
+    private void OnPaletteManagementPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(IThemePaletteManagement.IsComfortableDensity))
+        {
+            OnPropertyChanged(nameof(IsCompactDensity));
+            OnPropertyChanged(nameof(IsComfortableDensity));
+        }
     }
 
     public string[] ThemeSections { get; } = ["Themes", "Installed Themes"];
@@ -56,8 +66,7 @@ public class ApplicationThemesViewModel : BotControlViewModelBase
 
             if (IsInstalledSection)
             {
-                if (ThemeService is AvaloniaThemeService avaloniaTheme)
-                    avaloniaTheme.RefreshAvailableThemes();
+                _paletteManagement?.RefreshAvailableThemes();
                 RefreshInstalledThemes();
             }
         }
@@ -75,16 +84,15 @@ public class ApplicationThemesViewModel : BotControlViewModelBase
         if (item is null || item.IsBuiltIn || string.IsNullOrWhiteSpace(item.DirectoryPath))
             return;
 
-        OpenVsxThemeService.UninstallByDirectory(item.DirectoryPath);
-        if (ThemeService is AvaloniaThemeService avaloniaTheme)
-            avaloniaTheme.RefreshAvailableThemes();
+        _packageStore.UninstallPackage(item.DirectoryPath);
+        _paletteManagement?.RefreshAvailableThemes();
         RefreshInstalledThemes();
     }
 
     private void RefreshInstalledThemes()
     {
         InstalledThemes.Clear();
-        foreach (InstalledThemePackage pkg in OpenVsxThemeService.GetInstalledPackages())
+        foreach (InstalledThemePackage pkg in _packageStore.GetInstalledPackages())
             InstalledThemes.Add(new InstalledThemeItemViewModel(pkg.Name, pkg.Subtitle, pkg.DirectoryPath, pkg.IsBuiltIn));
     }
 
@@ -103,7 +111,7 @@ public class ApplicationThemesViewModel : BotControlViewModelBase
 
     public bool IsCompactDensity
     {
-        get => ThemeService is not AvaloniaThemeService avaloniaTheme || !avaloniaTheme.IsComfortableDensity;
+        get => _paletteManagement is null || !_paletteManagement.IsComfortableDensity;
         set
         {
             if (value)
@@ -113,13 +121,13 @@ public class ApplicationThemesViewModel : BotControlViewModelBase
 
     public bool IsComfortableDensity
     {
-        get => ThemeService is AvaloniaThemeService avaloniaTheme && avaloniaTheme.IsComfortableDensity;
+        get => _paletteManagement is not null && _paletteManagement.IsComfortableDensity;
         set
         {
-            if (ThemeService is not AvaloniaThemeService avaloniaTheme || avaloniaTheme.IsComfortableDensity == value)
+            if (_paletteManagement is null || _paletteManagement.IsComfortableDensity == value)
                 return;
 
-            avaloniaTheme.IsComfortableDensity = value;
+            _paletteManagement.IsComfortableDensity = value;
             OnPropertyChanged(nameof(IsCompactDensity));
             OnPropertyChanged(nameof(IsComfortableDensity));
         }

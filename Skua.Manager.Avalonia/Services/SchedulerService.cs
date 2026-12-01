@@ -23,6 +23,7 @@ namespace Skua.Manager.Avalonia.Services;
 public sealed class SchedulerService : ISchedulerService, IDisposable
 {
     private readonly ISettingsService _settingsService;
+    private readonly IClipboardService? _clipboardService;
     private readonly ScheduledJobStore _jobStore;
     private readonly ScheduledJobExecutor _executor;
     private readonly Timer _tickTimer;
@@ -36,9 +37,11 @@ public sealed class SchedulerService : ISchedulerService, IDisposable
     public SchedulerService(
         ISettingsService settingsService,
         ScheduledJobStore jobStore,
-        ScheduledJobExecutor executor)
+        ScheduledJobExecutor executor,
+        IClipboardService? clipboardService = null)
     {
         _settingsService = settingsService;
+        _clipboardService = clipboardService;
         _jobStore = jobStore;
         _executor = executor;
 
@@ -80,7 +83,7 @@ public sealed class SchedulerService : ISchedulerService, IDisposable
     public void AddJob(ScheduledJob job)
     {
         job.NextRunTime = CalculateNextRun(job.Trigger, DateTime.Now);
-        ScheduledJobViewModel vm = new(job, this, _settingsService);
+        ScheduledJobViewModel vm = new(job, this, _settingsService, _clipboardService);
         Dispatcher.UIThread.Post(() =>
         {
             Jobs.Add(vm);
@@ -122,7 +125,7 @@ public sealed class SchedulerService : ISchedulerService, IDisposable
             }
         }
 
-        jobVm.SetStatus("Stopped", "#F44336");
+        jobVm.SetStatus("Stopped", JobStatusKind.Stopped);
         jobVm.AddLog("Job manually stopped by user.");
     }
 
@@ -140,7 +143,7 @@ public sealed class SchedulerService : ISchedulerService, IDisposable
             if (job.IsEnabled && (!job.NextRunTime.HasValue || job.NextRunTime.Value < DateTime.Now))
                 job.NextRunTime = CalculateNextRun(job.Trigger, DateTime.Now);
 
-            Jobs.Add(new ScheduledJobViewModel(job, this, _settingsService));
+            Jobs.Add(new ScheduledJobViewModel(job, this, _settingsService, _clipboardService));
         }
     }
 
@@ -199,7 +202,7 @@ public sealed class SchedulerService : ISchedulerService, IDisposable
 
         try
         {
-            jobVm.SetStatus("Running", "#4CAF50");
+            jobVm.SetStatus("Running", JobStatusKind.Running);
             jobVm.AddLog($"--- Job '{jobVm.Name}' Started {(isManualTrigger ? "(Manual Run)" : "(Scheduled)")} ---");
 
             await _executor.ExecuteAsync(jobVm.Job, observer, token);
@@ -258,6 +261,6 @@ public sealed class SchedulerService : ISchedulerService, IDisposable
     private sealed class JobViewModelObserver(ScheduledJobViewModel vm) : IScheduledJobObserver
     {
         public void OnLog(string message) => vm.AddLog(message);
-        public void OnStatusChanged(string status, string colorHex) => vm.SetStatus(status, colorHex);
+        public void OnStatusChanged(string status, JobStatusKind kind) => vm.SetStatus(status, kind);
     }
 }

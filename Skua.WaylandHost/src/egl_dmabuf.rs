@@ -64,71 +64,59 @@ unsafe fn resolve_gl_proc(get_proc_address: EglGetProcAddressFn, name: &[u8]) ->
 
 fn get_egl_procs() -> Option<&'static EglProcs> {
     EGL_PROCS
-        .get_or_init(|| unsafe {
-            let mut handle = libc::dlopen(
-                b"libEGL.so.1\0".as_ptr().cast::<libc::c_char>(),
-                libc::RTLD_LAZY | libc::RTLD_NOLOAD,
-            );
-            if handle.is_null() {
-                handle = libc::dlopen(
-                    b"libEGL.so.1\0".as_ptr().cast::<libc::c_char>(),
-                    libc::RTLD_LAZY,
-                );
+        .get_or_init(|| {
+            // SAFETY: Loading standard libEGL symbols with valid NUL-terminated names and transmuting non-null function pointers to their C ABI signatures.
+            unsafe {
+                let mut handle = libc::dlopen(c"libEGL.so.1".as_ptr(), libc::RTLD_LAZY | libc::RTLD_NOLOAD);
+                if handle.is_null() {
+                    handle = libc::dlopen(c"libEGL.so.1".as_ptr(), libc::RTLD_LAZY);
+                }
+                if handle.is_null() {
+                    return None;
+                }
+
+                let cur_disp_sym = libc::dlsym(handle, c"eglGetCurrentDisplay".as_ptr());
+                let cur_ctx_sym = libc::dlsym(handle, c"eglGetCurrentContext".as_ptr());
+                let get_proc_sym = libc::dlsym(handle, c"eglGetProcAddress".as_ptr());
+                if cur_disp_sym.is_null() || cur_ctx_sym.is_null() || get_proc_sym.is_null() {
+                    return None;
+                }
+
+                let get_current_display = std::mem::transmute::<*mut libc::c_void, EglGetCurrentDisplayFn>(cur_disp_sym);
+                let get_current_context = std::mem::transmute::<*mut libc::c_void, EglGetCurrentContextFn>(cur_ctx_sym);
+                let get_proc_address = std::mem::transmute::<*mut libc::c_void, EglGetProcAddressFn>(get_proc_sym);
+
+                let create_sym = resolve_gl_proc(get_proc_address, b"eglCreateImageKHR\0");
+                let destroy_sym = resolve_gl_proc(get_proc_address, b"eglDestroyImageKHR\0");
+                let target_sym = resolve_gl_proc(get_proc_address, b"glEGLImageTargetTexture2DOES\0");
+                let gen_tex_sym = resolve_gl_proc(get_proc_address, b"glGenTextures\0");
+                let del_tex_sym = resolve_gl_proc(get_proc_address, b"glDeleteTextures\0");
+                let bind_tex_sym = resolve_gl_proc(get_proc_address, b"glBindTexture\0");
+                let tex_param_sym = resolve_gl_proc(get_proc_address, b"glTexParameteri\0");
+
+                if create_sym.is_null()
+                    || destroy_sym.is_null()
+                    || target_sym.is_null()
+                    || gen_tex_sym.is_null()
+                    || del_tex_sym.is_null()
+                    || bind_tex_sym.is_null()
+                    || tex_param_sym.is_null()
+                {
+                    return None;
+                }
+
+                Some(EglProcs {
+                    get_current_display,
+                    get_current_context,
+                    create_image_khr: std::mem::transmute::<*mut libc::c_void, EglCreateImageKhrFn>(create_sym),
+                    destroy_image_khr: std::mem::transmute::<*mut libc::c_void, EglDestroyImageKhrFn>(destroy_sym),
+                    image_target_texture_2d: std::mem::transmute::<*mut libc::c_void, GlEglImageTargetTexture2DOesFn>(target_sym),
+                    gen_textures: std::mem::transmute::<*mut libc::c_void, GlGenTexturesFn>(gen_tex_sym),
+                    delete_textures: std::mem::transmute::<*mut libc::c_void, GlDeleteTexturesFn>(del_tex_sym),
+                    bind_texture: std::mem::transmute::<*mut libc::c_void, GlBindTextureFn>(bind_tex_sym),
+                    tex_parameteri: std::mem::transmute::<*mut libc::c_void, GlTexParameteriFn>(tex_param_sym),
+                })
             }
-            if handle.is_null() {
-                return None;
-            }
-
-            let cur_disp_sym = libc::dlsym(
-                handle,
-                b"eglGetCurrentDisplay\0".as_ptr().cast::<libc::c_char>(),
-            );
-            let cur_ctx_sym = libc::dlsym(
-                handle,
-                b"eglGetCurrentContext\0".as_ptr().cast::<libc::c_char>(),
-            );
-            let get_proc_sym = libc::dlsym(
-                handle,
-                b"eglGetProcAddress\0".as_ptr().cast::<libc::c_char>(),
-            );
-            if cur_disp_sym.is_null() || cur_ctx_sym.is_null() || get_proc_sym.is_null() {
-                return None;
-            }
-
-            let get_current_display: EglGetCurrentDisplayFn = std::mem::transmute(cur_disp_sym);
-            let get_current_context: EglGetCurrentContextFn = std::mem::transmute(cur_ctx_sym);
-            let get_proc_address: EglGetProcAddressFn = std::mem::transmute(get_proc_sym);
-
-            let create_sym = resolve_gl_proc(get_proc_address, b"eglCreateImageKHR\0");
-            let destroy_sym = resolve_gl_proc(get_proc_address, b"eglDestroyImageKHR\0");
-            let target_sym = resolve_gl_proc(get_proc_address, b"glEGLImageTargetTexture2DOES\0");
-            let gen_tex_sym = resolve_gl_proc(get_proc_address, b"glGenTextures\0");
-            let del_tex_sym = resolve_gl_proc(get_proc_address, b"glDeleteTextures\0");
-            let bind_tex_sym = resolve_gl_proc(get_proc_address, b"glBindTexture\0");
-            let tex_param_sym = resolve_gl_proc(get_proc_address, b"glTexParameteri\0");
-
-            if create_sym.is_null()
-                || destroy_sym.is_null()
-                || target_sym.is_null()
-                || gen_tex_sym.is_null()
-                || del_tex_sym.is_null()
-                || bind_tex_sym.is_null()
-                || tex_param_sym.is_null()
-            {
-                return None;
-            }
-
-            Some(EglProcs {
-                get_current_display,
-                get_current_context,
-                create_image_khr: std::mem::transmute(create_sym),
-                destroy_image_khr: std::mem::transmute(destroy_sym),
-                image_target_texture_2d: std::mem::transmute(target_sym),
-                gen_textures: std::mem::transmute(gen_tex_sym),
-                delete_textures: std::mem::transmute(del_tex_sym),
-                bind_texture: std::mem::transmute(bind_tex_sym),
-                tex_parameteri: std::mem::transmute(tex_param_sym),
-            })
         })
         .as_ref()
 }

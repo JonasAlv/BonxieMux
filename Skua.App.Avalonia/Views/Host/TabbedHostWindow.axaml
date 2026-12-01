@@ -406,7 +406,7 @@
                                                     <Button x:Name="AccountQuickLaunchRetryButton"
                                                             Grid.Column="1"
                                                             Height="{DynamicResource UiSmallControlHeight}"
-                                                            Padding="7,0"
+                                                            Padding="{DynamicResource UiButtonPadding}"
                                                             Classes="skua-button"
                                                             Content="Retry Failed"
                                                             IsVisible="False"
@@ -433,11 +433,11 @@
                     ZIndex="5"
                     HorizontalAlignment="Center"
                     VerticalAlignment="Center"
-                    Padding="36,28">
+                    Padding="{DynamicResource UiPaddingLg}">
                 <StackPanel Spacing="{DynamicResource UiGapLg}" HorizontalAlignment="Center">
                     <TextBlock x:Name="DetachedTabNameText" Text="Account is in Window Mode" FontSize="{DynamicResource UiFontHeading}" FontWeight="SemiBold" Foreground="{DynamicResource SkuaTextBrush}" HorizontalAlignment="Center" />
                     <TextBlock Text="This client is running as an independent floating window." FontSize="{DynamicResource UiFontBody}" Foreground="{DynamicResource SkuaMutedTextBrush}" HorizontalAlignment="Center" />
-                    <StackPanel Orientation="Horizontal" Spacing="{DynamicResource UiGapLg}" HorizontalAlignment="Center" Margin="0,8,0,0">
+                    <StackPanel Orientation="Horizontal" Spacing="{DynamicResource UiGapLg}" HorizontalAlignment="Center">
                         <Button x:Name="FocusDetachedButton" Content="Focus Window" Click="FocusDetachedButton_Click" MinWidth="110" />
                         <Button x:Name="DockDetachedButton" Content="Dock into Tabs" Click="DockDetachedButton_Click" MinWidth="110" />
                     </StackPanel>
@@ -455,92 +455,7 @@
             </Grid>
         </Grid>
 
-        <Border x:Name="HostStatusBarBorder"
-                Grid.Row="2"
-                Classes="status-bar">
-            <Grid ColumnDefinitions="*,Auto">
-                <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="{DynamicResource UiGap2xs}" VerticalAlignment="Center">
-                    <Button x:Name="StatusButlerButton"
-                            Classes="status-item"
-                            Click="StatusButlerButton_Click"
-                            ToolTip.Tip="ButlerV5 (click to open)">
-                        <StackPanel Orientation="Horizontal" Spacing="{DynamicResource UiGapXs}" VerticalAlignment="Center">
-                            <icons:Codicon x:Name="StatusButlerIcon" Kind="Organization" Width="{DynamicResource UiIconSm}" Height="{DynamicResource UiIconSm}" />
-                            <TextBlock x:Name="StatusButlerText" Text="Butler" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxWidth="140" />
-                        </StackPanel>
-                    </Button>
-                    <Button x:Name="StatusWatchdogButton"
-                            Classes="status-item"
-                            Click="StatusWatchdogButton_Click"
-                            ToolTip.Tip="Watch Dog (click to open)">
-                        <StackPanel Orientation="Horizontal" Spacing="{DynamicResource UiGapXs}" VerticalAlignment="Center">
-                            <icons:Codicon x:Name="StatusWatchdogIcon" Kind="Shield" Width="{DynamicResource UiIconSm}" Height="{DynamicResource UiIconSm}" />
-                            <TextBlock x:Name="StatusWatchdogText" Text="Watchdog" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxWidth="130" />
-                        </StackPanel>
-                    </Button>
-                </StackPanel>
-
-                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="{DynamicResource UiGap2xs}" VerticalAlignment="Center">
-                    <Button x:Name="StatusLocationButton"
-                            Classes="status-item"
-                            Click="StatusLocationButton_Click"
-                            ToolTip.Tip="Active tab session (click to open Omniscope)">
-                        <StackPanel Orientation="Horizontal" Spacing="{DynamicResource UiGapXs}" VerticalAlignment="Center">
-                            <icons:Codicon x:Name="StatusLocationIcon" Kind="Location" Width="{DynamicResource UiIconSm}" Height="{DynamicResource UiIconSm}" />
-                            <TextBlock x:Name="StatusLocationText" Text="No tab" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxWidth="200" />
-                        </StackPanel>
-                    </Button>
-                    <Button x:Name="StatusScriptButton"
-                            Classes="status-item"
-                            Click="StatusScriptButton_Click"
-                            ToolTip.Tip="Script Loader (click to open)">
-                        <StackPanel Orientation="Horizontal" Spacing="{DynamicResource UiGapXs}" VerticalAlignment="Center">
-                            <icons:Codicon x:Name="StatusScriptIcon" Kind="FileCode" Width="{DynamicResource UiIconSm}" Height="{DynamicResource UiIconSm}" />
-                            <TextBlock x:Name="StatusScriptText" Text="No script" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxWidth="160" />
-                        </StackPanel>
-                    </Button>
-                    <Button x:Name="StatusAutoButton"
-                            Classes="status-item"
-                            Click="StatusAutoButton_Click"
-                            IsVisible="False"
-                            ToolTip.Tip="Auto combat active (click to open Auto controls)">
-                        <StackPanel Orientation="Horizontal" Spacing="{DynamicResource UiGapXs}" VerticalAlignment="Center">
-                            <icons:Codicon Kind="Flame" Width="{DynamicResource UiIconSm}" Height="{DynamicResource UiIconSm}" Foreground="{DynamicResource SkuaTextBrush}" VerticalAlignment="Center" />
-                            <TextBlock Text="Auto" Foreground="{DynamicResource SkuaTextBrush}" VerticalAlignment="Center" />
-                        </StackPanel>
-                    </Button>
-                    <Button x:Name="StatusHeadlessButton"
-                            Classes="status-item"
-                            Click="StatusHeadlessButton_Click"
-                            IsVisible="False"
-                            ToolTip.Tip="Toggle Auto Headless">
-                        <StackPanel Orientation="Horizontal" Spacing="{DynamicResource UiGapXs}" VerticalAlignment="Center">
-                            <icons:Codicon x:Name="StatusHeadlessIcon" Kind="EyeClosed" Width="{DynamicResource UiIconSm}" Height="{DynamicResource UiIconSm}" Foreground="{DynamicResource SkuaMutedTextBrush}" />
-                            <TextBlock x:Name="StatusHeadlessText" Text="Auto Headless" VerticalAlignment="Center" />
-                        </StackPanel>
-                    </Button>
-                    <Button x:Name="StatusGridLayoutButton"
-                            Classes="status-item"
-                            Click="StatusGridLayoutButton_Click"
-                            IsVisible="False"
-                            ToolTip.Tip="Grid View layout (click to cycle)">
-                        <StackPanel Orientation="Horizontal" Spacing="{DynamicResource UiGapXs}" VerticalAlignment="Center">
-                            <icons:Codicon Kind="Layout" Width="{DynamicResource UiIconSm}" Height="{DynamicResource UiIconSm}" />
-                            <TextBlock x:Name="StatusGridLayoutText" Text="Grid: Auto" VerticalAlignment="Center" />
-                        </StackPanel>
-                    </Button>
-                    <Button x:Name="StatusGameSizeButton"
-                            Classes="status-item"
-                            Click="StatusGameSizeButton_Click"
-                            ToolTip.Tip="Viewport: Stretch (fills window) — click for Fit">
-                        <StackPanel Orientation="Horizontal" Spacing="{DynamicResource UiGapXs}" VerticalAlignment="Center">
-                            <icons:Codicon Kind="ScreenFull" Width="{DynamicResource UiIconSm}" Height="{DynamicResource UiIconSm}" />
-                            <TextBlock x:Name="StatusGameSizeText" Text="Stretch" VerticalAlignment="Center" />
-                        </StackPanel>
-                    </Button>
-                </StackPanel>
-            </Grid>
-        </Border>
+        <controls:HostStatusBarControl x:Name="HostStatusBar" Grid.Row="2" />
     </Grid>
     </Border>
 </Window>

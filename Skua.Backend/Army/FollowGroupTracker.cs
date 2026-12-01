@@ -38,7 +38,7 @@ public static class FollowGroups
                             case "username": username = value; break;
                             case "following": following = value; break;
                             case "loggedin": loggedIn = value == "1"; break;
-                            case "pid": int.TryParse(value, out pid); break;
+                            case "pid": _ = int.TryParse(value, out pid); break;
                         }
                     }
                     if (username.Length > 0 && following.Length > 0 && loggedIn && !following.Equals(username, StringComparison.OrdinalIgnoreCase) && IsRunning(pid))

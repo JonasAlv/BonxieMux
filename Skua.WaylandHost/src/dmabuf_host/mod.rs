@@ -126,6 +126,7 @@ impl DmabufHost {
         let acquired_clone = Arc::clone(&acquired_serial);
         let presented_serial = Arc::new(AtomicU64::new(0));
         let presented_clone = Arc::clone(&presented_serial);
+        // SAFETY: eventfd syscall with valid flags requires no pointer arguments.
         let wake_fd = unsafe { libc::eventfd(0, libc::EFD_NONBLOCK | libc::EFD_CLOEXEC) };
         let stop = Arc::new(AtomicBool::new(false));
         let stop_clone = Arc::clone(&stop);
@@ -219,6 +220,7 @@ impl DmabufHost {
     fn wake_loop(&self) {
         if self.wake_fd >= 0 {
             let val: u64 = 1;
+            // SAFETY: wake_fd is a valid eventfd and val is an initialized 8-byte u64.
             unsafe {
                 libc::write(self.wake_fd, &val as *const u64 as *const libc::c_void, 8);
             }
@@ -238,6 +240,7 @@ impl Drop for DmabufHost {
             let _ = t.join();
         }
         if self.wake_fd >= 0 {
+            // SAFETY: worker thread has joined; closing the owned wake_fd once on drop.
             unsafe {
                 libc::close(self.wake_fd);
             }
@@ -594,6 +597,7 @@ fn run_dmabuf_loop(
             },
         ];
         let nfds = if wake_fd >= 0 { 2 } else { 1 };
+        // SAFETY: pfds has at least nfds valid pollfd entries and val is a valid 8-byte buffer.
         unsafe {
             libc::poll(pfds.as_mut_ptr(), nfds, poll_timeout_ms);
             if wake_fd >= 0 && pfds[1].revents != 0 {

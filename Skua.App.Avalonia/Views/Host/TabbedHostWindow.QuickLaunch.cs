@@ -322,7 +322,7 @@ public partial class TabbedHostWindow
             UiTokens.Bind(statusText, TextBlock.FontSizeProperty, UiTokens.UiFontMicro);
             Border statusBubble = new()
             {
-                Padding = new Thickness(6, 2),
+                Padding = new Thickness(UiTokens.GetDouble(UiTokens.UiGapSm, 6), UiTokens.GetDouble(UiTokens.UiGap2xs, 2)),
                 VerticalAlignment = VerticalAlignment.Center,
                 Child = statusText,
                 IsVisible = isOpen || isPending || isFailed
@@ -341,8 +341,8 @@ public partial class TabbedHostWindow
             Grid rowGrid = new()
             {
                 ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"),
-                ColumnSpacing = 6,
-                Margin = new Thickness(4, 2)
+                ColumnSpacing = UiTokens.GetDouble(UiTokens.UiGapSm, 6),
+                Margin = new Thickness(UiTokens.GetDouble(UiTokens.UiGapXs, 4), UiTokens.GetDouble(UiTokens.UiGap2xs, 2))
             };
             Grid.SetColumn(check, 0);
             Grid.SetColumn(nameText, 1);

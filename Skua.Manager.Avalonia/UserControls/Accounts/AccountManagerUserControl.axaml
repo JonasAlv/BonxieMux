@@ -283,7 +283,7 @@
                                 Classes="icon header-gap"
                                 HorizontalContentAlignment="Center"
                                 VerticalContentAlignment="Center"
-                                Click="AddGroup_Click"
+                                Command="{Binding AddGroupPromptCommand}"
                                 ToolTip.Tip="Create New Group">
                             <icons:Codicon Kind="PersonAdd"
                                                         Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"

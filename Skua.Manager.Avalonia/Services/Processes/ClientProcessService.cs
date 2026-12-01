@@ -2,9 +2,11 @@ using CommunityToolkit.Mvvm.Messaging;
 using Skua.Core.Interfaces;
 using Skua.Core.Messaging;
 using Skua.Core.Models;
+using Skua.Core.Utils;
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
 using Timer = System.Timers.Timer;
@@ -19,19 +21,21 @@ namespace Skua.Manager.Avalonia.Services.Processes;
 public sealed class ClientProcessService : IClientProcessService
 {
     private readonly ISettingsService _settingsService;
+    private readonly Lazy<string> _executablePath;
     private readonly object _lock = new();
     private readonly List<ProcessInfo> _tracked = new();
     private readonly Timer _pruneTimer;
     private bool _disposed;
 
-    public string ExecutablePath => SkuaExecutableLocator.ExecutablePath;
+    public string ExecutablePath => _executablePath.Value;
 
     public event Action<ProcessInfo>? ProcessAdded;
     public event Action<ProcessInfo>? ProcessRemoved;
 
-    public ClientProcessService(ISettingsService settingsService)
+    public ClientProcessService(ISettingsService settingsService, Func<string>? executableResolver = null)
     {
         _settingsService = settingsService;
+        _executablePath = new Lazy<string>(executableResolver ?? ResolveExecutablePath);
         _pruneTimer = new Timer(1000) { AutoReset = true };
         _pruneTimer.Elapsed += (_, _) => PruneExitedProcesses();
         _pruneTimer.Start();
@@ -55,14 +59,17 @@ public sealed class ClientProcessService : IClientProcessService
             ? request.Server!
             : _settingsService.Get("LastServer", "Twilly");
 
-        List<string> args = new();
+        string executable = ExecutablePath;
+        ProcessStartInfo psi = new(executable)
+        {
+            WorkingDirectory = Path.GetDirectoryName(executable) ?? AppContext.BaseDirectory
+        };
         if (!string.IsNullOrWhiteSpace(server))
         {
-            args.Add("-s");
-            args.Add(server);
+            psi.ArgumentList.Add("-s");
+            psi.ArgumentList.Add(server);
         }
-
-        ProcessStartInfo psi = SkuaExecutableLocator.CreateProcessStartInfo(args);
+        AppImageUtils.SanitizeAppImageEnvironment(psi);
 
         if (!string.IsNullOrWhiteSpace(request.Username))
             psi.EnvironmentVariables["BONXIEMUX_USERNAME"] = request.Username;
@@ -266,5 +273,72 @@ public sealed class ClientProcessService : IClientProcessService
         StrongReferenceMessenger.Default.Unregister<UpdateStartedMessage>(this);
         lock (_lock)
             _tracked.Clear();
+    }
+
+    private static string ResolveExecutablePath()
+    {
+        string? appImageEnv = Environment.GetEnvironmentVariable("APPIMAGE");
+        if (!string.IsNullOrEmpty(appImageEnv))
+        {
+            string? hostDir = Path.GetDirectoryName(appImageEnv);
+            if (!string.IsNullOrEmpty(hostDir))
+            {
+                string? foundInHost = TryFindInDirectory(hostDir, appImageEnv);
+                if (!string.IsNullOrEmpty(foundInHost))
+                    return foundInHost;
+            }
+        }
+
+        string? foundInBase = TryFindInDirectory(AppContext.BaseDirectory, appImageEnv);
+        if (!string.IsNullOrEmpty(foundInBase))
+            return foundInBase;
+
+        string? pathEnv = Environment.GetEnvironmentVariable("PATH");
+        if (!string.IsNullOrEmpty(pathEnv))
+        {
+            foreach (string dir in pathEnv.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
+            {
+                string? found = TryFindInDirectory(dir, appImageEnv);
+                if (!string.IsNullOrEmpty(found))
+                    return found;
+            }
+        }
+
+        throw new FileNotFoundException(
+            "Could not locate the BonxieMux client executable in the AppImage directory, application base directory, or PATH.");
+    }
+
+    private static string? TryFindInDirectory(string dir, string? excludePath)
+    {
+        if (!Directory.Exists(dir))
+            return null;
+
+        string currentVersionAppImage = $"BonxieMux-{ClientFileSources.ClientVersion}-x86_64.AppImage";
+        string exactVersionPath = Path.Combine(dir, currentVersionAppImage);
+        if (File.Exists(exactVersionPath) && !string.Equals(exactVersionPath, excludePath, StringComparison.Ordinal))
+            return exactVersionPath;
+
+        try
+        {
+            string? matchedAppImage = Directory.EnumerateFiles(dir, "BonxieMux-*-x86_64.AppImage")
+                .Where(p => !Path.GetFileName(p).StartsWith("BonxieMux-Manager-", StringComparison.OrdinalIgnoreCase) &&
+                            !string.Equals(p, excludePath, StringComparison.Ordinal))
+                .OrderByDescending(p => p, StringComparer.OrdinalIgnoreCase)
+                .FirstOrDefault();
+
+            if (!string.IsNullOrEmpty(matchedAppImage))
+                return matchedAppImage;
+        }
+        catch { }
+
+        string[] directCandidates = ["BonxieMux.AppImage", "BonxieMux"];
+        foreach (string name in directCandidates)
+        {
+            string p = Path.Combine(dir, name);
+            if (File.Exists(p) && !string.Equals(p, excludePath, StringComparison.Ordinal))
+                return p;
+        }
+
+        return null;
     }
 }

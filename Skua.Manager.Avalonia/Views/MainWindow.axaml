@@ -64,35 +64,31 @@
                             HorizontalAlignment="Stretch"
                             VerticalAlignment="Stretch" />
 
-            <Border x:Name="ManagerStatusBarBorder"
-                    Grid.Row="3"
+            <Border Grid.Row="3"
                     Classes="status-bar">
                 <StackPanel Orientation="Horizontal" Spacing="{DynamicResource UiGap2xs}" VerticalAlignment="Center">
-                    <Button x:Name="StatusQueueButton"
-                            Classes="status-item"
-                            Click="StatusQueueButton_Click"
+                    <Button Classes="status-item"
+                            Command="{Binding StatusBar.OpenQueueCommand}"
                             ToolTip.Tip="Army Queue (click to open)">
                         <StackPanel Orientation="Horizontal" Spacing="{DynamicResource UiGapXs}" VerticalAlignment="Center">
-                            <icons:Codicon x:Name="StatusQueueIcon" Kind="ListOrdered" Width="{DynamicResource UiIconSm}" Height="{DynamicResource UiIconSm}" />
-                            <TextBlock x:Name="StatusQueueText" Text="Queue" VerticalAlignment="Center" />
+                            <icons:Codicon Kind="ListOrdered" Width="{DynamicResource UiIconSm}" Height="{DynamicResource UiIconSm}" Foreground="{Binding StatusBar.QueueForeground}" />
+                            <TextBlock Text="{Binding StatusBar.QueueText}" Foreground="{Binding StatusBar.QueueForeground}" VerticalAlignment="Center" />
                         </StackPanel>
                     </Button>
-                    <Button x:Name="StatusUpdatesButton"
-                            Classes="status-item"
-                            Click="StatusUpdatesButton_Click"
-                            ToolTip.Tip="Updater (click to open)">
+                    <Button Classes="status-item"
+                            Command="{Binding StatusBar.OpenUpdatesCommand}"
+                            ToolTip.Tip="{Binding StatusBar.UpdatesTooltip}">
                         <StackPanel Orientation="Horizontal" Spacing="{DynamicResource UiGapXs}" VerticalAlignment="Center">
-                            <icons:Codicon x:Name="StatusUpdatesIcon" Kind="Sync" Width="{DynamicResource UiIconSm}" Height="{DynamicResource UiIconSm}" />
-                            <TextBlock x:Name="StatusUpdatesText" Text="Updates" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxWidth="200" />
+                            <icons:Codicon Kind="Sync" Width="{DynamicResource UiIconSm}" Height="{DynamicResource UiIconSm}" Foreground="{Binding StatusBar.UpdatesIconForeground}" />
+                            <TextBlock Text="{Binding StatusBar.UpdatesText}" Foreground="{Binding StatusBar.UpdatesTextForeground}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxWidth="200" />
                         </StackPanel>
                     </Button>
-                    <Button x:Name="StatusScriptsButton"
-                            Classes="status-item"
-                            Click="StatusScriptsButton_Click"
-                            ToolTip.Tip="Scripts (click to open)">
+                    <Button Classes="status-item"
+                            Command="{Binding StatusBar.OpenScriptsCommand}"
+                            ToolTip.Tip="{Binding StatusBar.ScriptsTooltip}">
                         <StackPanel Orientation="Horizontal" Spacing="{DynamicResource UiGapXs}" VerticalAlignment="Center">
-                            <icons:Codicon x:Name="StatusScriptsIcon" Kind="FileCode" Width="{DynamicResource UiIconSm}" Height="{DynamicResource UiIconSm}" />
-                            <TextBlock x:Name="StatusScriptsText" Text="Scripts" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxWidth="200" />
+                            <icons:Codicon Kind="FileCode" Width="{DynamicResource UiIconSm}" Height="{DynamicResource UiIconSm}" Foreground="{Binding StatusBar.ScriptsForeground}" />
+                            <TextBlock Text="{Binding StatusBar.ScriptsText}" Foreground="{Binding StatusBar.ScriptsForeground}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxWidth="200" />
                         </StackPanel>
                     </Button>
                 </StackPanel>

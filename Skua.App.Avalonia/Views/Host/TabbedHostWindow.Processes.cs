@@ -472,7 +472,7 @@ public partial class TabbedHostWindow
             p.StartInfo.ArgumentList.Add("--embed");
             p.StartInfo.ArgumentList.Add(_hostHwnd.ToInt64().ToString());
             p.StartInfo.ArgumentList.Add("--host-pid");
-            p.StartInfo.ArgumentList.Add(Process.GetCurrentProcess().Id.ToString());
+            p.StartInfo.ArgumentList.Add(Environment.ProcessId.ToString());
 
             string? embeddedUsername = null;
             string? embeddedPassword = null;
@@ -573,7 +573,7 @@ public partial class TabbedHostWindow
                         {
                             string text = File.ReadAllText(readyFile).Trim();
                             if (long.TryParse(text, out long handleVal) && handleVal != 0)
-                                childHwnd = (IntPtr)handleVal;
+                                childHwnd = new IntPtr(handleVal);
                         }
                         catch { }
                     }

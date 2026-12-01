@@ -5,6 +5,7 @@ using Avalonia.Threading;
 using CommunityToolkit.Mvvm.DependencyInjection;
 using CommunityToolkit.Mvvm.Messaging;
 using Skua.App.Avalonia.Services;
+using Skua.App.Avalonia.Services.Host;
 using Skua.Backend.Flash;
 using Skua.Backend.Ipc;
 using Skua.App.Avalonia.ViewModels;
@@ -37,8 +38,7 @@ public partial class MainWindow : Window
     private readonly MainViewModel _mainViewModel;
     private MenuItem? _pluginsMenuItem;
     private readonly CancellationTokenSource _ipcCancelCts = new();
-    private string _lastTabState = "";
-    private DateTime _lastScriptRunning = DateTime.MinValue;
+    private readonly ChildTabSyncService _tabSyncService;
     private bool _isFlashLoaded;
     private bool _isTitleBarPermanentlyHidden = false;
     private bool _openedInitialized;
@@ -64,6 +64,14 @@ public partial class MainWindow : Window
         _flash = Ioc.Default.GetRequiredService<IFlashUtil>();
         _options = Ioc.Default.GetRequiredService<IScriptOption>();
         _startup = Ioc.Default.GetRequiredService<SkuaStartupHandler>();
+        _tabSyncService = new ChildTabSyncService(
+            Ioc.Default.GetRequiredService<IScriptInterface>(),
+            Ioc.Default.GetRequiredService<IScriptMap>(),
+            Ioc.Default.GetRequiredService<IScriptPlayer>(),
+            _options,
+            Ioc.Default.GetRequiredService<IScriptManager>(),
+            SendScriptStateToHost,
+            action => Dispatcher.UIThread.Post(action));
         
         DataContext = _mainViewModel;
         Skua.Shared.Avalonia.Controls.Shell.WindowTitleBar.SetArtworkPath(Ioc.Default.GetRequiredService<ISettingsService>().GetShared().TitleBarArtworkPath);
@@ -367,162 +375,14 @@ public partial class MainWindow : Window
             _ipcCancelCts.Token,
             HandleBusMessage);
 
-        _ = Task.Run(() => RunBackgroundTabSyncLoopAsync(_ipcCancelCts.Token));
-        _ = Task.Run(() => RunOptionCommandLoopAsync(_ipcCancelCts.Token));
-    }
-
-    private async Task RunBackgroundTabSyncLoopAsync(CancellationToken ct)
-    {
-        string lastWrittenUsername = "";
-        int tick = 0;
-
-        try
-        {
-            PublishSharedOptions();
-            SendScriptStateToHost();
-
-            while (!ct.IsCancellationRequested)
-            {
-                await Task.Delay(1000, ct).ConfigureAwait(false);
-
-                try
-                {
-                    var bot = Ioc.Default.GetRequiredService<IScriptInterface>();
-                    if (bot.Player.LoggedIn && !string.IsNullOrWhiteSpace(bot.Player.Username))
-                    {
-                        string username = bot.Player.Username;
-                        string dir = ClientFileSources.TabsDIR;
-                        System.IO.Directory.CreateDirectory(dir);
-
-                        if (username != lastWrittenUsername)
-                        {
-                            lastWrittenUsername = username;
-                            string usernameFile = System.IO.Path.Combine(dir, $"{Environment.ProcessId}.txt");
-                            System.IO.File.WriteAllText(usernameFile, username);
-                        }
-
-                        IScriptMap map = Ioc.Default.GetRequiredService<IScriptMap>();
-                        IScriptPlayer player = Ioc.Default.GetRequiredService<IScriptPlayer>();
-                        if (map.Loaded && !string.IsNullOrWhiteSpace(map.Name) && !string.IsNullOrWhiteSpace(player.Cell))
-                        {
-                            string room = map.RoomNumber > 0 ? map.RoomNumber.ToString() : string.Empty;
-                            string locationFile = System.IO.Path.Combine(dir, $"{Environment.ProcessId}.location.json");
-                            string temporaryFile = locationFile + ".tmp";
-                            string locationJson = JsonSerializer.Serialize(new
-                            {
-                                Map = map.Name,
-                                Room = room,
-                                Cell = player.Cell,
-                                Pad = string.IsNullOrWhiteSpace(player.Pad) ? "Spawn" : player.Pad,
-                                Username = username,
-                                UpdatedUtc = DateTime.UtcNow
-                            });
-                            System.IO.File.WriteAllText(temporaryFile, locationJson);
-                            System.IO.File.Move(temporaryFile, locationFile, true);
-                        }
-                    }
-                }
-                catch { }
-
-                if ((++tick & 1) == 0)
-                {
-                    WriteTabState();
-                    PublishSharedOptions();
-                }
-            }
-        }
-        catch (OperationCanceledException) { }
-    }
-
-    private async Task RunOptionCommandLoopAsync(CancellationToken ct)
-    {
-        try
-        {
-            while (!ct.IsCancellationRequested)
-            {
-                await Task.Delay(200, ct).ConfigureAwait(false);
-                ApplySharedOptionCommands();
-            }
-        }
-        catch (OperationCanceledException) { }
-    }
-
-    private void WriteTabState()
-    {
-        try
-        {
-            Skua.Core.Services.ArmyOptionFeedback.Publish(Ioc.Default.GetRequiredService<IScriptOption>(), Environment.ProcessId);
-            var manager = Ioc.Default.GetRequiredService<IScriptManager>();
-            var player = Ioc.Default.GetRequiredService<IScriptPlayer>();
-            if (manager.ScriptRunning)
-                _lastScriptRunning = DateTime.UtcNow;
-            bool running = manager.ScriptRunning || (DateTime.UtcNow - _lastScriptRunning < TimeSpan.FromMinutes(5) && !player.Playing);
-            string state = $"{manager.LoadedScript}\n{(running ? 1 : 0)}";
-            if (state == _lastTabState)
-                return;
-            _lastTabState = state;
-            string dir = ClientFileSources.TabsDIR;
-            System.IO.Directory.CreateDirectory(dir);
-            System.IO.File.WriteAllText(System.IO.Path.Combine(dir, $"{Environment.ProcessId}.state"), state);
-        }
-        catch { }
-    }
-
-    private void PublishSharedOptions()
-    {
-        try
-        {
-            string account = $"Not logged in ({Environment.ProcessId})";
-            var player = Ioc.Default.GetRequiredService<IScriptPlayer>();
-            if (player.LoggedIn && !string.IsNullOrWhiteSpace(player.Username))
-                account = player.Username;
-            Skua.Core.Services.OptionSharing.Publish(_options, Environment.ProcessId, account);
-        }
-        catch { }
-    }
-
-    private void ApplySharedOptionCommands()
-    {
-        try
-        {
-            var commands = Skua.Core.Services.OptionSharing.Take(Environment.ProcessId);
-            if (commands.Count == 0)
-                return;
-            Dispatcher.UIThread.Post(() =>
-            {
-                foreach (var command in commands)
-                {
-                    try { Skua.Core.Services.OptionSharing.Apply(_options, command); }
-                    catch { }
-                }
-                PublishSharedOptions();
-            });
-        }
-        catch { }
+        _tabSyncService.Start();
     }
 
     private void MainWindow_Closed(object? sender, EventArgs e)
     {
-        Skua.Core.Services.OptionSharing.Remove(Environment.ProcessId);
         App.DisposeTrayIcon();
         _ipcCancelCts.Cancel();
-        try
-        {
-            string dir = ClientFileSources.TabsDIR;
-            string file = System.IO.Path.Combine(dir, $"{Environment.ProcessId}.txt");
-            string stateFile = System.IO.Path.Combine(dir, $"{Environment.ProcessId}.state");
-            string locationFile = System.IO.Path.Combine(dir, $"{Environment.ProcessId}.location.json");
-            string temporaryFile = locationFile + ".tmp";
-            if (System.IO.File.Exists(file))
-                System.IO.File.Delete(file);
-            if (System.IO.File.Exists(stateFile))
-                System.IO.File.Delete(stateFile);
-            if (System.IO.File.Exists(locationFile))
-                System.IO.File.Delete(locationFile);
-            if (System.IO.File.Exists(temporaryFile))
-                System.IO.File.Delete(temporaryFile);
-        }
-        catch { }
+        _tabSyncService.Dispose();
 
         _flash.FlashCall -= OnFlashCall;
         _startup.Dispose();

@@ -1,109 +1,80 @@
-using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Interactivity;
 using Avalonia.Layout;
-using Avalonia.Media;
 using CommunityToolkit.Mvvm.DependencyInjection;
 using Skua.App.Avalonia.Services;
+using Skua.App.Avalonia.Services.Host;
+using Skua.App.Avalonia.Views.Dialogs;
 using Skua.Backend.Army;
 using Skua.Backend.Ipc;
-using Skua.App.Avalonia.Views.Dialogs;
 using Skua.Core.Interfaces;
-using Skua.Core.Models;
 using Skua.Shared.Avalonia.Controls.Shell;
 using Skua.Shared.Avalonia.Theming;
 using Skua.Shared.Avalonia.ViewModels;
-using Skua.Shared.Avalonia.ViewModels.Dialogs;
 using Skua.Shared.Avalonia.ViewModels.ScriptRepo;
 using System;
 using System.Collections.Generic;
-using System.Diagnostics;
-using System.IO;
 using System.Linq;
-using System.Text.Json;
 using System.Threading.Tasks;
 
 namespace Skua.App.Avalonia.Views;
 
 public partial class TabbedHostWindow
 {
-    private void OnArmySchedulerStart(ScriptSchedulerViewModel.ArmySchedulerMessage m)
-    {
-        m.Handled = true;
-        try
+    private readonly HostArmyJumpStore _armyJumpStore = new();
+    private ArmyControlCoordinator? _armyCoordinator;
+
+    private ArmyControlCoordinator ArmyCoordinator => _armyCoordinator ??= new ArmyControlCoordinator(
+        _armyJumpStore,
+        Ioc.Default.GetRequiredService<IDialogService>(),
+        Ioc.Default.GetRequiredService<IWindowService>(),
+        Ioc.Default.GetService<IScriptServers>(),
+        () => Ioc.Default.GetRequiredService<ScriptSchedulerViewModel>(),
+        () => Ioc.Default.GetRequiredService<ScriptRepoViewModel>(),
+        () => _tabs.Values.Where(i => i.ChildHwnd != IntPtr.Zero).Select(i => i.ChildHwnd),
+        () => _tabs.Values.Count(i => i.ChildHwnd != IntPtr.Zero && SendChildMessage(i, (uint)SkuaIpcMessages.CheckLogin, IntPtr.Zero, IntPtr.Zero).ToInt32() == 0),
+        PostChildBusMessage,
+        PostChildMessage,
+        () =>
         {
-            var dialogService = Ioc.Default.GetRequiredService<IDialogService>();
-
-            int notLoggedInCount = 0;
-            foreach (var info in _tabs.Values)
+            SyncTabTitles();
+            return _tabs
+                .Select(entry => GetTabLoggedInUsername(entry.Key, entry.Value, GetTabTitle(entry.Key)))
+                .Where(username => !string.IsNullOrWhiteSpace(username))
+                .Select(username => username!.Trim())
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .OrderBy(username => username, StringComparer.OrdinalIgnoreCase)
+                .ToList();
+        },
+        () =>
+        {
+            if (InstancesTabControl.SelectedItem is TabItem selectedTab
+                && _tabs.TryGetValue(selectedTab, out TabInfo? selectedInfo)
+                && selectedInfo.Process != null
+                && _armyJumpStore.LatestClientLocations.TryGetValue(selectedInfo.Process.Id, out ArmyClientLocation? location))
             {
-                if (info.ChildHwnd != IntPtr.Zero)
-                {
-                    IntPtr res = SendChildMessage(info, (uint)SkuaIpcMessages.CheckLogin, IntPtr.Zero, IntPtr.Zero);
-                    if (res.ToInt32() == 0)
-                        notLoggedInCount++;
-                }
+                return location;
             }
+            return null;
+        });
 
-            if (notLoggedInCount > 0)
-            {
-                dialogService.ShowMessageBox($"Cannot start Army Scheduler! {notLoggedInCount} account(s) are not logged in. Please log them in first.", "Army Scheduler Error");
-                return;
-            }
-
-            var data = m.Queue.Select(x => new ScriptSchedulerViewModel.SavedScriptItem { Path = x.Path, Id = x.Id, Name = x.Name }).ToList();
-            var playlistMsg = new ArmyPlaylistMessage(System.Text.Json.JsonSerializer.Serialize(data));
-            
-            foreach (var info in _tabs.Values)
-                if (info.ChildHwnd != IntPtr.Zero)
-                    PostChildBusMessage(info.ChildHwnd, playlistMsg);
-                    
-            dialogService.ShowMessageBox("Army Scheduler payload has been broadcasted. All active accounts will now seamlessly rebuild their queues and begin executing the playlist.", "Army Scheduler Started");
-        }
-        catch { }
-    }
+    private void OnArmySchedulerStart(ScriptSchedulerViewModel.ArmySchedulerMessage m)
+        => ArmyCoordinator.StartArmyScheduler(m);
 
     private void OnArmySchedulerStop(ScriptSchedulerViewModel.ArmySchedulerStopMessage m)
-    {
-        m.Handled = true;
-        try
-        {
-            foreach (var info in _tabs.Values)
-                if (info.ChildHwnd != IntPtr.Zero)
-                    PostChildMessage(info.ChildHwnd, SkuaIpcMessages.ArmySchedulerStop, IntPtr.Zero, IntPtr.Zero);
-                    
-            var dialogService = Ioc.Default.GetRequiredService<IDialogService>();
-            dialogService.ShowMessageBox("Stop signal has been successfully broadcasted. All accounts are now halting their schedulers.", "Army Scheduler Stopped");
-        }
-        catch { }
-    }
+        => ArmyCoordinator.StopArmyScheduler(m);
 
     private void MenuItem_ArmyScheduler_Click(object? sender, RoutedEventArgs e)
-    {
-        try
-        {
-            var windowService = Ioc.Default.GetRequiredService<IWindowService>();
-            windowService.RegisterManagedWindow("Scheduler", Ioc.Default.GetRequiredService<ScriptSchedulerViewModel>());
-            windowService.RegisterManagedWindow("Script Repo", Ioc.Default.GetRequiredService<ScriptRepoViewModel>());
-            windowService.ShowManagedWindow("Scheduler");
-        }
-        catch (Exception ex)
-        {
-            Ioc.Default.GetRequiredService<IDialogService>().ShowMessageBox(ex.ToString(), "Error Opening Scheduler");
-        }
-    }
+        => ArmyCoordinator.OpenArmyScheduler();
 
     private async void MenuItem_StartAllScripts_Click(object? sender, RoutedEventArgs e)
     {
         if (MenuStartScripts != null) MenuStartScripts.IsEnabled = false;
         if (MenuStopScripts != null) MenuStopScripts.IsEnabled = false;
-        
-        foreach (var info in _tabs.Values)
-            if (info.ChildHwnd != IntPtr.Zero)
-                PostChildBusMessage(info.ChildHwnd, new SetHostOptionMessage(HostOptionKind.ToggleScriptRun, true));
-        
+
+        ArmyCoordinator.SetScriptsRunning(true);
         await Task.Delay(2000);
-        
+
         if (MenuStartScripts != null) MenuStartScripts.IsEnabled = true;
         if (MenuStopScripts != null) MenuStopScripts.IsEnabled = true;
     }
@@ -112,13 +83,10 @@ public partial class TabbedHostWindow
     {
         if (MenuStartScripts != null) MenuStartScripts.IsEnabled = false;
         if (MenuStopScripts != null) MenuStopScripts.IsEnabled = false;
-        
-        foreach (var info in _tabs.Values)
-            if (info.ChildHwnd != IntPtr.Zero)
-                PostChildBusMessage(info.ChildHwnd, new SetHostOptionMessage(HostOptionKind.ToggleScriptRun, false));
-        
+
+        ArmyCoordinator.SetScriptsRunning(false);
         await Task.Delay(4000);
-        
+
         if (MenuStartScripts != null) MenuStartScripts.IsEnabled = true;
         if (MenuStopScripts != null) MenuStopScripts.IsEnabled = true;
     }
@@ -128,10 +96,7 @@ public partial class TabbedHostWindow
         if (MenuStartAutoAttack != null) MenuStartAutoAttack.IsEnabled = false;
         if (MenuStopAutoAttack != null) MenuStopAutoAttack.IsEnabled = false;
 
-        foreach (var info in _tabs.Values)
-            if (info.ChildHwnd != IntPtr.Zero)
-                PostChildMessage(info.ChildHwnd, SkuaIpcMessages.AutoAttack, new IntPtr(1), IntPtr.Zero);
-
+        ArmyCoordinator.SetAutoAttack(true);
         await Task.Delay(2000);
 
         if (MenuStartAutoAttack != null) MenuStartAutoAttack.IsEnabled = true;
@@ -143,10 +108,7 @@ public partial class TabbedHostWindow
         if (MenuStartAutoAttack != null) MenuStartAutoAttack.IsEnabled = false;
         if (MenuStopAutoAttack != null) MenuStopAutoAttack.IsEnabled = false;
 
-        foreach (var info in _tabs.Values)
-            if (info.ChildHwnd != IntPtr.Zero)
-                PostChildMessage(info.ChildHwnd, SkuaIpcMessages.AutoAttack, new IntPtr(0), IntPtr.Zero);
-
+        ArmyCoordinator.SetAutoAttack(false);
         await Task.Delay(2000);
 
         if (MenuStartAutoAttack != null) MenuStartAutoAttack.IsEnabled = true;
@@ -154,27 +116,10 @@ public partial class TabbedHostWindow
     }
 
     private void BroadcastScriptAction(string scriptPath)
-    {
-        try
-        {
-            var msg = new LoadScriptBusMessage(scriptPath);
-            foreach (var info in _tabs.Values)
-            {
-                if (info.ChildHwnd != IntPtr.Zero)
-                {
-                    PostChildBusMessage(info.ChildHwnd, msg);
-                }
-            }
-        }
-        catch { }
-    }
+        => ArmyCoordinator.BroadcastScript(scriptPath);
 
     private void MenuItem_LoadScriptAll_Click(object? sender, RoutedEventArgs e)
-    {
-        var windowService = Ioc.Default.GetRequiredService<IWindowService>();
-        windowService.RegisterManagedWindow("Script Repo", Ioc.Default.GetRequiredService<ScriptRepoViewModel>());
-        windowService.ShowManagedWindow("Script Repo");
-    }
+        => ArmyCoordinator.OpenScriptRepo();
 
     private async void MenuItem_LoginAll_Click(object? sender, RoutedEventArgs e)
     {
@@ -182,19 +127,11 @@ public partial class TabbedHostWindow
         string originalHeader = menuItem?.Header?.ToString() ?? "Login All Clients";
         if (menuItem != null) menuItem.IsEnabled = false;
 
-        int count = 1;
-        int total = _tabs.Values.Count(i => i.ChildHwnd != IntPtr.Zero);
-
-        foreach (var info in _tabs.Values)
+        await ArmyCoordinator.LoginAllAsync((count, total) =>
         {
-            if (info.ChildHwnd != IntPtr.Zero)
-            {
-                if (menuItem != null) menuItem.Header = $"Logging in... ({count}/{total})";
-                PostChildMessage(info.ChildHwnd, SkuaIpcMessages.Login, IntPtr.Zero, IntPtr.Zero);
-                await Task.Delay(2000);
-                count++;
-            }
-        }
+            if (menuItem != null)
+                menuItem.Header = $"Logging in... ({count}/{total})";
+        });
 
         if (menuItem != null)
         {
@@ -204,13 +141,7 @@ public partial class TabbedHostWindow
     }
 
     private void MenuItem_LogoutAll_Click(object? sender, RoutedEventArgs e)
-    {
-        foreach (var info in _tabs.Values)
-            if (info.ChildHwnd != IntPtr.Zero)
-                PostChildMessage(info.ChildHwnd, SkuaIpcMessages.Logout, IntPtr.Zero, IntPtr.Zero);
-    }
-
-    private readonly HostArmyJumpStore _armyJumpStore = new();
+        => ArmyCoordinator.LogoutAll();
 
     private async void MenuItem_MapTravel_Click(object? sender, RoutedEventArgs e)
     {
@@ -227,18 +158,17 @@ public partial class TabbedHostWindow
         view.JumpHistoryClicked += index =>
         {
             if (index >= 0 && index < _armyJumpStore.History.Count)
-                JumpArmyToDestination(_armyJumpStore.History[index]);
+                ArmyCoordinator.JumpToDestination(_armyJumpStore.History[index]);
         };
         view.ClearHistoryClicked += () =>
         {
-            _armyJumpStore.History.Clear();
-            _armyJumpStore.Save();
+            ArmyCoordinator.ClearHistory();
             RefreshHistory();
         };
         view.JumpPresetClicked += index =>
         {
             if (index >= 0 && index < _armyJumpStore.Presets.Count)
-                JumpArmyToDestination(_armyJumpStore.Presets[index]);
+                ArmyCoordinator.JumpToDestination(_armyJumpStore.Presets[index]);
         };
         view.CreatePresetClicked += async () =>
         {
@@ -259,17 +189,14 @@ public partial class TabbedHostWindow
         };
         view.DeletePresetClicked += index =>
         {
-            if (index < 0 || index >= _armyJumpStore.Presets.Count)
-                return;
-            _armyJumpStore.Presets.RemoveAt(index);
-            _armyJumpStore.Save();
+            ArmyCoordinator.DeletePresetAt(index);
             RefreshPresets(index);
         };
 
         dialog.AddButton("Jump to Map / Cell...", () =>
         {
             dialog.Hide();
-            MenuItem_JumpMap_Click(null, new RoutedEventArgs());
+            ArmyCoordinator.PromptJumpMap();
             dialog.Show();
         }, minWidth: 140);
         dialog.AddButton("Close", () => dialog.Close(), isCancel: true);
@@ -281,37 +208,7 @@ public partial class TabbedHostWindow
     }
 
     private void MenuItem_JumpMap_Click(object? sender, RoutedEventArgs e)
-    {
-        InputDialogViewModel vm = new("Jump Army to Map / Cell", "Enter destination as Map,Room,Cell (room is optional):", "e.g., yulgar,12345,Enter", false);
-        vm.DialogTextInput = $"{_armyJumpStore.LastJumpMap},{_armyJumpStore.LastJumpRoom},{_armyJumpStore.LastJumpCell}";
-
-        if (Ioc.Default.GetRequiredService<IDialogService>().ShowDialog(vm) != true)
-            return;
-
-        string[] parts = (vm.DialogTextInput ?? "").Split(',');
-        string targetMap = parts.Length > 0 ? parts[0].Trim() : "";
-        string targetRoom = parts.Length > 2 ? parts[1].Trim() : "";
-        string targetCell = parts.Length > 2 ? parts[2].Trim() : (parts.Length > 1 ? parts[1].Trim() : "Enter");
-
-        if (!string.IsNullOrWhiteSpace(targetMap))
-            JumpArmyToDestination(new ArmyJumpDestination { Map = targetMap, Room = targetRoom, Cell = string.IsNullOrWhiteSpace(targetCell) ? "Enter" : targetCell });
-    }
-
-    private void JumpArmyToDestination(ArmyJumpDestination destination)
-    {
-        _armyJumpStore.LastJumpMap = destination.Map.Trim();
-        _armyJumpStore.LastJumpRoom = destination.Room.Trim();
-        _armyJumpStore.LastJumpCell = string.IsNullOrWhiteSpace(destination.Cell) ? "Enter" : destination.Cell.Trim();
-
-        _armyJumpStore.Save();
-        string mapToJoin = string.IsNullOrWhiteSpace(_armyJumpStore.LastJumpRoom) ? _armyJumpStore.LastJumpMap : $"{_armyJumpStore.LastJumpMap}-{_armyJumpStore.LastJumpRoom}";
-        string pad = string.IsNullOrWhiteSpace(destination.Pad) ? "Spawn" : destination.Pad.Trim();
-        var jumpMsg = new JumpMapMessage(mapToJoin, _armyJumpStore.LastJumpCell, pad);
-
-        foreach (var info in _tabs.Values)
-            if (info.ChildHwnd != IntPtr.Zero)
-                PostChildBusMessage(info.ChildHwnd, jumpMsg);
-    }
+        => ArmyCoordinator.PromptJumpMap();
 
     private async Task<(bool Confirmed, int SelectedIndex, string SelectedText)> ShowArmyComboDialogAsync(
         string title,
@@ -373,7 +270,7 @@ public partial class TabbedHostWindow
     {
         if (_armyJumpStore.History.Count == 0)
         {
-            Ioc.Default.GetRequiredService<IDialogService>().ShowMessageBox("No recently visited maps yet. Maps will appear here as your open clients travel.", "Jump Map History");
+            ArmyCoordinator.ShowMessage("No recently visited maps yet. Maps will appear here as your open clients travel.", "Jump Map History");
             return;
         }
 
@@ -388,21 +285,18 @@ public partial class TabbedHostWindow
             leftActionText: "Clear History",
             onLeftAction: dlg =>
             {
-                _armyJumpStore.History.Clear();
-                _armyJumpStore.Save();
+                ArmyCoordinator.ClearHistory();
                 dlg.Close(false);
             });
 
         if (!confirmed || selectedIndex < 0 || selectedIndex >= history.Count)
             return;
 
-        JumpArmyToDestination(history[selectedIndex]);
+        ArmyCoordinator.JumpToDestination(history[selectedIndex]);
     }
 
     private async void MenuItem_SaveJumpMapPreset_Click(object? sender, RoutedEventArgs e)
-    {
-        await OpenJumpMapPresetEditor(null);
-    }
+        => await OpenJumpMapPresetEditor(null);
 
     private async Task OpenJumpMapPresetEditor(ArmyJumpDestination? existingPreset)
     {
@@ -421,33 +315,25 @@ public partial class TabbedHostWindow
             PadName = existingPreset?.Pad ?? "Spawn"
         };
 
-        if (existingPreset == null
-            && InstancesTabControl.SelectedItem is TabItem currentTab
-            && _tabs.TryGetValue(currentTab, out TabInfo? currentInfo)
-            && currentInfo.Process != null
-            && _armyJumpStore.LatestClientLocations.TryGetValue(currentInfo.Process.Id, out ArmyClientLocation? currentLocation)
-            && currentLocation != null
-            && currentLocation.UpdatedUtc >= DateTime.UtcNow.AddSeconds(-5)
-            && !string.IsNullOrWhiteSpace(currentLocation.Map))
+        if (existingPreset == null)
         {
-            view.MapName = currentLocation.Map;
-            view.RoomNumber = currentLocation.Room;
-            view.CellName = currentLocation.Cell;
-            view.PadName = currentLocation.Pad;
-            view.PresetName = currentLocation.Map + (string.IsNullOrWhiteSpace(currentLocation.Room) ? "" : "-" + currentLocation.Room);
+            ArmyClientLocation? currentLocation = ArmyCoordinator.GetRecentSelectedClientLocation();
+            if (currentLocation != null)
+            {
+                view.MapName = currentLocation.Map;
+                view.RoomNumber = currentLocation.Room;
+                view.CellName = currentLocation.Cell;
+                view.PadName = currentLocation.Pad;
+                view.PresetName = currentLocation.Map + (string.IsNullOrWhiteSpace(currentLocation.Room) ? "" : "-" + currentLocation.Room);
+            }
         }
 
         view.UseCurrentLocationClicked += () =>
         {
-            if (InstancesTabControl.SelectedItem is not TabItem selectedTab
-                || !_tabs.TryGetValue(selectedTab, out TabInfo? selectedInfo)
-                || selectedInfo.Process == null
-                || !_armyJumpStore.LatestClientLocations.TryGetValue(selectedInfo.Process.Id, out ArmyClientLocation? location)
-                || location == null
-                || location.UpdatedUtc < DateTime.UtcNow.AddSeconds(-5)
-                || string.IsNullOrWhiteSpace(location.Map))
+            ArmyClientLocation? location = ArmyCoordinator.GetRecentSelectedClientLocation();
+            if (location == null)
             {
-                Ioc.Default.GetRequiredService<IDialogService>().ShowMessageBox("The selected client has not reported a current location yet. Log in and wait a moment, then try again.", "Current Location");
+                ArmyCoordinator.ShowMessage("The selected client has not reported a current location yet. Log in and wait a moment, then try again.", "Current Location");
                 return;
             }
 
@@ -462,26 +348,8 @@ public partial class TabbedHostWindow
         dialog.AddButton("Cancel", () => dialog.Close(false), isCancel: true);
         dialog.AddButton("Save Preset", () =>
         {
-            string name = view.PresetName.Trim();
-            string map = view.MapName.Trim();
-            if (string.IsNullOrWhiteSpace(name) || string.IsNullOrWhiteSpace(map))
-            {
-                Ioc.Default.GetRequiredService<IDialogService>().ShowMessageBox("Enter both a preset name and map name.", "Create Map Preset");
-                return;
-            }
-
-            ArmyJumpDestination preset = existingPreset ?? new ArmyJumpDestination();
-            preset.Name = name;
-            preset.Map = map;
-            preset.Room = view.RoomNumber.Trim();
-            preset.Cell = string.IsNullOrWhiteSpace(view.CellName) ? "Enter" : view.CellName.Trim();
-            preset.Pad = string.IsNullOrWhiteSpace(view.PadName) ? "Spawn" : view.PadName.Trim();
-
-            _armyJumpStore.Presets.RemoveAll(item => !ReferenceEquals(item, preset) && item.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
-            if (existingPreset == null)
-                _armyJumpStore.Presets.Add(preset);
-            _armyJumpStore.Save();
-            dialog.Close(true);
+            if (ArmyCoordinator.TrySavePreset(existingPreset, view.PresetName, view.MapName, view.RoomNumber, view.CellName, view.PadName))
+                dialog.Close(true);
         }, isPrimary: true, isDefault: true, minWidth: 100);
 
         dialog.SetBody(view);
@@ -492,7 +360,7 @@ public partial class TabbedHostWindow
     {
         if (_armyJumpStore.Presets.Count == 0)
         {
-            Ioc.Default.GetRequiredService<IDialogService>().ShowMessageBox("No map presets saved yet. Use Save Current Map as Preset to add one.", "Map Presets");
+            ArmyCoordinator.ShowMessage("No map presets saved yet. Use Save Current Map as Preset to add one.", "Map Presets");
             return;
         }
 
@@ -508,7 +376,7 @@ public partial class TabbedHostWindow
         if (!confirmed || selectedIndex < 0 || selectedIndex >= presets.Count)
             return;
 
-        JumpArmyToDestination(presets[selectedIndex]);
+        ArmyCoordinator.JumpToDestination(presets[selectedIndex]);
     }
 
     private async void MenuItem_ManageJumpMapPresets_Click(object? sender, RoutedEventArgs e)
@@ -567,11 +435,7 @@ public partial class TabbedHostWindow
         deleteButton = dialog.AddButton("Delete Selected", () =>
         {
             int index = view.SelectedIndex;
-            if (index < 0 || index >= _armyJumpStore.Presets.Count)
-                return;
-
-            _armyJumpStore.Presets.RemoveAt(index);
-            _armyJumpStore.Save();
+            ArmyCoordinator.DeletePresetAt(index);
             RefreshPresets(index);
         }, minWidth: 120);
 
@@ -584,18 +448,10 @@ public partial class TabbedHostWindow
 
     private async void MenuItem_JumpPlayer_Click(object? sender, RoutedEventArgs e)
     {
-        SyncTabTitles();
-        List<string> players = _tabs
-            .Select(entry => GetTabLoggedInUsername(entry.Key, entry.Value, GetTabTitle(entry.Key)))
-            .Where(username => !string.IsNullOrWhiteSpace(username))
-            .Select(username => username!.Trim())
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .OrderBy(username => username, StringComparer.OrdinalIgnoreCase)
-            .ToList();
-
+        IReadOnlyList<string> players = ArmyCoordinator.GetAvailablePlayers();
         if (players.Count == 0)
         {
-            Ioc.Default.GetService<IDialogService>()?.ShowMessageBox("No logged-in player names were found in the open client tabs. Log in to at least one tab and try again.", "Jump All to Player");
+            ArmyCoordinator.ShowMessage("No logged-in player names were found in the open client tabs. Log in to at least one tab and try again.", "Jump All to Player");
             return;
         }
 
@@ -612,13 +468,7 @@ public partial class TabbedHostWindow
         if (!confirmed || string.IsNullOrWhiteSpace(targetPlayer))
             return;
 
-        _armyJumpStore.LastJumpPlayer = targetPlayer;
-        _armyJumpStore.Save();
-        var jumpPlayerMsg = new JumpPlayerMessage(targetPlayer);
-
-        foreach (var info in _tabs.Values)
-            if (info.ChildHwnd != IntPtr.Zero)
-                PostChildBusMessage(info.ChildHwnd, jumpPlayerMsg);
+        ArmyCoordinator.JumpToPlayer(targetPlayer);
     }
 
     private string GetTabTitle(TabItem tab)
@@ -635,46 +485,13 @@ public partial class TabbedHostWindow
     }
 
     private void MenuItem_JumpHouse_Click(object? sender, RoutedEventArgs e)
-    {
-        foreach (var info in _tabs.Values)
-            if (info.ChildHwnd != IntPtr.Zero)
-                PostChildMessage(info.ChildHwnd, SkuaIpcMessages.JumpHouse, IntPtr.Zero, IntPtr.Zero);
-    }
-
-    private string _lastAcceptQuestId = "";
+        => ArmyCoordinator.JumpHouseAll();
 
     private async void MenuItem_ChangeServerAll_Click(object? sender, RoutedEventArgs e)
     {
-        List<string> serverNames;
-        try
-        {
-            IScriptServers? scriptServers = Ioc.Default.GetService<IScriptServers>();
-            if (scriptServers is null)
-            {
-                Ioc.Default.GetService<IDialogService>()?.ShowMessageBox("The server service is unavailable. Please restart BonxieMux and try again.", "Change Server for All");
-                return;
-            }
-
-            List<Skua.Core.Models.Servers.Server> servers = await scriptServers.GetServers(true);
-            serverNames = servers
-                .Where(server => server.Online && !string.IsNullOrWhiteSpace(server.Name) && !string.IsNullOrWhiteSpace(server.IP))
-                .Select(server => server.Name.Trim())
-                .Distinct(StringComparer.OrdinalIgnoreCase)
-                .OrderBy(name => name, StringComparer.OrdinalIgnoreCase)
-                .ToList();
-        }
-        catch (Exception ex)
-        {
-            Trace.WriteLine($"Failed to load Army Control servers: {ex.GetType().Name}: {ex.Message}");
-            Ioc.Default.GetService<IDialogService>()?.ShowMessageBox("Could not load the current server list. Check your connection and try again.", "Change Server for All");
+        List<string>? serverNames = await ArmyCoordinator.LoadOnlineServerNamesAsync();
+        if (serverNames == null)
             return;
-        }
-
-        if (serverNames.Count == 0)
-        {
-            Ioc.Default.GetService<IDialogService>()?.ShowMessageBox("The server API did not return any online servers.", "Change Server for All");
-            return;
-        }
 
         string initialServer = serverNames.FirstOrDefault(name => name.Equals("Artix", StringComparison.OrdinalIgnoreCase)) ?? serverNames[0];
         var (confirmed, _, targetServer) = await ShowArmyComboDialogAsync(
@@ -690,46 +507,9 @@ public partial class TabbedHostWindow
         if (!confirmed || string.IsNullOrWhiteSpace(targetServer))
             return;
 
-        try
-        {
-            var serverMsg = new ChangeServerMessage(targetServer);
-            int sentCount = 0;
-            foreach (var info in _tabs.Values)
-            {
-                if (info.ChildHwnd != IntPtr.Zero)
-                {
-                    PostChildBusMessage(info.ChildHwnd, serverMsg);
-                    sentCount++;
-                }
-            }
-
-            if (sentCount == 0)
-                Ioc.Default.GetService<IDialogService>()?.ShowMessageBox("No active client windows were available to receive the server change.", "Change Server for All");
-        }
-        catch (Exception ex)
-        {
-            Trace.WriteLine($"Failed to broadcast Army Control server change: {ex.GetType().Name}: {ex.Message}");
-            Ioc.Default.GetService<IDialogService>()?.ShowMessageBox("Could not send the server change to the clients.", "Change Server for All");
-        }
+        ArmyCoordinator.BroadcastServerChange(targetServer);
     }
 
     private void MenuItem_AcceptQuest_Click(object? sender, RoutedEventArgs e)
-    {
-        var vm = new InputDialogViewModel("Accept Quest (Army)", "Enter quest ID to accept/register on all accounts:", "e.g., 1907", false);
-        vm.DialogTextInput = _lastAcceptQuestId;
-        
-        if (Ioc.Default.GetRequiredService<IDialogService>().ShowDialog(vm) == true)
-        {
-            string questId = vm.DialogTextInput?.Trim() ?? "";
-            if (int.TryParse(questId, out int parsedQuestId) && parsedQuestId > 0)
-            {
-                _lastAcceptQuestId = questId;
-                var questMsg = new AcceptQuestMessage(parsedQuestId, -1);
-                
-                foreach (var info in _tabs.Values)
-                    if (info.ChildHwnd != IntPtr.Zero)
-                        PostChildBusMessage(info.ChildHwnd, questMsg);
-            }
-        }
-    }
+        => ArmyCoordinator.PromptAcceptQuest();
 }

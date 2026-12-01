@@ -1,26 +1,28 @@
 using CommunityToolkit.Mvvm.ComponentModel;
-using CommunityToolkit.Mvvm.DependencyInjection;
 using CommunityToolkit.Mvvm.Input;
 using CommunityToolkit.Mvvm.Messaging;
-using Skua.Core.Interfaces;
 using Skua.Core.Messaging;
 using Skua.Core.Models;
 using Skua.Core.Utils;
 using Skua.Shared.Avalonia.ViewModels;
+using System;
 using System.Collections.Generic;
+using System.Linq;
 
 namespace Skua.Manager.Avalonia.ViewModels;
 
 public partial class ManagerMainViewModel : ObservableRecipient
 {
-    public ManagerMainViewModel(IEnumerable<TabItemViewModel> tabs, IDialogService dialogService, ISettingsService settingsService)
+    public ManagerMainViewModel(IEnumerable<TabItemViewModel> tabs, ManagerStatusBarViewModel statusBar)
     {
         Tabs = new(tabs);
         _selectedTab = Tabs[0];
-        _dialogService = dialogService;
-        _settingsService = settingsService;
+        StatusBar = statusBar;
+        StatusBar.SetTabSelector(SelectTabOfType);
         _title = $"BonxieMux Manager V{ClientFileSources.DisplayVersion}";
     }
+
+    public ManagerStatusBarViewModel StatusBar { get; }
 
     [ObservableProperty]
     private string _title = "BonxieMux Manager";
@@ -49,8 +51,12 @@ public partial class ManagerMainViewModel : ObservableRecipient
         StrongReferenceMessenger.Default.Send<UpdateScriptsMessage>(new(true));
     }
 
-    private readonly IDialogService _dialogService;
-    private readonly ISettingsService _settingsService;
+    public void SelectTabOfType(Type contentType)
+    {
+        TabItemViewModel? tab = Tabs.FirstOrDefault(t => contentType.IsInstanceOfType(t.Content));
+        if (tab != null)
+            SelectedTab = tab;
+    }
 
     public RangedObservableCollection<TabItemViewModel> Tabs { get; set; }
 

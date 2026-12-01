@@ -34,6 +34,8 @@ internal sealed class ChildSessionController
     private readonly IScriptServers _servers;
     private readonly IScriptQuest _quest;
     private readonly IScriptBank _bank;
+    private readonly IScriptSend _send;
+    private readonly IHotKeyService _hotKeys;
     private readonly ISettingsService _settings;
     private readonly IWindowService _windowService;
     private readonly IFlashUtil? _flash;
@@ -57,6 +59,8 @@ internal sealed class ChildSessionController
         IScriptServers servers,
         IScriptQuest quest,
         IScriptBank bank,
+        IScriptSend send,
+        IHotKeyService hotKeys,
         ISettingsService settings,
         IWindowService windowService,
         IFlashUtil? flash,
@@ -76,6 +80,8 @@ internal sealed class ChildSessionController
         _servers = servers;
         _quest = quest;
         _bank = bank;
+        _send = send;
+        _hotKeys = hotKeys;
         _settings = settings;
         _windowService = windowService;
         _flash = flash;
@@ -98,6 +104,8 @@ internal sealed class ChildSessionController
             Ioc.Default.GetRequiredService<IScriptServers>(),
             Ioc.Default.GetRequiredService<IScriptQuest>(),
             Ioc.Default.GetRequiredService<IScriptBank>(),
+            Ioc.Default.GetRequiredService<IScriptSend>(),
+            Ioc.Default.GetRequiredService<IHotKeyService>(),
             Ioc.Default.GetRequiredService<ISettingsService>(),
             Ioc.Default.GetRequiredService<IWindowService>(),
             Ioc.Default.GetService<IFlashUtil>(),
@@ -109,6 +117,113 @@ internal sealed class ChildSessionController
             static () => Ioc.Default.GetRequiredService<ScriptSchedulerViewModel>(),
             mainMenuVm,
             hostPipeName);
+
+    public bool TryHandleIpcCommand(uint uMsg, IntPtr wParam, out IntPtr result)
+    {
+        result = IntPtr.Zero;
+
+        if (uMsg == SkuaIpcMessages.Login)
+        {
+            Task.Run(() =>
+            {
+                string targetServer = string.IsNullOrWhiteSpace(_options.ReloginServer) ? "Twilly" : _options.ReloginServer;
+                _servers.Relogin(targetServer);
+            });
+            return true;
+        }
+
+        if (uMsg == SkuaIpcMessages.Logout)
+        {
+            _servers.Logout();
+            return true;
+        }
+
+        if (uMsg == SkuaIpcMessages.JumpHouse)
+        {
+            Task.Run(() =>
+            {
+                try
+                {
+                    if (_player.LoggedIn && !string.IsNullOrWhiteSpace(_player.Username))
+                        _send.Packet($"%xt%zm%house%1%{_player.Username}%");
+                }
+                catch { }
+            });
+            return true;
+        }
+
+        if (uMsg == SkuaIpcMessages.ArmySchedulerStop)
+        {
+            Dispatcher.UIThread.Post(() =>
+            {
+                var scheduler = _schedulerVm();
+                if (scheduler.StopQueueCommand.CanExecute(null))
+                    scheduler.StopQueueCommand.Execute(null);
+            });
+            return true;
+        }
+
+        if (uMsg == SkuaIpcMessages.CheckLogin)
+        {
+            result = new IntPtr(_player.LoggedIn ? 1 : 0);
+            return true;
+        }
+
+        if (uMsg == SkuaIpcMessages.AutoAttack)
+        {
+            bool start = wParam.ToInt32() == 1;
+            Dispatcher.UIThread.Post(() =>
+            {
+                _ = _autoVm();
+                if (start)
+                    StrongReferenceMessenger.Default.Send<StartAutoAttackMessage>();
+                else
+                    StrongReferenceMessenger.Default.Send<StopAutoMessage>();
+            });
+            return true;
+        }
+
+        if (uMsg == SkuaIpcMessages.OpenBank)
+        {
+            Dispatcher.UIThread.Post(() =>
+            {
+                try { _bank.Open(); } catch { }
+            });
+            return true;
+        }
+
+        if (uMsg == SkuaIpcMessages.ExecuteHotkey)
+        {
+            int actionId = wParam.ToInt32();
+            string? actionName = Skua.Core.AppStartup.HotKeys.GetActionNameById(actionId);
+            if (!string.IsNullOrEmpty(actionName))
+            {
+                Dispatcher.UIThread.Post(() =>
+                {
+                    try
+                    {
+                        if (actionName == "OpenBank")
+                            _bank.Open();
+                        else
+                            Skua.Core.AppStartup.HotKeys.ExecuteHotkeyActionDirect(actionName);
+                    }
+                    catch { }
+                });
+            }
+            return true;
+        }
+
+        if (uMsg == SkuaIpcMessages.ReloadHotkeys)
+        {
+            Dispatcher.UIThread.Post(() =>
+            {
+                try { _hotKeys.Reload(); } catch { }
+            });
+            return true;
+        }
+
+        return false;
+    }
 
     public EffectivePresentationState EvaluatePresentation(
         TabVisibilityMode visibility,

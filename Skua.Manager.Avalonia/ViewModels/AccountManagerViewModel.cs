@@ -47,6 +47,9 @@ public sealed partial class AccountManagerViewModel : BotControlViewModelBase
         IMessengerExtensions.Register<AccountManagerViewModel, ReplaceAccountInGroupMessage>(Messenger, this, (r, m) => r._ReplaceAccountInGroup(m.Group, m.CurrentAccount, m.ReplacementAccount));
         IMessengerExtensions.Register<AccountManagerViewModel, RefreshAccountDisplayNamesMessage>(Messenger, this, (r, _) => r.RefreshAccountDisplayNames());
         IMessengerExtensions.Register<AccountManagerViewModel, StartGroupMessage>(Messenger, this, (r, m) => r._StartGroup(m.Group, m.WithScript, m.NewWindow));
+        IMessengerExtensions.Register<AccountManagerViewModel, EditAccountMessage>(Messenger, this, (r, m) => r.EditAccountPrompt(m.Account));
+        IMessengerExtensions.Register<AccountManagerViewModel, AddAccountToGroupMessage>(Messenger, this, (r, m) => r.AddAccountToGroupPrompt(m.Account));
+        IMessengerExtensions.Register<AccountManagerViewModel, AddTagsMessage>(Messenger, this, (r, m) => r.EditAccountTagsPrompt(m.Account));
         StrongReferenceMessenger.Default.Register<AccountManagerViewModel, LoadScriptMessage, int>(this,
             (int)MessageChannels.ScriptStatus, (r, m) => r.HandleLoadScript(m));
 
@@ -354,12 +357,7 @@ public sealed partial class AccountManagerViewModel : BotControlViewModelBase
             SelectedAccountQuant--;
 
         foreach (IGroupItemViewModel group in Groups.ToList())
-        {
-            if (group.Accounts.Contains(account))
-            {
-                group.Accounts.Remove(account);
-            }
-        }
+            group.Accounts.Remove(account);
 
         Accounts.Remove(account);
         FilteredAccounts.Remove(account);
@@ -480,6 +478,97 @@ public sealed partial class AccountManagerViewModel : BotControlViewModelBase
     }
 
     public void SaveAccounts() => _SaveAccounts();
+
+    [RelayCommand]
+    private void AddGroupPrompt()
+    {
+        Skua.Shared.Avalonia.ViewModels.Dialogs.InputDialogViewModel inputDialog = new("Create Group", "Enter group name", "Group Name", false);
+        if (_dialogService.ShowDialog(inputDialog, "Create Group") == true && !string.IsNullOrWhiteSpace(inputDialog.DialogTextInput))
+            AddGroup(inputDialog.DialogTextInput.Trim());
+    }
+
+    [RelayCommand]
+    private void AddSelectedToGroupPrompt()
+    {
+        List<IAccountItemViewModel> selected = Accounts.Where(a => a.UseCheck).ToList();
+        if (selected.Count == 0)
+        {
+            _dialogService.ShowMessageBox("No accounts selected", "Add to Group");
+            return;
+        }
+
+        SelectGroupDialogViewModel dialogVm = new(Groups);
+        if (_dialogService.ShowDialog(dialogVm, "Add to Group") == true && dialogVm.SelectedGroup != null)
+        {
+            foreach (IAccountItemViewModel account in selected)
+                AddAccountToGroup(account, dialogVm.SelectedGroup);
+        }
+    }
+
+    [RelayCommand]
+    private void AddTagsToSelectedPrompt()
+    {
+        if (!Accounts.Any(a => a.UseCheck))
+        {
+            _dialogService.ShowMessageBox("No accounts selected", "Add Tags");
+            return;
+        }
+
+        Skua.Shared.Avalonia.ViewModels.Dialogs.InputDialogViewModel inputDialog = new("Add Tags to Selected", "Enter tags (comma-separated)", "Tags", false);
+        if (_dialogService.ShowDialog(inputDialog, "Add Tags") == true)
+            AddTagsToSelected(inputDialog.DialogTextInput);
+    }
+
+    public void EditAccountPrompt(IAccountItemViewModel account)
+    {
+        AccountEditorViewModel editorVm = new(account);
+        if (_dialogService.ShowDialog(editorVm, $"Edit Account - {account.Username}") == true)
+            TryUpdateAccount(account, editorVm.Username, editorVm.DisplayName, editorVm.Password, editorVm.ParsedTags);
+    }
+
+    public void EditAccountTagsPrompt(IAccountItemViewModel account)
+    {
+        Skua.Shared.Avalonia.ViewModels.Dialogs.InputDialogViewModel inputDialog = new("Edit Tags", "Enter tags (comma-separated)", "Tags", false)
+        {
+            DialogTextInput = string.Join(", ", account.Tags)
+        };
+        if (_dialogService.ShowDialog(inputDialog, "Edit Tags") == true)
+            ReplaceAccountTags(account, inputDialog.DialogTextInput);
+    }
+
+    public void AddAccountToGroupPrompt(IAccountItemViewModel account)
+    {
+        if (Accounts.Any(selectedAccount => selectedAccount.UseCheck))
+        {
+            AddSelectedToGroupPrompt();
+            return;
+        }
+
+        SelectGroupDialogViewModel dialogVm = new(Groups);
+        if (_dialogService.ShowDialog(dialogVm, "Add to Group") == true && dialogVm.SelectedGroup != null)
+            AddAccountToGroup(account, dialogVm.SelectedGroup);
+    }
+
+    public void ReplaceAccountInGroupPrompt(IGroupItemViewModel group, IAccountItemViewModel account)
+    {
+        List<IAccountItemViewModel> available = Accounts
+            .Where(a => !ReferenceEquals(a, account))
+            .Where(a => !group.Accounts.Any(ga => string.Equals(ga.Username, a.Username, StringComparison.OrdinalIgnoreCase)))
+            .ToList();
+
+        if (available.Count == 0)
+        {
+            _dialogService.ShowMessageBox("No available accounts to replace with.", "Replace Account");
+            return;
+        }
+
+        SelectAccountDialogViewModel dialogVm = new(available)
+        {
+            SelectedAccount = available[0]
+        };
+        if (_dialogService.ShowDialog(dialogVm, "Replace Account") == true && dialogVm.SelectedAccount is not null)
+            _ReplaceAccountInGroup(group, account, dialogVm.SelectedAccount);
+    }
 
     public bool TryUpdateAccount(IAccountItemViewModel account, string newUsername, string displayName, string password, IEnumerable<string> tags)
     {

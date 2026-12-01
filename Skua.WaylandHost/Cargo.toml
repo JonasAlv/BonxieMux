@@ -24,3 +24,12 @@ wayland-server = "0.31"
 lto = "thin"
 codegen-units = 1
 strip = "symbols"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }
+unwrap_used = "deny"
+todo = "deny"
+unimplemented = "deny"
+dbg_macro = "deny"
+undocumented_unsafe_blocks = "deny"
+missing_safety_doc = "allow"

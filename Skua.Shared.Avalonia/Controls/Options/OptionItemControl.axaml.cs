@@ -60,14 +60,16 @@ public partial class OptionItemControl : UserControl
         if (vm is CBOChoiceOptionItemViewModel choiceVm)
             return BuildCBOChoiceItem(choiceVm, compactText);
 
-        return vm.Tag switch
-        {
-            "1" => BuildBooleanItem(vm, compactText),
-            "2" => BuildTextItem(vm, compactText),
-            "3" => BuildNumberItem(vm, compactText),
-            "4" => BuildActionItem(vm, compactText),
-            _ => BuildFallbackItem(vm, compactText)
-        };
+        if (vm.DisplayType == typeof(bool))
+            return BuildBooleanItem(vm, compactText);
+
+        if (vm.DisplayType == typeof(string))
+            return BuildTextItem(vm, compactText);
+
+        if (IsNumericDisplayType(vm.DisplayType))
+            return BuildNumberItem(vm, compactText);
+
+        return BuildActionItem(vm, compactText);
     }
 
     private static Control BuildLabel(DisplayOptionItemViewModelBase vm, bool compactText = false)
@@ -246,20 +248,35 @@ public partial class OptionItemControl : UserControl
         return button;
     }
 
-    private static Control BuildBooleanItem(DisplayOptionItemViewModelBase vm, bool compactText = false)
+    public static ToggleSwitch CreateBoundBoolSwitch(DisplayOptionItemViewModelBase vm, bool bindTwoWay = true)
     {
         ToggleSwitch toggle = new()
         {
             OnContent = string.Empty,
             OffContent = string.Empty,
-            MinWidth = 0
+            MinWidth = 0,
+            VerticalAlignment = VerticalAlignment.Center
         };
-        BindValue(toggle, vm);
-        if (vm is CommandOptionItemViewModel commandVm)
-            toggle.IsCheckedChanged += (_, _) => commandVm.Command.Execute(toggle.IsChecked == true);
+        if (bindTwoWay)
+            BindValue(toggle, vm);
+        else
+            toggle.IsChecked = vm.Value is bool value && value;
 
-        return BuildRow(vm, toggle, compactText);
+        if (vm is CommandOptionItemViewModel commandVm)
+        {
+            toggle.IsCheckedChanged += (_, _) =>
+            {
+                bool next = toggle.IsChecked == true;
+                if (commandVm.Command.CanExecute(next))
+                    commandVm.Command.Execute(next);
+            };
+        }
+
+        return toggle;
     }
+
+    private static Control BuildBooleanItem(DisplayOptionItemViewModelBase vm, bool compactText = false)
+        => BuildRow(vm, CreateBoundBoolSwitch(vm), compactText);
 
     private static Control BuildTextItem(DisplayOptionItemViewModelBase vm, bool compact = false)
     {
@@ -271,7 +288,11 @@ public partial class OptionItemControl : UserControl
         }
         field.HorizontalAlignment = HorizontalAlignment.Stretch;
 
-        StackPanel panel = new() { Spacing = 6, Margin = new Thickness(0, 3) };
+        StackPanel panel = new()
+        {
+            Spacing = UiTokens.GetDouble(UiTokens.UiGapSm, 6),
+            Margin = new Thickness(0, UiTokens.GetDouble(UiTokens.UiGap2xs, 2))
+        };
         panel.Children.Add(BuildLabel(vm));
         panel.Children.Add(field);
         return panel;
@@ -364,7 +385,7 @@ public partial class OptionItemControl : UserControl
             {
                 Text = vm.SuffixText,
                 Classes = { "option-pill-suffix" },
-                Margin = new Thickness(0, 0, 8, 0)
+                Margin = new Thickness(0, 0, UiTokens.GetDouble(UiTokens.UiGapMd, 8), 0)
             };
             grid.Children.Add(suffix);
             Grid.SetColumn(suffix, 1);
@@ -381,20 +402,6 @@ public partial class OptionItemControl : UserControl
         button.Classes.Add("small");
         button.Classes.Add("w84");
         return BuildRow(vm, button, compactText);
-    }
-
-    private static Control BuildFallbackItem(DisplayOptionItemViewModelBase vm, bool compactText)
-    {
-        if (vm.DisplayType == typeof(bool))
-            return BuildBooleanItem(vm, compactText);
-
-        if (vm.DisplayType == typeof(string))
-            return BuildTextItem(vm, compactText);
-
-        if (IsNumericDisplayType(vm.DisplayType))
-            return BuildNumberItem(vm, compactText);
-
-        return BuildActionItem(vm, compactText);
     }
 
     private static void BindValue(TextBox textBox, DisplayOptionItemViewModelBase vm)

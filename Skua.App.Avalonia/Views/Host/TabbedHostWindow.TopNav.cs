@@ -86,7 +86,7 @@ public partial class TabbedHostWindow
         _overflowMenuItem = new MenuItem
         {
             Header = CreateNavIcon(CodiconKind.Ellipsis, UiTokens.UiIconMd, UiTokens.SkuaTextBrush),
-            Padding = new Thickness(7, 0),
+            Padding = new Thickness(UiTokens.GetDouble(UiTokens.UiGapSm, 6), 0),
             IsVisible = false
         };
         _overflowMenuItem.Classes.Add("top-nav-item");

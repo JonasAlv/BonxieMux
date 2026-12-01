@@ -33,6 +33,15 @@ public static class Services
         services.AddSingleton<AccountManagerViewModel>();
         services.AddSingleton<ArmyQueueViewModel>();
         services.AddSingleton<ISchedulerService, SchedulerService>();
+        services.AddSingleton<System.Func<Skua.Core.Models.ScheduledJob, JobEditorDialogViewModel>>(s => job => new JobEditorDialogViewModel(
+            job,
+            s.GetRequiredService<IAccountStore>(),
+            s.GetRequiredService<IArmyQueueStore>(),
+            s.GetRequiredService<IServerCatalogService>(),
+            s.GetRequiredService<IScriptConfigLauncher>(),
+            s.GetRequiredService<IFileDialogService>(),
+            s.GetRequiredService<IDialogService>(),
+            s.GetRequiredService<ISettingsService>()));
         services.AddSingleton<SchedulerViewModel>();
         services.AddSingleton<LauncherViewModel>();
         services.AddSingleton<AppUpdaterViewModel>();
@@ -53,8 +62,10 @@ public static class Services
         });
         services.AddSingleton<AboutViewModel>();
         services.AddSingleton<ChangeLogsViewModel>();
+        services.AddSingleton<ManagerStatusBarViewModel>();
         services.AddSingleton(SkuaManager.CreateViewModel);
         services.AddSingleton(SkuaManager.CreateOptionsViewModel);
+        services.AddSingleton<Views.MainWindow>();
 
         return services;
     }

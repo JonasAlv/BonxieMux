@@ -1,8 +1,8 @@
 using CommunityToolkit.Mvvm.ComponentModel;
-using CommunityToolkit.Mvvm.DependencyInjection;
 using CommunityToolkit.Mvvm.Input;
 using CommunityToolkit.Mvvm.Messaging;
 using Microsoft.Extensions.DependencyInjection;
+using Skua.App.Avalonia.Services;
 using Skua.App.Avalonia.ViewModels.Options;
 using Skua.Core.Interfaces;
 using Skua.Core.Interfaces.Services;
@@ -47,9 +47,11 @@ internal class Options
         List<DisplayOptionItemViewModelBase> options = new();
         if (source.IsLocal)
         {
-            options.Add(new CommandOptionItemViewModel<bool>("Upgrade Name Colour", "1", new RelayCommand<bool>(b => Ioc.Default.GetRequiredService<IFlashUtil>().SetGameObject("world.myAvatar.pMC.pname.ti.textColor", b ? 0x8CD5FF : 0xFFFFFF))));
-            options.Add(new CommandOptionItemViewModel<bool>("Staff Name Colour", "1", new RelayCommand<bool>(b => Ioc.Default.GetRequiredService<IFlashUtil>().SetGameObject("world.myAvatar.pMC.pname.ti.textColor", b ? 0xFECB38 : 0xFFFFFF))));
-            options.Add(new CommandOptionItemViewModel<IRelayCommand>("Reload Map", "4", new RelayCommand(Ioc.Default.GetRequiredService<IScriptMap>().Reload)) { ActionText = "Reload" });
+            IFlashUtil flash = s.GetRequiredService<IFlashUtil>();
+            IScriptMap map = s.GetRequiredService<IScriptMap>();
+            options.Add(new CommandOptionItemViewModel<bool>("Upgrade Name Colour", "1", new RelayCommand<bool>(b => flash.SetGameObject("world.myAvatar.pMC.pname.ti.textColor", b ? 0x8CD5FF : 0xFFFFFF))));
+            options.Add(new CommandOptionItemViewModel<bool>("Staff Name Colour", "1", new RelayCommand<bool>(b => flash.SetGameObject("world.myAvatar.pMC.pname.ti.textColor", b ? 0xFECB38 : 0xFFFFFF))));
+            options.Add(new CommandOptionItemViewModel<IRelayCommand>("Reload Map", "4", new RelayCommand(map.Reload)) { ActionText = "Reload" });
         }
 
         foreach ((string name, Type type) in source.Properties)
@@ -85,10 +87,13 @@ internal class Options
 
     internal static ApplicationOptionsViewModel CreateAppOptions(IServiceProvider s)
     {
+        ISettingsService settings = s.GetRequiredService<ISettingsService>();
+        MugetsuConfigStore mugetsuStore = new();
         List<DisplayOptionItemViewModelBase> appOptions = new()
         {
             CreateSettingOptionItem<bool>("Show Character Name on Tabs", "Display each tab's logged-in character name instead of Tab 1, Tab 2, ... (hidden automatically when Streamer Mode is on)", "ShowCharNameOnTabs", true),
             CreateSettingOptionItem<bool>("Show Character Name in Detached Title", "Display the logged-in character name next to BonxieMux in detached client window title bars (hidden automatically when Streamer Mode is on)", "ShowCharNameInDetachedTitle"),
+            CreateSettingOptionItem<bool>("Prevent System Sleep", "Keep the PC awake while BonxieMux is running so active connections do not drop (your monitor can still turn off)", "PreventSystemSleep", true),
             CreateSettingOptionItem<bool>("Save Logs to File", "Append Script and Debug logs to BonxieMux's logs folder in the background", "SaveLogsToFile"),
             CreateSettingOptionItem<bool>("Auto Update Scripts", "Whether to auto update scripts when launching the Manager or the game client (the client asks first when this is off), needs \"Check for Scripts Updates\" to be true", "AutoUpdateBotScripts"),
             CreateSettingOptionItem<bool>("Check for Script Updates", "Whether to check for scripts updates when launching the Manager or the game client", "CheckBotScriptsUpdates"),
@@ -100,14 +105,14 @@ internal class Options
             {
                 if (!int.TryParse(value, out int result) || result < 1)
                     return;
-                Ioc.Default.GetRequiredService<ISettingsService>().Set("AnimationFrameRate", result);
-            }), s.GetRequiredService<ISettingsService>().Get<int>("AnimationFrameRate")),
+                settings.Set("AnimationFrameRate", result);
+            }), settings.Get<int>("AnimationFrameRate")),
             new CommandOptionItemViewModel<int>("Relogin Try Delay", "Delay in milliseconds between login attempts when disconnected", "ReloginTryDelay", "ms", new RelayCommand<string>(value =>
             {
                 if (!int.TryParse(value, out int result) || result < 0)
                     return;
-                Ioc.Default.GetRequiredService<ISettingsService>().Set("ReloginTryDelay", result);
-            }), s.GetRequiredService<ISettingsService>().Get<int>("ReloginTryDelay")),
+                settings.Set("ReloginTryDelay", result);
+            }), settings.Get<int>("ReloginTryDelay")),
             CreateSettingOptionItem<bool>("Relogin Watchdog", "Watch for unexpected disconnections, even with no script running, and relog when Auto Relogin (Game Options) is on. Off leaves relogs to kicks and server logouts", "ReloginWatchdog"),
             new CommandOptionItemViewModel<IRelayCommand>("Clear Flash Cache", "ClearFlashCache", new RelayCommand(() =>
             {
@@ -121,85 +126,37 @@ internal class Options
             }))
         };
 
-        string ruffleDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "ruffle");
         bool syncingMugetsu = false;
 
-        string ReadMugetsuFile(string fileName)
-        {
-            string path = Path.Combine(ruffleDir, fileName);
-            if (!File.Exists(path))
-                return string.Empty;
-            try { return File.ReadAllText(path).Trim(); } catch { return string.Empty; }
-        }
-
-        void WriteMugetsuFile(string fileName, string? content)
-        {
-            try
-            {
-                string path = Path.Combine(ruffleDir, fileName);
-                if (string.IsNullOrEmpty(content))
-                {
-                    if (File.Exists(path))
-                        File.Delete(path);
-                    return;
-                }
-                Directory.CreateDirectory(ruffleDir);
-                Skua.Core.Models.ClientFileSources.RestrictDirectoryPermissions(ruffleDir);
-                File.WriteAllText(path, content);
-                Skua.Core.Models.ClientFileSources.RestrictFilePermissions(path);
-            }
-            catch { }
-        }
-
-        int ReadPerfIdx() => ReadMugetsuFile("mugetsu-performance.txt").ToLowerInvariant() switch
-        {
-            "balanced" => 1,
-            "fast" => 2,
-            _ => 0
-        };
         var perfChoice = new CBOChoiceOptionItemViewModel(
             "Performance Mode",
             "Fewer pixels: faster on weak graphics (Off, Balanced 75%, Fast 50%). Applies immediately to all tabs.",
             "MugetsuPerformanceMode",
             new List<string> { "Off", "Balanced", "Fast" },
-            ReadPerfIdx());
+            mugetsuStore.ReadPerformanceIndex());
         perfChoice.PropertyChanged += (_, e) =>
         {
             if (syncingMugetsu || e.PropertyName != nameof(DisplayOptionItemViewModelBase.Value))
                 return;
-            string val = perfChoice.Value switch { 1 => "balanced", 2 => "fast", _ => "off" };
-            WriteMugetsuFile("mugetsu-performance.txt", val == "off" ? null : val + "\n");
+            string val = mugetsuStore.WritePerformanceMode(Convert.ToInt32(perfChoice.Value));
             Views.MainWindow.BroadcastMugetsuSetting("performance", val);
         };
         appOptions.Add(perfChoice);
 
-        int ReadGraphicsIdx() => ReadMugetsuFile("mugetsu-graphics.txt").ToLowerInvariant() switch
-        {
-            "vulkan" => 1,
-            "gl" => 2,
-            _ => 0
-        };
         var graphicsChoice = new CBOChoiceOptionItemViewModel(
             "* Graphics API",
             "Graphics backend for Mugetsu (Auto, Vulkan, OpenGL). Requires tab restart to take effect.",
             "GraphicsApi",
             new List<string> { "Auto", "Vulkan", "OpenGL" },
-            ReadGraphicsIdx());
+            mugetsuStore.ReadGraphicsApiIndex());
         graphicsChoice.PropertyChanged += (_, e) =>
         {
             if (syncingMugetsu || e.PropertyName != nameof(DisplayOptionItemViewModelBase.Value))
                 return;
-            string? toWrite = graphicsChoice.Value switch
-            {
-                1 => "vulkan\n",
-                2 => "gl\n",
-                _ => null
-            };
-            WriteMugetsuFile("mugetsu-graphics.txt", toWrite);
+            mugetsuStore.WriteGraphicsApi(Convert.ToInt32(graphicsChoice.Value));
         };
         appOptions.Add(graphicsChoice);
 
-        bool ReadInterpOn() => File.Exists(Path.Combine(ruffleDir, "mugetsu-interpolation.txt"));
         var interpOption = new CommandOptionItemViewModel<bool>(
             "* Frame Interpolation",
             "Smoother motion, best on strong PCs. Applies to all tabs; enabling requires tab restart if Mugetsu started without it.",
@@ -208,93 +165,54 @@ internal class Options
             {
                 if (syncingMugetsu)
                     return;
-                WriteMugetsuFile("mugetsu-interpolation.txt", on ? "on\n" : null);
+                mugetsuStore.WriteFrameInterpolation(on);
                 Views.MainWindow.BroadcastMugetsuSetting("interpolation", on ? "true" : "false");
             }),
-            ReadInterpOn());
+            mugetsuStore.ReadFrameInterpolation());
         appOptions.Add(interpOption);
 
-        int ReadPacingIdx() => File.Exists(Path.Combine(ruffleDir, "mugetsu-uncapped.txt")) ? 1 : 0;
         var pacingChoice = new CBOChoiceOptionItemViewModel(
             "Frame Pacing",
             "V-sync or Uncapped (for G-Sync / FreeSync when Frame Interpolation is on). Applies immediately to all tabs.",
             "MugetsuFramePacing",
             new List<string> { "V-sync", "Uncapped" },
-            ReadPacingIdx());
+            mugetsuStore.ReadFramePacingIndex());
         pacingChoice.PropertyChanged += (_, e) =>
         {
             if (syncingMugetsu || e.PropertyName != nameof(DisplayOptionItemViewModelBase.Value))
                 return;
             bool on = pacingChoice.Value is 1;
-            WriteMugetsuFile("mugetsu-uncapped.txt", on ? "on\n" : null);
+            mugetsuStore.WriteFramePacing(on);
             Views.MainWindow.BroadcastMugetsuSetting("uncapped", on ? "true" : "false");
         };
         appOptions.Add(pacingChoice);
 
-        int ReadFpsLimitIdx() => ReadMugetsuFile("mugetsu-fps-limit.txt").ToLowerInvariant() switch
-        {
-            "screen" => 1,
-            "60" => 2,
-            "120" => 3,
-            "144" => 4,
-            "165" => 5,
-            "240" => 6,
-            "360" => 7,
-            _ => 0
-        };
         var fpsLimitChoice = new CBOChoiceOptionItemViewModel(
             "FPS Limit",
             "Caps uncapped interpolated frames (Off, Screen refresh rate, or fixed FPS). Applies immediately to all tabs.",
             "MugetsuFpsLimit",
             new List<string> { "Off", "Screen", "60", "120", "144", "165", "240", "360" },
-            ReadFpsLimitIdx());
+            mugetsuStore.ReadFpsLimitIndex());
         fpsLimitChoice.PropertyChanged += (_, e) =>
         {
             if (syncingMugetsu || e.PropertyName != nameof(DisplayOptionItemViewModelBase.Value))
                 return;
-            string val = fpsLimitChoice.Value switch
-            {
-                1 => "screen",
-                2 => "60",
-                3 => "120",
-                4 => "144",
-                5 => "165",
-                6 => "240",
-                7 => "360",
-                _ => "off"
-            };
-            WriteMugetsuFile("mugetsu-fps-limit.txt", val == "off" ? null : val);
+            string val = mugetsuStore.WriteFpsLimit(Convert.ToInt32(fpsLimitChoice.Value));
             Views.MainWindow.BroadcastMugetsuSetting("fps_limit", val);
         };
         appOptions.Add(fpsLimitChoice);
 
-        int ReadMemLimitIdx() => ReadMugetsuFile("mugetsu-memory-limit.txt") switch
-        {
-            "1024" => 1,
-            "2048" => 2,
-            "3072" => 3,
-            "4096" => 4,
-            _ => 0
-        };
         var memLimitChoice = new CBOChoiceOptionItemViewModel(
             "Memory Limit",
             "Mugetsu tries to stay under this limit by trimming unused shapes, textures, and heap pages. Applies immediately to all tabs.",
             "MugetsuMemoryLimitMb",
             new List<string> { "Off", "1 GB", "2 GB", "3 GB", "4 GB" },
-            ReadMemLimitIdx());
+            mugetsuStore.ReadMemoryLimitIndex());
         memLimitChoice.PropertyChanged += (_, e) =>
         {
             if (syncingMugetsu || e.PropertyName != nameof(DisplayOptionItemViewModelBase.Value))
                 return;
-            string mb = memLimitChoice.Value switch
-            {
-                1 => "1024",
-                2 => "2048",
-                3 => "3072",
-                4 => "4096",
-                _ => "0"
-            };
-            WriteMugetsuFile("mugetsu-memory-limit.txt", mb == "0" ? null : mb);
+            string mb = mugetsuStore.WriteMemoryLimit(Convert.ToInt32(memLimitChoice.Value));
             Views.MainWindow.BroadcastMugetsuSetting("memory_limit", mb);
         };
         appOptions.Add(memLimitChoice);
@@ -305,7 +223,6 @@ internal class Options
             "MugetsuFreeMemoryNow",
             new RelayCommand(() => Views.MainWindow.BroadcastMugetsuSetting("free_memory", "1"))));
 
-        bool ReadShowFpsOn() => File.Exists(Path.Combine(ruffleDir, "mugetsu-show-fps.txt"));
         var showFpsOption = new CommandOptionItemViewModel<bool>(
             "Show FPS",
             "Show Mugetsu's corner FPS counter overlay. Applies immediately to all tabs.",
@@ -314,10 +231,10 @@ internal class Options
             {
                 if (syncingMugetsu)
                     return;
-                WriteMugetsuFile("mugetsu-show-fps.txt", on ? "on\n" : null);
+                mugetsuStore.WriteShowFps(on);
                 Views.MainWindow.BroadcastMugetsuSetting("show_fps", on ? "true" : "false");
             }),
-            ReadShowFpsOn());
+            mugetsuStore.ReadShowFps());
         appOptions.Add(showFpsOption);
 
         void RefreshMugetsuFromDisk()
@@ -325,13 +242,13 @@ internal class Options
             syncingMugetsu = true;
             try
             {
-                perfChoice.Value = ReadPerfIdx();
-                graphicsChoice.Value = ReadGraphicsIdx();
-                interpOption.Value = ReadInterpOn();
-                pacingChoice.Value = ReadPacingIdx();
-                fpsLimitChoice.Value = ReadFpsLimitIdx();
-                memLimitChoice.Value = ReadMemLimitIdx();
-                showFpsOption.Value = ReadShowFpsOn();
+                perfChoice.Value = mugetsuStore.ReadPerformanceIndex();
+                graphicsChoice.Value = mugetsuStore.ReadGraphicsApiIndex();
+                interpOption.Value = mugetsuStore.ReadFrameInterpolation();
+                pacingChoice.Value = mugetsuStore.ReadFramePacingIndex();
+                fpsLimitChoice.Value = mugetsuStore.ReadFpsLimitIndex();
+                memLimitChoice.Value = mugetsuStore.ReadMemoryLimitIndex();
+                showFpsOption.Value = mugetsuStore.ReadShowFps();
             }
             finally
             {
@@ -341,11 +258,11 @@ internal class Options
 
         return new ApplicationOptionsViewModel(appOptions, RefreshMugetsuFromDisk);
 
-        static RelayCommand<T> CreateSettingCommand<T>(string key) => new(b =>
+        RelayCommand<T> CreateSettingCommand<T>(string key) => new(b =>
         {
-            Ioc.Default.GetRequiredService<ISettingsService>().Set(key, b);
+            settings.Set(key, b);
             StrongReferenceMessenger.Default.Send(new AppSettingChangedMessage(key, b));
         });
-        static CommandOptionItemViewModel<T> CreateSettingOptionItem<T>(string content, string description, string key, T defaultValue = default!) => new(content, description, key, (IRelayCommand)CreateSettingCommand<T>(key), Ioc.Default.GetRequiredService<ISettingsService>().Get(key, defaultValue));
+        CommandOptionItemViewModel<T> CreateSettingOptionItem<T>(string content, string description, string key, T defaultValue = default!) => new(content, description, key, (IRelayCommand)CreateSettingCommand<T>(key), settings.Get(key, defaultValue));
     }
 }

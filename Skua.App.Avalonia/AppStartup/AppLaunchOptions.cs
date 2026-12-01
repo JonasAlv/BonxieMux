@@ -100,7 +100,7 @@ public sealed class AppLaunchOptions
                 string? val = NextValue();
                 if (val is not null)
                 {
-                    long.TryParse(val, out embedHwnd);
+                    _ = long.TryParse(val, out embedHwnd);
                     forwarded.Add(arg);
                     forwarded.Add(val);
                 }
@@ -116,7 +116,7 @@ public sealed class AppLaunchOptions
                 string? val = NextValue();
                 if (val is not null)
                 {
-                    int.TryParse(val, out hostPid);
+                    _ = int.TryParse(val, out hostPid);
                     forwarded.Add(arg);
                     forwarded.Add(val);
                 }

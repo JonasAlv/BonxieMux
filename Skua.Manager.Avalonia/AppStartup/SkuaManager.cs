@@ -32,7 +32,7 @@ internal class SkuaManager
             new((string)"Themes", s.GetRequiredService<ApplicationThemesViewModel>()),
             new((string)"About", s.GetRequiredService<AboutViewModel>()),
         };
-        return new(tabs, s.GetRequiredService<IDialogService>(), s.GetRequiredService<ISettingsService>());
+        return new(tabs, s.GetRequiredService<ManagerStatusBarViewModel>());
     }
 
     internal static ManagerOptionsViewModel CreateOptionsViewModel(IServiceProvider s)

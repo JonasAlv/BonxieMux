@@ -58,7 +58,7 @@ public partial class ScheduleScriptStepViewModel : ObservableObject
     [ObservableProperty]
     private string _scriptPath = string.Empty;
 
-    public string Storage => $"Queue_{Path.GetFileNameWithoutExtension(ScriptPath)}_{Id}";
+    public string Storage => Skua.Manager.Avalonia.Services.Scheduler.ScheduledJobStore.GetStepStorageName(ScriptPath, Id);
 }
 
 public partial class JobEditorDialogViewModel : ObservableObject
@@ -205,7 +205,6 @@ public partial class JobEditorDialogViewModel : ObservableObject
 
     partial void OnUse24HourFormatChanged(bool value)
     {
-        _settingsService?.Set("SchedulerUse24HourTime", value);
         OnPropertyChanged(nameof(TimePreviewText));
     }
 
@@ -667,6 +666,7 @@ public partial class JobEditorDialogViewModel : ObservableObject
         _originalJob.ConflictPolicy = SelectedConflictPolicy;
         _originalJob.PostRun.ExitClientOnFinish = ExitClientOnFinish;
         _originalJob.PostRun.PowerAction = SelectedPowerAction;
+        _settingsService?.Set("SchedulerUse24HourTime", Use24HourFormat);
 
         Cleanup();
         DialogResult = true;
