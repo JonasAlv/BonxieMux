@@ -159,7 +159,7 @@ internal static class AppShutdownCoordinator
                     catch { }
                 });
 
-                await Task.WhenAny(cleanupTask, Task.Delay(1500));
+                await cleanupTask.WaitAsync(TimeSpan.FromMilliseconds(1500));
             }
             catch { }
             finally
