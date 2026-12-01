@@ -268,18 +268,16 @@ public sealed partial class RosterWindow : Window
             summon.Classes.Add("skua-primary");
         summon.Click += (_, _) => { _plugin.ToggleFollower(account.Username); Refresh(force: true); };
 
-        string? summonBlock = null;
-        if (!summonedByMe)
-            summonBlock = pluginOff ? "ButlerV5 is disabled."
-                : iAmButler ? $"You're following {_plugin.FollowingWho}; stop before summoning anyone."
-                : amFollowing ? $"You're following {account.Username}; stop first."
-                : followingMe ? $"{account.Username} is already following you manually."
-                : followingOther ? $"{account.Username} is already following {account.Following}."
-                : differentServer ? $"{account.Username} is on {account.Server}; cross-server summoning is unavailable."
-                : account.ScriptOn ? $"{account.Username} is running a script."
-                : account.Followers.Count > 0 ? $"{account.Username} has summoned butlers of their own."
-                : account.Parking ? $"{account.Username} is parking; wait until it settles."
-                : null;
+        string? summonBlock = summonedByMe
+            ? null
+            : ButlerDomainHelpers.GetSummonBlockReason(
+                account,
+                pluginOff,
+                _plugin.FollowingWho,
+                amFollowing,
+                followingMe,
+                followingOther,
+                differentServer);
         if (summonBlock != null)
         {
             summon.IsEnabled = false;

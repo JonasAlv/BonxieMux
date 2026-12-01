@@ -81,7 +81,7 @@ public partial class CosmeticsWindow : Window
 
         try
         {
-            _service.CaptureOriginalStateIfEmpty();
+            await Task.Run(() => _service.CaptureOriginalStateIfEmpty());
             RefreshSetsList();
             RefreshCcTabFromAvatar();
 
@@ -115,6 +115,10 @@ public partial class CosmeticsWindow : Window
     }
     private void CosmeticsWindow_Closing(object? sender, WindowClosingEventArgs e)
     {
+        CancellationTokenSource? equipCts = Interlocked.Exchange(ref _equipSetCts, null);
+        try { equipCts?.Cancel(); } catch { }
+        try { equipCts?.Dispose(); } catch { }
+
         if (_service != null)
         {
             _service.CatalogUpdated -= OnServiceCatalogUpdated;
@@ -130,15 +134,21 @@ public partial class CosmeticsWindow : Window
         BtnCopyTarget.IsEnabled = false;
         QuickActionBarStatus.Text = "Reading target avatar...";
 
-        var (success, message) = await _service.CopyTargetLookAsync();
-
-        Dispatcher.UIThread.Post(() =>
+        try
         {
-            BtnCopyTarget.IsEnabled = true;
+            var (success, message) = await Task.Run(() => _service.CopyTargetLookAsync());
             QuickActionBarStatus.Text = message;
             if (success)
                 RefreshCcTabFromAvatar();
-        });
+        }
+        catch (Exception ex)
+        {
+            QuickActionBarStatus.Text = $"Copy failed: {ex.Message}";
+        }
+        finally
+        {
+            BtnCopyTarget.IsEnabled = true;
+        }
     }
 
     private void RoomPlayersCombo_DropDownOpened(object? sender, EventArgs e)
@@ -158,19 +168,41 @@ public partial class CosmeticsWindow : Window
             return;
         }
 
+        Button? copyBtn = sender as Button;
+        if (copyBtn != null)
+            copyBtn.IsEnabled = false;
         QuickActionBarStatus.Text = $"Copying look from {name}...";
-        var (success, message) = await _service.CopyPlayerLookByNameAsync(name);
-        QuickActionBarStatus.Text = message;
-        if (success)
-            RefreshCcTabFromAvatar();
+        try
+        {
+            var (success, message) = await Task.Run(() => _service.CopyPlayerLookByNameAsync(name));
+            QuickActionBarStatus.Text = message;
+            if (success)
+                RefreshCcTabFromAvatar();
+        }
+        catch (Exception ex)
+        {
+            QuickActionBarStatus.Text = $"Copy failed: {ex.Message}";
+        }
+        finally
+        {
+            if (copyBtn != null)
+                copyBtn.IsEnabled = true;
+        }
     }
 
     private async void BtnResetRealGear_Click(object? sender, RoutedEventArgs e)
     {
         QuickActionBarStatus.Text = "Reverting to real inventory gear & colors...";
-        await _service.RevertToRealGearAsync();
-        RefreshCcTabFromAvatar();
-        QuickActionBarStatus.Text = "Reverted to actual equipped gear & colors!";
+        try
+        {
+            await Task.Run(() => _service.RevertToRealGearAsync());
+            RefreshCcTabFromAvatar();
+            QuickActionBarStatus.Text = "Reverted to actual equipped gear & colors!";
+        }
+        catch (Exception ex)
+        {
+            QuickActionBarStatus.Text = $"Reset failed: {ex.Message}";
+        }
     }
 
     private void RefreshCcTabFromAvatar()
@@ -592,16 +624,32 @@ public partial class CosmeticsWindow : Window
         _service.AddSavedSet(set);
     }
 
+    private CancellationTokenSource? _equipSetCts;
+
+    private async Task EquipSetWithGuardAsync(CosmeticSet set)
+    {
+        CancellationTokenSource nextCts = new();
+        CancellationTokenSource? prev = Interlocked.Exchange(ref _equipSetCts, nextCts);
+        try { prev?.Cancel(); } catch { }
+        try { prev?.Dispose(); } catch { }
+
+        try
+        {
+            await Task.Run(() => _service.EquipSetAsync(set, nextCts.Token), nextCts.Token);
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex)
+        {
+            _bot?.Log($"[Cosmetics] Equip set error: {ex.Message}");
+        }
+    }
+
     private async void EquipSelectedSet_Click(object? sender, RoutedEventArgs e)
     {
         if (_inspectedSet != null)
-        {
-            await _service.EquipSetAsync(_inspectedSet);
-        }
+            await EquipSetWithGuardAsync(_inspectedSet);
         else if (SetsListBox.SelectedItem is CosmeticSet set)
-        {
-            await _service.EquipSetAsync(set);
-        }
+            await EquipSetWithGuardAsync(set);
     }
 
     private void DeleteSelectedSet_Click(object? sender, RoutedEventArgs e)
@@ -641,17 +689,13 @@ public partial class CosmeticsWindow : Window
     private async void ApplySetItem_Click(object? sender, RoutedEventArgs e)
     {
         if (sender is Button btn && btn.Tag is CosmeticSet set)
-        {
-            await _service.EquipSetAsync(set);
-        }
+            await EquipSetWithGuardAsync(set);
     }
 
     private async void SetsListBox_DoubleTapped(object? sender, TappedEventArgs e)
     {
         if (SetsListBox.SelectedItem is CosmeticSet set)
-        {
-            await _service.EquipSetAsync(set);
-        }
+            await EquipSetWithGuardAsync(set);
     }
 
     #endregion

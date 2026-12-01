@@ -139,9 +139,13 @@ public class Follower
         _log = log;
     }
 
+    private readonly object _lifecycleLock = new();
+
     public void Start(string master, FollowSource source)
     {
-        Stop();
+        lock (_lifecycleLock)
+        {
+            Stop();
 
         Master = master;
         Source = source;
@@ -180,43 +184,49 @@ public class Follower
             $"instantWarnings={_settings.InstantWarnings()} questBypass={_settings.QuestBypasses()} questClone={_settings.QuestClone()}");
         _log($"Following {master} ({source}).", $"Following the master ({source}).");
 
-        _loop = Task.Run(() => Run(master, token), token);
+            _loop = Task.Run(() => Run(master, token), token);
+        }
     }
 
     public void Stop(bool park = false)
     {
-        if (_cts == null)
+        lock (_lifecycleLock)
         {
+            if (_cts == null)
+            {
+                ClearSyncedQuestRegistrations();
+                Source = FollowSource.None;
+                return;
+            }
+
+            _bot.Events.ExtensionPacketReceived -= PacketListener;
+            try { _bot.Flash.FlashCall -= OnFlashCall; } catch { }
+            _cts.Cancel();
+            bool loopFinished = false;
+            try { loopFinished = _loop?.Wait(5000) ?? true; } catch { loopFinished = true; }
+            if (loopFinished)
+                _cts.Dispose();
+            _cts = null;
+            _loop = null;
             ClearSyncedQuestRegistrations();
+
+            StopSkills();
+            StopAttacking(deaggroJump: true);
+            RevertAntiLag();
+            RevertButlerOptions();
+            // A parked butler may still be in someone else's house after an unreachable
+            // direct join. On release, only skip the house transfer if it is truly home.
+            if (park && (!_parked ||
+                (_settings.Park() == ParkSpot.House && !IsInOwnHouse(GetMyMapRoom()))))
+                Park("Released by master.", "Released by master.", CancellationToken.None);
+            else if (park)
+                DebugLog.Log("Follower", "released while already parked - staying put");
+
+            _log(Master != null ? $"Stopped following {Master}." : "Follow stopped.",
+                Master != null ? "Stopped following the master." : "Follow stopped.");
+            Master = null;
             Source = FollowSource.None;
-            return;
         }
-
-        _bot.Events.ExtensionPacketReceived -= PacketListener;
-        try { _bot.Flash.FlashCall -= OnFlashCall; } catch { }
-        _cts.Cancel();
-        try { _loop?.Wait(3000); } catch { }
-        _cts.Dispose();
-        _cts = null;
-        _loop = null;
-        ClearSyncedQuestRegistrations();
-
-        StopSkills();
-        StopAttacking(deaggroJump: true);
-        RevertAntiLag();
-        RevertButlerOptions();
-        // A parked butler may still be in someone else's house after an unreachable
-        // direct join. On release, only skip the house transfer if it is truly home.
-        if (park && (!_parked ||
-            (_settings.Park() == ParkSpot.House && !IsInOwnHouse(GetMyMapRoom()))))
-            Park("Released by master.", "Released by master.");
-        else if (park)
-            DebugLog.Log("Follower", "released while already parked - staying put");
-
-        _log(Master != null ? $"Stopped following {Master}." : "Follow stopped.",
-            Master != null ? "Stopped following the master." : "Follow stopped.");
-        Master = null;
-        Source = FollowSource.None;
     }
 
     private void Run(string master, CancellationToken token)
@@ -1247,24 +1257,7 @@ public class Follower
             if (text.Length == 0)
                 return;
 
-            if (text.Contains("a Locked zone.", StringComparison.OrdinalIgnoreCase) ||
-                text.Contains("is not available.", StringComparison.OrdinalIgnoreCase))
-            {
-                _lockedZone = true;
-                DebugLog.Log("Follower", "instant warning: locked zone / not available");
-            }
-
-            if (text.Contains("is full", StringComparison.OrdinalIgnoreCase))
-            {
-                _roomFull = true;
-                DebugLog.Log("Follower", "instant warning: room full");
-            }
-
-            if (text.Contains("ignoring goto", StringComparison.OrdinalIgnoreCase))
-            {
-                _gotoOff = true;
-                DebugLog.Log("Follower", "instant warning: ignoring goto");
-            }
+            ApplyServerWarning(ButlerDomainHelpers.MatchServerWarning(text), "instant warning");
         }
         catch
         {
@@ -1565,15 +1558,34 @@ public class Follower
         return true;
     }
 
+    private void ApplyServerWarning(ServerWarningKind kind, string sourceLabel)
+    {
+        switch (kind)
+        {
+            case ServerWarningKind.LockedZone:
+                _lockedZone = true;
+                DebugLog.Log("Follower", $"{sourceLabel}: locked zone / not available");
+                break;
+            case ServerWarningKind.RoomFull:
+                _roomFull = true;
+                DebugLog.Log("Follower", $"{sourceLabel}: room full");
+                break;
+            case ServerWarningKind.GotoOff:
+                _gotoOff = true;
+                DebugLog.Log("Follower", $"{sourceLabel}: ignoring goto");
+                break;
+        }
+    }
+
     private void ParkOnce(string reason, string scriptReason)
     {
         if (_parked)
             return;
         _parked = true;
-        Park(reason, scriptReason);
+        Park(reason, scriptReason, _cts?.Token ?? CancellationToken.None);
     }
 
-    private void Park(string reason, string scriptReason)
+    private void Park(string reason, string scriptReason, CancellationToken token)
     {
         _isParking = true; // broadcast so the master's window keeps Summon disabled until home
         try
@@ -1608,8 +1620,10 @@ public class Follower
             // The server rejects house joins (and can reject map joins) while in
             // combat - this is how "parking" used to end up in whitemap. Give the
             // combat state a moment to drop after the deaggro jump.
-            for (int i = 0; i < 12 && _bot.Player?.InCombat == true; i++)
-                ParkingWait(250);
+            for (int i = 0; i < 12 && _bot.Player?.InCombat == true && !token.IsCancellationRequested; i++)
+                ParkingWait(250, token);
+            if (token.IsCancellationRequested)
+                return;
             if (_bot.Player?.InCombat == true)
                 DebugLog.Log("Follower", "still flagged in-combat after 3s - parking anyway");
 
@@ -1628,15 +1642,17 @@ public class Follower
                     // house room (release can happen inside another player's house).
                     // The post-combat cooldown almost always eats an immediate attempt;
                     // waiting 3s first usually makes attempt 1 the one that lands.
-                    ParkingWait(3000);
+                    ParkingWait(3000, token);
+                    if (token.IsCancellationRequested)
+                        return;
 
-                    for (int attempt = 1; attempt <= 3; attempt++)
+                    for (int attempt = 1; attempt <= 3 && !token.IsCancellationRequested; attempt++)
                     {
                         _bot.Send.Packet($"%xt%zm%house%1%{_bot.Player.Username}%");
 
-                        for (int i = 0; i < 24; i++)
+                        for (int i = 0; i < 24 && !token.IsCancellationRequested; i++)
                         {
-                            ParkingWait(250);
+                            ParkingWait(250, token);
                             string current = GetMyMapRoom();
                             if (IsInOwnHouse(current))
                             {
@@ -1645,32 +1661,32 @@ public class Follower
                             }
                         }
 
-                        if (attempt < 3)
+                        if (attempt < 3 && !token.IsCancellationRequested)
                         {
                             DebugLog.Log("Follower", $"house join attempt {attempt} didn't land (post-combat cooldown?) - retrying in 5s");
-                            ParkingWait(5000);
+                            ParkingWait(5000, token);
                         }
                     }
 
-                    // 3 attempts failed. If we're STILL flagged in combat, this is almost
-                    // certainly an auto-aggro room: the same-cell deaggro jump can't shed it,
-                    // so every house join is rejected. Jump to Enter/Spawn (present in every
-                    // map, usually monster-free) to drop aggro, then try the join once more.
+                    if (token.IsCancellationRequested)
+                        return;
+
                     if (_bot.Player?.InCombat == true)
                     {
                         DebugLog.Log("Follower", "still in combat after 3 house attempts - jumping to Enter/Spawn to shed aggro");
                         try { _bot.Map!.Jump("Enter", "Spawn", autoCorrect: false); } catch { }
-                        for (int i = 0; i < 12 && _bot.Player?.InCombat == true; i++)
-                            ParkingWait(250);
+                        for (int i = 0; i < 12 && _bot.Player?.InCombat == true && !token.IsCancellationRequested; i++)
+                            ParkingWait(250, token);
+                        if (token.IsCancellationRequested)
+                            return;
 
-                        // Aggro is shed now, but the house-join cooldown outlives the combat
-                        // flag by several seconds - a join right here gets rejected and drops
-                        // us to whitemap. Wait the cooldown out, then retry once.
-                        ParkingWait(4000);
+                        ParkingWait(4000, token);
+                        if (token.IsCancellationRequested)
+                            return;
                         _bot.Send.Packet($"%xt%zm%house%1%{_bot.Player!.Username}%");
-                        for (int i = 0; i < 24; i++)
+                        for (int i = 0; i < 24 && !token.IsCancellationRequested; i++)
                         {
-                            ParkingWait(250);
+                            ParkingWait(250, token);
                             string current = GetMyMapRoom();
                             if (IsInOwnHouse(current))
                             {
@@ -1694,6 +1710,9 @@ public class Follower
             {
                 DebugLog.Log("Follower", $"house park failed: {ex.Message}");
             }
+
+            if (token.IsCancellationRequested)
+                return;
 
             ForceParkingAggroOff();
             _bot.Map!.Join(ParkMap);
@@ -1737,14 +1756,14 @@ public class Follower
     /// component could turn aggro back on. Slice those waits and reassert the passive
     /// state at least every 100 ms.
     /// </summary>
-    private void ParkingWait(int milliseconds)
+    private void ParkingWait(int milliseconds, CancellationToken token)
     {
         int remaining = Math.Max(0, milliseconds);
-        while (remaining > 0)
+        while (remaining > 0 && !token.IsCancellationRequested)
         {
             ForceParkingAggroOff();
             int slice = Math.Min(100, remaining);
-            Thread.Sleep(slice);
+            token.WaitHandle.WaitOne(slice);
             remaining -= slice;
         }
         ForceParkingAggroOff();
@@ -1883,25 +1902,7 @@ public class Follower
             else if (cmd == "warning")
             {
                 string chat = Convert.ToString(packet) ?? "";
-
-                if (chat.Contains("a Locked zone.", StringComparison.OrdinalIgnoreCase) ||
-                    chat.Contains("is not available.", StringComparison.OrdinalIgnoreCase))
-                {
-                    _lockedZone = true;
-                    DebugLog.Log("Follower", "warning packet: locked zone / not available");
-                }
-
-                if (chat.Contains("is full", StringComparison.OrdinalIgnoreCase))
-                {
-                    _roomFull = true;
-                    DebugLog.Log("Follower", "warning packet: room full");
-                }
-
-                if (chat.Contains("ignoring goto", StringComparison.OrdinalIgnoreCase))
-                {
-                    _gotoOff = true;
-                    DebugLog.Log("Follower", "warning packet: ignoring goto");
-                }
+                ApplyServerWarning(ButlerDomainHelpers.MatchServerWarning(chat), "warning packet");
             }
         }
         catch

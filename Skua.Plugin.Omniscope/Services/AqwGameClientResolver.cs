@@ -295,52 +295,11 @@ internal static class AqwGameClientResolver
                 }
 
                 await EnsureSuccessStatusCodeAsync(response, "AQW game-client SWF download", cancellationToken).ConfigureAwait(false);
-                if (response.Content.Headers.ContentLength is > MaximumSwfBytes)
-                    throw new InvalidDataException($"AQW game client SWF exceeds the {MaximumSwfBytes / 1024 / 1024:N0} MB safety limit.");
-
-                byte[] signature = new byte[3];
-                int signatureLength = 0;
-                long totalBytes = 0;
-
-                await using (Stream source = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false))
-                await using (FileStream destination = new(
+                await Skua.Plugin.Omniscope.Services.SwfHttpDownloader.StreamValidatedSwfAsync(
+                    response,
                     temporaryPath,
-                    FileMode.Create,
-                    FileAccess.Write,
-                    FileShare.None,
-                    81920,
-                    FileOptions.Asynchronous | FileOptions.SequentialScan))
-                {
-                    byte[] buffer = new byte[81920];
-                    int bytesRead;
-                    while ((bytesRead = await source.ReadAsync(buffer.AsMemory(0, buffer.Length), cancellationToken).ConfigureAwait(false)) > 0)
-                    {
-                        if (signatureLength < signature.Length)
-                        {
-                            int copyLength = Math.Min(signature.Length - signatureLength, bytesRead);
-                            Buffer.BlockCopy(buffer, 0, signature, signatureLength, copyLength);
-                            signatureLength += copyLength;
-                        }
-
-                        totalBytes += bytesRead;
-                        if (totalBytes > MaximumSwfBytes)
-                            throw new InvalidDataException($"AQW game client SWF exceeded the {MaximumSwfBytes / 1024 / 1024:N0} MB safety limit.");
-
-                        await destination.WriteAsync(buffer.AsMemory(0, bytesRead), cancellationToken).ConfigureAwait(false);
-                    }
-
-                    await destination.FlushAsync(cancellationToken).ConfigureAwait(false);
-                }
-
-                bool validSignature = signatureLength == 3 &&
-                    signature[1] == (byte)'W' &&
-                    signature[2] == (byte)'S' &&
-                    signature[0] is (byte)'F' or (byte)'C' or (byte)'Z';
-                if (!validSignature)
-                    throw new InvalidDataException("AQW returned a response that is not a valid SWF file.");
-
-                if (totalBytes == 0)
-                    throw new InvalidDataException("AQW returned an empty game client SWF.");
+                    "AQW game client SWF",
+                    cancellationToken).ConfigureAwait(false);
 
                 File.Move(temporaryPath, destinationPath, true);
                 return;
@@ -393,7 +352,7 @@ internal static class AqwGameClientResolver
     }
 
     private static string GetDestinationDirectory() =>
-        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "VibeSkua", "Omniscope", "GameClient");
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "BonxieMux", "Omniscope", "GameClient");
 
     private static int? LoadLastVersion(string destinationDirectory)
     {

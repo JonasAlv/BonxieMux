@@ -6,6 +6,7 @@ using Skua.Core.Models;
 using Skua.Core.Models.Items;
 using Skua.Core.Models.Quests;
 using Skua.Core.Models.Shops;
+using Skua.Plugin.Omniscope.Services;
 
 namespace Skua.Plugin.Omniscope;
 
@@ -16,11 +17,7 @@ public partial class OmniscopeWindow
         if (_mapAnalysisRunning)
             return;
 
-        string cachePath = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-            "VibeSkua",
-            "cache",
-            "0SavedMaps.json");
+        string cachePath = Path.Combine(ClientFileSources.SkuaDIR, "cache", "0SavedMaps.json");
 
         _mapAnalysisRunning = true;
         AnalyzeMapButtonState(true);
@@ -60,7 +57,7 @@ public partial class OmniscopeWindow
                     string questName = _bot.Quests.CachedDictionary.TryGetValue(mapItem.QuestID, out QuestData? questData) && questData is not null
                         ? questData.Name
                         : $"Quest ID {mapItem.QuestID}";
-                    mapRecords.Add(CreateMapItemRecord(mapItem, questName, mapEntry.Key));
+                    mapRecords.Add(OmniscopeCatalogService.CreateMapItemRecord(mapItem, questName, mapEntry.Key));
                 }
             }
 
@@ -90,11 +87,7 @@ public partial class OmniscopeWindow
     }
 
     private static string MapShopIndexCachePath =>
-        Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-            "VibeSkua",
-            "cache",
-            "0SavedMapShops.json");
+        Path.Combine(ClientFileSources.SkuaDIR, "cache", "0SavedMapShops.json");
 
     private async Task LoadMapShopIndexCacheAsync()
     {
@@ -112,12 +105,12 @@ public partial class OmniscopeWindow
 
             foreach (SavedMapShopIndexEntry entry in entries ?? [])
             {
-                string mapName = GetMapScriptName(entry.MapName);
+                string mapName = OmniscopeCatalogService.GetMapScriptName(entry.MapName);
                 if (string.IsNullOrWhiteSpace(mapName) || entry.ShopIds is null)
                     continue;
 
                 foreach (int shopId in entry.ShopIds.Where(static id => id > 1).Distinct())
-                    _mapShopRecords.Add(CreateMapShopRecord(shopId, mapName, entry.MapFilePath));
+                    _mapShopRecords.Add(OmniscopeCatalogService.CreateMapShopRecord(shopId, mapName, entry.MapFilePath));
             }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
@@ -166,7 +159,7 @@ public partial class OmniscopeWindow
         }
 
         string mapFilePath = _bot.Map.FilePath?.Split('?')[0] ?? string.Empty;
-        string mapName = GetMapScriptName(_bot.Map.Name);
+        string mapName = OmniscopeCatalogService.GetMapScriptName(_bot.Map.Name);
         if (string.IsNullOrWhiteSpace(mapFilePath) || string.IsNullOrWhiteSpace(mapName))
         {
             DataStatusText.Text = "Map Shop Scan Failed  /  The Current Map Did Not Expose A Valid SWF Path";
@@ -185,7 +178,7 @@ public partial class OmniscopeWindow
             SwfSourceIndexResult result = await SwfSourceIndexer.DecompileAsync(localMapSwfPath, ffdecDirectory);
             int[] shopIds = LocationSwfShopIndexer.ReadShopIds(result.ExportDirectory);
             List<GameDataRecord> mapShopRecords = shopIds
-                .Select(shopId => CreateMapShopRecord(shopId, mapName, mapFilePath))
+                .Select(shopId => OmniscopeCatalogService.CreateMapShopRecord(shopId, mapName, mapFilePath))
                 .ToList();
 
             _mapShopRecords.RemoveAll(record => string.Equals(record.SourceMapName, mapName, StringComparison.OrdinalIgnoreCase));
@@ -290,7 +283,7 @@ public partial class OmniscopeWindow
 
     private async void GenerateCurrentMapQuests_Click(object? sender, RoutedEventArgs e)
     {
-        string mapName = GetMapScriptName(_bot.Map.Name);
+        string mapName = OmniscopeCatalogService.GetMapScriptName(_bot.Map.Name);
         if (!_bot.Map.Loaded || string.IsNullOrWhiteSpace(mapName))
         {
             DataStatusText.Text = "Join The Map You Want To Generate Before Starting The Weekly Release Generator";

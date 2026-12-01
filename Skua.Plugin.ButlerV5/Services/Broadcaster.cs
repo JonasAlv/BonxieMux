@@ -165,11 +165,11 @@ public class Broadcaster
                         {
                             _lastQuestPublish = DateTime.UtcNow;
                             _publishing = true;
-                            Task.Run(() =>
+                            _publishTask = Task.Run(() =>
                             {
-                                try { QuestClone.Publish(_bot, publishUser); }
+                                try { QuestClone.Publish(_bot, publishUser, token); }
                                 finally { _publishing = false; }
-                            });
+                            }, token);
                         }
                     }
                 }
@@ -181,11 +181,15 @@ public class Broadcaster
         }, token);
     }
 
+    private Task? _publishTask;
+
     public void Stop()
     {
         _bot.Events.Logout -= OnLogout;
         _cts?.Cancel();
         try { _watcher?.Wait(2000); } catch { }
+        try { _publishTask?.Wait(2000); } catch { }
+        _publishTask = null;
         _cts?.Dispose();
         _cts = null;
     }

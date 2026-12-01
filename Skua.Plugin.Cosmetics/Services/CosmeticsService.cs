@@ -29,6 +29,9 @@ public class CosmeticsService : IDisposable
     private readonly string _setsFile;
 
     private readonly HashSet<string> _favoriteKeys = new(StringComparer.OrdinalIgnoreCase);
+    private readonly object _favoritesLock = new();
+    private readonly CancellationTokenSource _shutdownCts = new();
+    private volatile bool _disposed;
 
     public List<CosmeticItem> AllItems { get; private set; } = new();
     public List<CosmeticItem> FavoriteItems { get; private set; } = new();
@@ -205,14 +208,19 @@ public class CosmeticsService : IDisposable
         return GetCurrentColors();
     }
 
+    public void BeginShutdown()
+    {
+        try { _shutdownCts.Cancel(); } catch { }
+    }
+
     public async Task EnsureCatalogLoadedAsync(IProgress<string>? progress = null)
     {
-        if (IsCatalogLoaded) return;
+        if (IsCatalogLoaded || _disposed) return;
 
-        await _catalogLoadLock.WaitAsync();
+        await _catalogLoadLock.WaitAsync(_shutdownCts.Token);
         try
         {
-            if (IsCatalogLoaded) return;
+            if (IsCatalogLoaded || _disposed) return;
 
             if (File.Exists(_catalogFile))
             {
@@ -239,16 +247,20 @@ public class CosmeticsService : IDisposable
             }
             else
             {
-                await CheckAndUpdateCatalogAsync(progress);
+                await CheckAndUpdateCatalogCoreAsync(progress);
             }
         }
+        catch (OperationCanceledException) { }
         catch (Exception ex)
         {
             _bot.Log($"[CosmeticsService] Error loading catalog: {ex.Message}");
         }
         finally
         {
-            _catalogLoadLock.Release();
+            if (!_disposed)
+            {
+                try { _catalogLoadLock.Release(); } catch (ObjectDisposedException) { }
+            }
         }
     }
 
@@ -266,13 +278,36 @@ public class CosmeticsService : IDisposable
 
     private void ApplyFavorites(List<CosmeticItem> items)
     {
+        HashSet<string> keysSnapshot;
+        lock (_favoritesLock)
+            keysSnapshot = new HashSet<string>(_favoriteKeys, StringComparer.OrdinalIgnoreCase);
+
         foreach (var item in items)
         {
-            item.IsFavorite = _favoriteKeys.Contains(GetItemKey(item.ID, item.Path));
+            item.IsFavorite = keysSnapshot.Contains(GetItemKey(item.ID, item.Path));
         }
     }
 
     public async Task<(bool success, string message, int newItemsCount)> CheckAndUpdateCatalogAsync(IProgress<string>? progress = null)
+    {
+        if (_disposed)
+            return (false, "Service disposed.", 0);
+
+        await _catalogLoadLock.WaitAsync(_shutdownCts.Token);
+        try
+        {
+            return await CheckAndUpdateCatalogCoreAsync(progress);
+        }
+        finally
+        {
+            if (!_disposed)
+            {
+                try { _catalogLoadLock.Release(); } catch (ObjectDisposedException) { }
+            }
+        }
+    }
+
+    private async Task<(bool success, string message, int newItemsCount)> CheckAndUpdateCatalogCoreAsync(IProgress<string>? progress = null)
     {
         progress?.Report("Checking for updates...");
 
@@ -339,16 +374,19 @@ public class CosmeticsService : IDisposable
     public void ToggleFavorite(CosmeticItem item)
     {
         string key = GetItemKey(item.ID, item.Path);
-        if (_favoriteKeys.Remove(key))
+        lock (_favoritesLock)
         {
-            item.IsFavorite = false;
-            FavoriteItems.RemoveAll(x => GetItemKey(x.ID, x.Path) == key);
-        }
-        else
-        {
-            _favoriteKeys.Add(key);
-            item.IsFavorite = true;
-            FavoriteItems.Add(item);
+            if (_favoriteKeys.Remove(key))
+            {
+                item.IsFavorite = false;
+                FavoriteItems.RemoveAll(x => GetItemKey(x.ID, x.Path) == key);
+            }
+            else
+            {
+                _favoriteKeys.Add(key);
+                item.IsFavorite = true;
+                FavoriteItems.Add(item);
+            }
         }
 
         SaveFavorites();
@@ -462,41 +500,11 @@ public class CosmeticsService : IDisposable
             await Task.Delay(100, cancellationToken);
         }
 
-        if (set.Armor != null)
+        foreach (CosmeticItem item in CosmeticsMappingHelpers.EnumerateNonNullSlots(set))
         {
             cancellationToken.ThrowIfCancellationRequested();
-            Equip(set.Armor);
-            await Task.Delay(140, cancellationToken);
-        }
-        if (set.Helm != null)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            Equip(set.Helm);
-            await Task.Delay(140, cancellationToken);
-        }
-        if (set.Cape != null)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            Equip(set.Cape);
-            await Task.Delay(140, cancellationToken);
-        }
-        if (set.Weapon != null)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            Equip(set.Weapon);
-            await Task.Delay(140, cancellationToken);
-        }
-        if (set.Pet != null)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            Equip(set.Pet);
-            await Task.Delay(140, cancellationToken);
-        }
-        if (set.Misc != null)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            Equip(set.Misc);
-            await Task.Delay(140, cancellationToken);
+            Equip(item);
+            await Task.Delay(140, cancellationToken).ConfigureAwait(false);
         }
 
         VisualsUpdated?.Invoke();
@@ -622,20 +630,7 @@ public class CosmeticsService : IDisposable
 
                 // Ensure armor SWF path matches the player's real gender
                 if (group == "co" && !string.IsNullOrWhiteSpace(file))
-                {
-                    if (realGender == 'M')
-                    {
-                        file = file.Replace("/F/", "/M/").Replace("/f/", "/m/");
-                        if (link.StartsWith("f", StringComparison.OrdinalIgnoreCase))
-                            link = "m" + link.Substring(1);
-                    }
-                    else
-                    {
-                        file = file.Replace("/M/", "/F/").Replace("/m/", "/f/");
-                        if (link.StartsWith("m", StringComparison.OrdinalIgnoreCase) && !link.StartsWith("mc", StringComparison.OrdinalIgnoreCase))
-                            link = "f" + link.Substring(1);
-                    }
-                }
+                    (file, link) = CosmeticsMappingHelpers.RewriteGenderPaths(file, link, realGender);
 
                 dynamic val = new ExpandoObject();
                 val.sFile = file;
@@ -668,15 +663,20 @@ public class CosmeticsService : IDisposable
         if (!_bot.Player.LoggedIn)
             return (false, "You are not logged in.");
 
-        int entId = _bot.Flash.GetGameObject<int>("world.myAvatar.target.dataLeaf.entID");
-        string targetName = _bot.Flash.GetGameObject<string>("world.myAvatar.target.dataLeaf.uoName") ?? "";
-
-        if (entId <= 0)
+        try
         {
-            return (false, "No player targeted. Click a player in-game first.");
-        }
+            int entId = _bot.Flash.GetGameObject<int>("world.myAvatar.target.dataLeaf.entID");
+            string targetName = _bot.Flash.GetGameObject<string>("world.myAvatar.target.dataLeaf.uoName") ?? "";
 
-        return await CopyPlayerLookByEntIdAsync(entId, targetName);
+            if (entId <= 0)
+                return (false, "No player targeted. Click a player in-game first.");
+
+            return await CopyPlayerLookByEntIdAsync(entId, targetName).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            return (false, $"Failed to read target look: {ex.Message}");
+        }
     }
 
     public async Task<(bool success, string message)> CopyPlayerLookByNameAsync(string username)
@@ -1012,21 +1012,7 @@ public class CosmeticsService : IDisposable
 
                 if (!string.IsNullOrWhiteSpace(coFile) && !string.IsNullOrWhiteSpace(coLink))
                 {
-                    string swappedFile = coFile;
-                    string swappedLink = coLink;
-
-                    if (nextGender == 'F')
-                    {
-                        swappedFile = swappedFile.Replace("/M/", "/F/").Replace("/m/", "/f/");
-                        if (swappedLink.StartsWith("m", StringComparison.OrdinalIgnoreCase) && !swappedLink.StartsWith("mc", StringComparison.OrdinalIgnoreCase))
-                            swappedLink = "f" + swappedLink.Substring(1);
-                    }
-                    else
-                    {
-                        swappedFile = swappedFile.Replace("/F/", "/M/").Replace("/f/", "/m/");
-                        if (swappedLink.StartsWith("f", StringComparison.OrdinalIgnoreCase))
-                            swappedLink = "m" + swappedLink.Substring(1);
-                    }
+                    (string swappedFile, string swappedLink) = CosmeticsMappingHelpers.RewriteGenderPaths(coFile, coLink, nextGender);
 
                     _bot.Flash.SetGameObject("world.myAvatar.objData.eqp.co.sFile", swappedFile);
                     _bot.Flash.SetGameObject("world.myAvatar.objData.eqp.co.sLink", swappedLink);
@@ -1153,6 +1139,9 @@ public class CosmeticsService : IDisposable
 
     public void Dispose()
     {
+        _disposed = true;
+        try { _shutdownCts.Cancel(); } catch { }
+        _shutdownCts.Dispose();
         _catalogLoadLock.Dispose();
     }
 }

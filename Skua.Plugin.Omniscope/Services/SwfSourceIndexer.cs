@@ -126,7 +126,7 @@ internal static class SwfSourceIndexer
         string versionKey = $"{swfInfo.Length}_{swfInfo.LastWriteTimeUtc.Ticks}";
         string exportDirectory = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "VibeSkua",
+            "BonxieMux",
             "Omniscope",
             "DecompiledClient",
             versionKey);
@@ -277,7 +277,7 @@ internal static class SwfSourceIndexer
                 Summary = summary,
                 Metadata = relativePath,
                 Details = details,
-                SearchText = $"{category} {name} {relativePath} {summary} {source}",
+                SearchText = $"{category} {name} {relativePath} {summary}",
                 SourceFunctionCount = functionCount
             });
         }

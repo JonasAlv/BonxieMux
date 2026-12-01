@@ -729,8 +729,9 @@ public class FlashUtil : IFlashUtil, IRestartableGamePlayer
         }
         finally
         {
-            _pending.TryRemove(id, out _);
-            ReturnPendingCall(pending);
+            // Only recycle if we still owned the entry; Receive/FailPending may have claimed it.
+            if (_pending.TryRemove(id, out _))
+                ReturnPendingCall(pending);
         }
 
         if (!hasResult)
@@ -913,5 +914,6 @@ public class FlashUtil : IFlashUtil, IRestartableGamePlayer
         }
         Interlocked.Exchange(ref _bridgeStream, null)?.Dispose();
         FailPending();
+        _stats.Dispose();
     }
 }

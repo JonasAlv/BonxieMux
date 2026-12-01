@@ -57,9 +57,6 @@ public partial class OmniscopeWindow : Window
     private readonly ObservableCollection<GameDataRecord> _mapRecords = [];
     private readonly List<GameDataRecord> _swfSourceRecords = [];
     private readonly List<GameDataRecord> _mapShopRecords = [];
-    private readonly object _dropHistoryLock = new();
-    private readonly Queue<DropObservation> _dropHistory = new();
-    private readonly Queue<MonsterKillObservation> _killHistory = new();
     private int _lastKilledMapId;
     private DateTimeOffset _lastKilledAt = DateTimeOffset.MinValue;
     private List<GameDataRecord> _dataSnapshot = [];
@@ -177,7 +174,7 @@ public partial class OmniscopeWindow : Window
 
     private void RefreshTelemetry()
     {
-        if (_refreshing)
+        if (_refreshing || !IsVisible || WindowState == WindowState.Minimized)
             return;
 
         _refreshing = true;
@@ -296,15 +293,8 @@ public partial class OmniscopeWindow : Window
 
     private void OnMonsterKilled(int mapId)
     {
-        DateTimeOffset timestamp = DateTimeOffset.Now;
-        lock (_dropHistoryLock)
-        {
-            _lastKilledMapId = mapId;
-            _lastKilledAt = timestamp;
-            _killHistory.Enqueue(new MonsterKillObservation(timestamp, mapId));
-            while (_killHistory.Count > 500)
-                _killHistory.Dequeue();
-        }
+        _lastKilledMapId = mapId;
+        _lastKilledAt = DateTimeOffset.Now;
 
         Dispatcher.UIThread.Post(() =>
         {
@@ -322,30 +312,15 @@ public partial class OmniscopeWindow : Window
         int? precedingKillMapId = null;
         double? secondsAfterKill = null;
 
-        lock (_dropHistoryLock)
+        DateTimeOffset lastKilledAt = _lastKilledAt;
+        if (lastKilledAt != DateTimeOffset.MinValue)
         {
-            if (_lastKilledAt != DateTimeOffset.MinValue)
+            TimeSpan elapsed = timestamp - lastKilledAt;
+            if (elapsed >= TimeSpan.Zero && elapsed <= TimeSpan.FromSeconds(12))
             {
-                TimeSpan elapsed = timestamp - _lastKilledAt;
-                if (elapsed >= TimeSpan.Zero && elapsed <= TimeSpan.FromSeconds(12))
-                {
-                    precedingKillMapId = _lastKilledMapId;
-                    secondsAfterKill = elapsed.TotalSeconds;
-                }
+                precedingKillMapId = _lastKilledMapId;
+                secondsAfterKill = elapsed.TotalSeconds;
             }
-
-            _dropHistory.Enqueue(new DropObservation(
-                timestamp,
-                itemId,
-                itemName,
-                itemQuantity,
-                addedToInventory,
-                quantityNow,
-                precedingKillMapId,
-                secondsAfterKill));
-
-            while (_dropHistory.Count > 500)
-                _dropHistory.Dequeue();
         }
 
         string context = precedingKillMapId.HasValue

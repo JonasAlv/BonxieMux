@@ -106,18 +106,34 @@ public sealed class DailyTrackerService
         return list;
     }
 
-    private void EnsureAllQuestsLoaded()
+    private bool AreAllTrackedQuestsLoaded()
+    {
+        HashSet<int> loadedIds = _bot!.Quests.Tree.Select(q => q.ID).ToHashSet();
+        foreach (int id in TrackedQuestIds)
+        {
+            if (!loadedIds.Contains(id))
+                return false;
+        }
+        return true;
+    }
+
+    private void EnsureAllQuestsLoaded(CancellationToken ct)
     {
         try
         {
-            if (_bot == null || !_bot.Player.LoggedIn)
+            if (_bot == null || !_bot.Player.LoggedIn || ct.IsCancellationRequested)
                 return;
 
-            if (TrackedQuestIds.All(id => _bot.Quests.Tree.Any(q => q.ID == id)))
+            if (AreAllTrackedQuestsLoaded())
                 return;
 
             _bot.Quests.Load(TrackedQuestIds);
-            _bot.Wait.ForTrue(() => TrackedQuestIds.All(id => _bot.Quests.Tree.Any(q => q.ID == id)), null, 15, 200);
+            for (int i = 0; i < 15 && !ct.IsCancellationRequested; i++)
+            {
+                if (AreAllTrackedQuestsLoaded())
+                    return;
+                Thread.Sleep(200);
+            }
         }
         catch (Exception ex)
         {
@@ -125,15 +141,15 @@ public sealed class DailyTrackerService
         }
     }
 
-    private bool CheckQuestDone(int questId)
+    private bool CheckQuestDone(int questId, Skua.Core.Models.Quests.Quest? quest)
     {
-        bool done = _bot.Quests.IsDailyComplete(questId);
+        bool done = quest != null && _bot!.Quests.IsDailyComplete(quest);
         if (!done && questId >= 7156 && questId <= 7165)
         {
             try
             {
                 int targetVal = questId - 7156 + 1;
-                if (_bot.Flash.CallGameFunction<int>("world.getQuestValue", 327) >= targetVal)
+                if (_bot!.Flash.CallGameFunction<int>("world.getQuestValue", 327) >= targetVal)
                     done = true;
             }
             catch { }
@@ -143,7 +159,7 @@ public sealed class DailyTrackerService
 
     public async Task<Dictionary<int, bool>?> QueryCompletionStatesAsync(CancellationToken ct = default)
     {
-        if (_bot == null || ct.IsCancellationRequested)
+        if (_bot == null || !_bot.Player.LoggedIn || ct.IsCancellationRequested)
             return null;
 
         if (!await _refreshLock.WaitAsync(0, ct).ConfigureAwait(false))
@@ -153,7 +169,14 @@ public sealed class DailyTrackerService
         {
             return await Task.Run(() =>
             {
-                EnsureAllQuestsLoaded();
+                EnsureAllQuestsLoaded(ct);
+                if (ct.IsCancellationRequested || !_bot.Player.LoggedIn)
+                    return null;
+
+                Dictionary<int, Skua.Core.Models.Quests.Quest> treeById = new();
+                foreach (Skua.Core.Models.Quests.Quest q in _bot.Quests.Tree)
+                    treeById[q.ID] = q;
+
                 Dictionary<int, bool> results = new(TrackedQuestIds.Length);
                 foreach (int questId in TrackedQuestIds)
                 {
@@ -161,7 +184,8 @@ public sealed class DailyTrackerService
                         break;
                     try
                     {
-                        results[questId] = CheckQuestDone(questId);
+                        treeById.TryGetValue(questId, out Skua.Core.Models.Quests.Quest? quest);
+                        results[questId] = CheckQuestDone(questId, quest);
                     }
                     catch (Exception ex)
                     {
@@ -187,11 +211,7 @@ public sealed class DailyTrackerService
 
         string normalized = scriptName.Replace('\\', Path.DirectorySeparatorChar).Replace('/', Path.DirectorySeparatorChar);
         string path = Path.Combine(ClientFileSources.SkuaScriptsDIR, normalized);
-        if (File.Exists(path))
-            return path;
-
-        string fallback = Path.Combine(AppContext.BaseDirectory, "Scripts", normalized);
-        return File.Exists(fallback) ? fallback : null;
+        return File.Exists(path) ? path : null;
     }
 
     public Task StartScriptAsync(string scriptName)

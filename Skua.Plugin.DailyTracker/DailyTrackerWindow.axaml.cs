@@ -43,29 +43,35 @@ public partial class DailyTrackerWindow : Window
 
     private async Task InitializeAsync()
     {
-        if (_service == null)
+        if (_service == null || _isClosed)
             return;
 
         _cts = new CancellationTokenSource();
+        CancellationToken ct = _cts.Token;
         try
         {
-            await LoadQuestsAsync();
+            await LoadQuestsAsync(ct);
+            if (_isClosed || ct.IsCancellationRequested)
+                return;
+
             RegisterEventHandlers();
-            StartLiveUpdates();
+            StartLiveUpdates(ct);
         }
-        catch (TaskCanceledException) { }
+        catch (OperationCanceledException) { }
         catch (Exception ex)
         {
             System.Diagnostics.Trace.WriteLine($"DailyTracker InitializeAsync error: {ex}");
         }
     }
 
-    private async Task LoadQuestsAsync()
+    private async Task LoadQuestsAsync(CancellationToken ct)
     {
         if (_service == null)
             return;
 
-        Dictionary<int, bool> doneStates = await _service.QueryCompletionStatesAsync(_cts?.Token ?? CancellationToken.None) ?? [];
+        Dictionary<int, bool> doneStates = await _service.QueryCompletionStatesAsync(ct) ?? [];
+        if (ct.IsCancellationRequested || _isClosed)
+            return;
 
         _categories = DailyTrackerService.Definitions
             .GroupBy(d => d.Category)
@@ -105,41 +111,45 @@ public partial class DailyTrackerWindow : Window
             }
         }
 
+        CancellationToken ct = _cts?.Token ?? CancellationToken.None;
         _ = Task.Run(async () =>
         {
             try
             {
-                await Task.Delay(800);
-                if (_cts?.IsCancellationRequested != true)
-                    await RefreshQuestStatesAsync();
+                await Task.Delay(800, ct);
+                if (!ct.IsCancellationRequested)
+                    await RefreshQuestStatesAsync(ct);
             }
+            catch (OperationCanceledException) { }
             catch { }
-        });
+        }, ct);
     }
 
     private void OnScriptStopped(ScriptStoppedMessage message)
     {
+        CancellationToken ct = _cts?.Token ?? CancellationToken.None;
         _ = Task.Run(async () =>
         {
             try
             {
-                await Task.Delay(500);
-                if (_cts?.IsCancellationRequested != true)
-                    await RefreshQuestStatesAsync();
+                await Task.Delay(500, ct);
+                if (!ct.IsCancellationRequested)
+                    await RefreshQuestStatesAsync(ct);
             }
+            catch (OperationCanceledException) { }
             catch { }
-        });
+        }, ct);
     }
 
-    private async Task RefreshQuestStatesAsync()
+    private async Task RefreshQuestStatesAsync(CancellationToken ct = default)
     {
-        if (_service == null)
+        if (_service == null || _isClosed || ct.IsCancellationRequested)
             return;
 
         try
         {
-            Dictionary<int, bool>? states = await _service.QueryCompletionStatesAsync(_cts?.Token ?? CancellationToken.None);
-            if (states is null)
+            Dictionary<int, bool>? states = await _service.QueryCompletionStatesAsync(ct);
+            if (states is null || _isClosed || ct.IsCancellationRequested)
                 return;
 
             foreach (QuestCategory category in _categories)
@@ -157,15 +167,19 @@ public partial class DailyTrackerWindow : Window
         }
     }
 
-    private void StartLiveUpdates()
+    private void StartLiveUpdates(CancellationToken ct)
     {
+        if (_isClosed || ct.IsCancellationRequested)
+            return;
+
         _refreshTimer = new Timer(async _ =>
         {
             try
             {
-                if (_cts?.IsCancellationRequested != true)
-                    await RefreshQuestStatesAsync();
+                if (!ct.IsCancellationRequested && !_isClosed)
+                    await RefreshQuestStatesAsync(ct);
             }
+            catch (OperationCanceledException) { }
             catch (Exception ex)
             {
                 System.Diagnostics.Trace.WriteLine($"DailyTracker live update failed: {ex}");
@@ -175,7 +189,7 @@ public partial class DailyTrackerWindow : Window
 
     private async void Refresh_Click(object? sender, RoutedEventArgs e)
     {
-        if (_isRefreshing)
+        if (_isRefreshing || _isClosed)
             return;
 
         _isRefreshing = true;
@@ -185,7 +199,7 @@ public partial class DailyTrackerWindow : Window
 
         try
         {
-            await RefreshQuestStatesAsync();
+            await RefreshQuestStatesAsync(_cts?.Token ?? CancellationToken.None);
         }
         finally
         {
@@ -211,8 +225,11 @@ public partial class DailyTrackerWindow : Window
             _ = _service?.StartScriptAsync(scriptName);
     }
 
+    private bool _isClosed;
+
     private void OnClosed(object? sender, EventArgs e)
     {
+        _isClosed = true;
         try
         {
             StrongReferenceMessenger.Default.UnregisterAll(this);

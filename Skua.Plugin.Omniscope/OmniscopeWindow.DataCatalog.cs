@@ -84,6 +84,17 @@ public partial class OmniscopeWindow
 
         bool truncated = source.Length > MaximumVisibleCodeCharacters;
         string displaySource = truncated ? source[..MaximumVisibleCodeCharacters] : source;
+        if (displaySource.Length > 25_000)
+        {
+            DataDetailText.Inlines.Add(new Run(displaySource));
+            if (truncated)
+            {
+                DataDetailText.Inlines.Add(new LineBreak());
+                DataDetailText.Inlines.Add(new Run("[Display Truncated: Source Exceeds 200,000 Characters]") { Foreground = CodeCommentBrush });
+            }
+            return;
+        }
+
         string[] lines = displaySource.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n');
         bool insideBlockComment = false;
 
@@ -204,7 +215,9 @@ public partial class OmniscopeWindow
         };
 
         if (!string.IsNullOrWhiteSpace(search))
-            query = query.Where(record => record.SearchText.Contains(search, StringComparison.OrdinalIgnoreCase));
+            query = query.Where(record =>
+                record.SearchText.Contains(search, StringComparison.OrdinalIgnoreCase) ||
+                record.Details.Contains(search, StringComparison.OrdinalIgnoreCase));
 
         query = sort switch
         {
@@ -245,7 +258,7 @@ public partial class OmniscopeWindow
         string search = MapSearchBox.SearchText?.Trim() ?? string.Empty;
         string category = (MapCategoryBox.SelectedItem as ComboBoxItem)?.Content?.ToString() ?? "All maps";
         string sort = (MapSortBox.SelectedItem as ComboBoxItem)?.Content?.ToString() ?? "Map (A-Z)";
-        string currentMap = GetMapScriptName(_bot.Map.Name);
+        string currentMap = Services.OmniscopeCatalogService.GetMapScriptName(_bot.Map.Name);
         IEnumerable<GameDataRecord> query = _mapSnapshot;
 
         query = category switch
@@ -257,7 +270,9 @@ public partial class OmniscopeWindow
         };
 
         if (!string.IsNullOrWhiteSpace(search))
-            query = query.Where(record => record.SearchText.Contains(search, StringComparison.OrdinalIgnoreCase));
+            query = query.Where(record =>
+                record.SearchText.Contains(search, StringComparison.OrdinalIgnoreCase) ||
+                record.Details.Contains(search, StringComparison.OrdinalIgnoreCase));
 
         query = sort switch
         {

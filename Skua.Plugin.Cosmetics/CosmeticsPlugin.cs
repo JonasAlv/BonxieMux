@@ -37,12 +37,15 @@ public class CosmeticsPlugin : ISkuaPlugin
     {
         _helper?.RemoveMenuButton("Cosmetics");
 
-        _service?.Dispose();
+        CosmeticsService? service = _service;
+        _service = null;
+        service?.BeginShutdown();
 
         Dispatcher.UIThread.Post(() =>
         {
             _window?.Close();
             _window = null;
+            service?.Dispose();
         });
     }
 

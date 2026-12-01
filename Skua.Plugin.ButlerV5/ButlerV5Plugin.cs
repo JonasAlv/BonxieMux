@@ -151,9 +151,6 @@ public class ButlerV5Plugin : ISkuaPlugin
     private IScriptManager? _scriptManager;
     private IDispatcherService? _dispatcher;
     private IDialogService? _dialogs;
-    private CancellationTokenSource? _menuRegistrationCts;
-    private IList? _hostPluginMenu;
-    private object? _hostMenuItem;
     private Broadcaster? _broadcaster;
     private Follower? _follower;
     private RosterWindow? _window;
@@ -279,23 +276,9 @@ public class ButlerV5Plugin : ISkuaPlugin
     {
         try
         {
-            _menuRegistrationCts?.Cancel();
-            _menuRegistrationCts?.Dispose();
-            _menuRegistrationCts = null;
             if (_helper != null)
             {
-                RunOnUi(() =>
-                {
-                    try
-                    {
-                        if (_hostPluginMenu != null && _hostMenuItem != null && _hostPluginMenu.Contains(_hostMenuItem))
-                            _hostPluginMenu.Remove(_hostMenuItem);
-                    }
-                    catch { }
-                    _helper?.RemoveMenuButton(MenuButtonText);
-                    _hostPluginMenu = null;
-                    _hostMenuItem = null;
-                });
+                RunOnUi(() => _helper?.RemoveMenuButton(MenuButtonText));
             }
 
             if (_syncWatcher != null)
@@ -306,10 +289,11 @@ public class ButlerV5Plugin : ISkuaPlugin
             }
 
             _orderWatcherCts?.Cancel();
-            _orderSignal.Set(); // wake the order watcher so it exits its wait promptly
+            try { _orderSignal.Set(); } catch (ObjectDisposedException) { }
             try { _orderWatcher?.Wait(2000); } catch { }
             _orderWatcherCts?.Dispose();
             _orderWatcherCts = null;
+            _orderSignal.Dispose();
 
             _follower?.Stop();
             _broadcaster?.WriteOffline();
@@ -433,22 +417,11 @@ public class ButlerV5Plugin : ISkuaPlugin
         }
 
         string myServer = MyServerName;
-        bool alreadyManual(SyncData account) =>
-            account.Following.Equals(me, StringComparison.OrdinalIgnoreCase) &&
-            !CurrentFollowers.Any(f => f.Equals(account.Username, StringComparison.OrdinalIgnoreCase));
-        bool isMaster(SyncData account) => account.Followers.Count > 0;
-        bool differentServer(SyncData account) =>
-            !string.IsNullOrEmpty(account.Server) && !string.IsNullOrEmpty(myServer) &&
-            !account.Server.Equals(myServer, StringComparison.OrdinalIgnoreCase);
-        bool followingAnother(SyncData account) =>
-            !string.IsNullOrEmpty(account.Following) &&
-            !account.Following.Equals(me, StringComparison.OrdinalIgnoreCase);
-        bool unavailable(SyncData account) =>
-            account.ScriptOn || alreadyManual(account) || isMaster(account) ||
-            differentServer(account) || account.Parking || followingAnother(account);
+        bool Unavailable(SyncData account) =>
+            ButlerDomainHelpers.IsAccountUnavailable(account, me, myServer, CurrentFollowers);
 
-        List<string> skipped = roster.Where(unavailable).Select(account => account.Username).ToList();
-        List<string> recipients = roster.Where(account => !unavailable(account))
+        List<string> skipped = roster.Where(Unavailable).Select(account => account.Username).ToList();
+        List<string> recipients = roster.Where(account => !Unavailable(account))
             .Select(account => account.Username)
             .ToList();
 
@@ -548,18 +521,8 @@ public class ButlerV5Plugin : ISkuaPlugin
         // (summoning them makes them butler+master, the other way a conga line forms);
         // accounts on a different game world (unreachable); and accounts mid-park.
         string myServer = MyServerName;
-        bool AlreadyManual(SyncData d) =>
-            d.Following.Equals(me, StringComparison.OrdinalIgnoreCase) &&
-            !CurrentFollowers.Any(f => f.Equals(d.Username, StringComparison.OrdinalIgnoreCase));
-        bool IsMaster(SyncData d) => d.Followers.Count > 0;
-        bool DifferentServer(SyncData d) =>
-            !string.IsNullOrEmpty(d.Server) && !string.IsNullOrEmpty(myServer) &&
-            !d.Server.Equals(myServer, StringComparison.OrdinalIgnoreCase);
-        // In service to some other master already - summoning would contest it / chain.
-        bool FollowingAnother(SyncData d) =>
-            !string.IsNullOrEmpty(d.Following) && !d.Following.Equals(me, StringComparison.OrdinalIgnoreCase);
         bool Unavailable(SyncData d) =>
-            d.ScriptOn || AlreadyManual(d) || IsMaster(d) || DifferentServer(d) || d.Parking || FollowingAnother(d);
+            ButlerDomainHelpers.IsAccountUnavailable(d, me, myServer, CurrentFollowers);
 
         List<string> skipped = roster.Where(Unavailable).Select(d => d.Username).ToList();
         List<string> online = roster.Where(d => !Unavailable(d)).Select(d => d.Username).ToList();
@@ -702,85 +665,15 @@ public class ButlerV5Plugin : ISkuaPlugin
             Dispatcher.UIThread.Post(action);
     }
 
-    /// <summary>
-    /// Registers through Skua's public helper, then works around the Avalonia test
-    /// build dropping startup menu messages by attaching the helper-created item to
-    /// MainMenuViewModel.Plugins directly. Reflection keeps private host types out of
-    /// the plugin's compile-time dependencies.
-    /// </summary>
-    private void RegisterMenuButton(IServiceProvider provider, IPluginHelper helper)
+    private void RegisterMenuButton(IServiceProvider _, IPluginHelper helper)
     {
-        _menuRegistrationCts = new CancellationTokenSource();
-        CancellationToken token = _menuRegistrationCts.Token;
-
-        RunOnUi(() =>
-        {
-            if (token.IsCancellationRequested)
-                return;
-            helper.AddMenuButton(MenuButtonText, OpenWindow);
-            TryAttachMenuItemDirect(provider, helper);
-        });
-
-        // Retry once after startup layout. This covers slower machines where the main
-        // menu view model has not been resolved when the first UI-queue callback runs.
-        _ = Task.Run(async () =>
-        {
-            try
-            {
-                await Task.Delay(1500, token);
-                if (!token.IsCancellationRequested)
-                    RunOnUi(() => TryAttachMenuItemDirect(provider, helper));
-            }
-            catch (OperationCanceledException)
-            {
-            }
-        }, token);
-    }
-
-    private void TryAttachMenuItemDirect(IServiceProvider provider, IPluginHelper helper)
-    {
-        try
-        {
-            Type? mainMenuType = Type.GetType(
-                "Skua.App.Avalonia.ViewModels.MainMenu.MainMenuViewModel, BonxieMux",
-                throwOnError: false)
-                ?? Type.GetType(
-                "Skua.App.Avalonia.ViewModels.MainMenu.MainMenuViewModel, Skua",
-                throwOnError: false);
-            object? mainMenu = mainMenuType == null ? null : provider.GetService(mainMenuType);
-            object? plugins = mainMenuType?.GetProperty("Plugins", BindingFlags.Public | BindingFlags.Instance)
-                ?.GetValue(mainMenu);
-
-            FieldInfo? buttonsField = helper.GetType().GetField("_buttons", BindingFlags.NonPublic | BindingFlags.Instance);
-            IDictionary? buttons = buttonsField?.GetValue(helper) as IDictionary;
-            object? menuItem = buttons?[MenuButtonText];
-
-            if (plugins is not IList menu || menuItem == null)
-            {
-                DebugLog.Log("UI", "Avalonia menu fallback is waiting for the host menu");
-                return;
-            }
-
-            bool present = menu.Cast<object>().Any(item => ReferenceEquals(item, menuItem));
-            if (!present)
-            {
-                menu.Add(menuItem);
-                DebugLog.Log("UI", "attached ButlerV5 Avalonia directly to the host Plugins menu", LogLevel.Success);
-            }
-
-            _hostPluginMenu = menu;
-            _hostMenuItem = menuItem;
-        }
-        catch (Exception ex)
-        {
-            DebugLog.Log("UI", $"Avalonia menu fallback failed: {ex.Message}", LogLevel.Error);
-        }
+        RunOnUi(() => helper.AddMenuButton(MenuButtonText, OpenWindow));
     }
 
     private void OnSyncFilesChanged()
     {
-        _orderSignal.Set();                 // wake the order watcher immediately
-        try { SyncFilesChanged?.Invoke(); }  // let open windows refresh
+        try { _orderSignal.Set(); } catch (ObjectDisposedException) { }
+        try { SyncFilesChanged?.Invoke(); }
         catch { }
     }
 

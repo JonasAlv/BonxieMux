@@ -1,29 +1,19 @@
 using System.Net;
-using System.Net.Http.Headers;
+using Skua.Plugin.Omniscope.Services;
 
 namespace Skua.Plugin.Omniscope;
 
 /// <summary>
 /// Resolves and downloads the SWF for the map currently joined in AQW.
-/// Uses the same gamefiles/maps endpoint as VibeSkua's existing map-item indexer.
 /// </summary>
 internal static class AqwMapSwfDownloader
 {
     private const string MapRoot = "https://game.aq.com/game/gamefiles/maps/";
-    private const string UserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
-    private const long MaximumSwfBytes = 64L * 1024 * 1024;
-    private const int MaximumRetries = 3;
-    private static readonly HttpClient HttpClient = new()
-    {
-        Timeout = TimeSpan.FromMinutes(2)
-    };
+    private static readonly Uri ReferrerUri = new("https://www.aq.com/");
 
     /// <summary>
     /// Returns a valid local map SWF, downloading and caching it when it is not already present.
     /// </summary>
-    /// <param name="mapFilePath">The map SWF path exposed by VibeSkua's map interface.</param>
-    /// <param name="cancellationToken">Token used to cancel the download.</param>
-    /// <returns>The absolute path to the local map SWF.</returns>
     public static async Task<string> DownloadAsync(string mapFilePath, CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(mapFilePath))
@@ -32,7 +22,7 @@ internal static class AqwMapSwfDownloader
         if (File.Exists(mapFilePath))
         {
             string localPath = Path.GetFullPath(mapFilePath);
-            if (await IsValidSwfAsync(localPath, cancellationToken).ConfigureAwait(false))
+            if (await SwfHttpDownloader.IsValidSwfAsync(localPath, cancellationToken).ConfigureAwait(false))
                 return localPath;
 
             throw new InvalidDataException($"The local map file is not a valid SWF: {localPath}");
@@ -41,7 +31,7 @@ internal static class AqwMapSwfDownloader
         (string relativePath, Uri sourceUri) = ResolveMapSource(mapFilePath);
         string cacheDirectory = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "VibeSkua",
+            "BonxieMux",
             "Omniscope",
             "MapSwf");
         string destinationPath = Path.GetFullPath(Path.Combine(
@@ -52,26 +42,26 @@ internal static class AqwMapSwfDownloader
             throw new InvalidDataException("The map SWF path resolves outside OMNISCOPE's cache directory.");
 
         Directory.CreateDirectory(Path.GetDirectoryName(destinationPath)!);
-        if (await IsValidSwfAsync(destinationPath, cancellationToken).ConfigureAwait(false))
+        if (await SwfHttpDownloader.IsValidSwfAsync(destinationPath, cancellationToken).ConfigureAwait(false))
             return destinationPath;
 
         string temporaryPath = destinationPath + ".download";
-        TryDeleteTemporaryFile(temporaryPath);
+        SwfHttpDownloader.TryDeleteTemporaryFile(temporaryPath);
 
-        for (int attempt = 1; attempt <= MaximumRetries; attempt++)
+        for (int attempt = 1; attempt <= SwfHttpDownloader.MaximumRetries; attempt++)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            using HttpRequestMessage request = CreateRequest(sourceUri);
+            using HttpRequestMessage request = SwfHttpDownloader.CreateRequest(HttpMethod.Get, sourceUri, referrer: ReferrerUri);
             HttpResponseMessage response;
             try
             {
-                response = await HttpClient.SendAsync(
+                response = await SwfHttpDownloader.HttpClient.SendAsync(
                     request,
                     HttpCompletionOption.ResponseHeadersRead,
                     cancellationToken).ConfigureAwait(false);
             }
             catch (Exception ex) when (
-                attempt < MaximumRetries &&
+                attempt < SwfHttpDownloader.MaximumRetries &&
                 !cancellationToken.IsCancellationRequested &&
                 ex is HttpRequestException or IOException or TaskCanceledException)
             {
@@ -83,7 +73,7 @@ internal static class AqwMapSwfDownloader
             {
                 if (response.StatusCode == HttpStatusCode.TooManyRequests || (int)response.StatusCode >= 500)
                 {
-                    if (attempt < MaximumRetries)
+                    if (attempt < SwfHttpDownloader.MaximumRetries)
                     {
                         await Task.Delay(TimeSpan.FromSeconds(attempt), cancellationToken).ConfigureAwait(false);
                         continue;
@@ -96,24 +86,21 @@ internal static class AqwMapSwfDownloader
                         null,
                         response.StatusCode);
 
-                if (response.Content.Headers.ContentLength is > MaximumSwfBytes)
-                    throw new InvalidDataException($"The map SWF exceeds the {MaximumSwfBytes / 1024 / 1024:N0} MB safety limit.");
-
                 try
                 {
-                    await DownloadResponseAsync(response, temporaryPath, cancellationToken).ConfigureAwait(false);
+                    await SwfHttpDownloader.StreamValidatedSwfAsync(response, temporaryPath, "map SWF", cancellationToken).ConfigureAwait(false);
                     File.Move(temporaryPath, destinationPath, true);
                     return destinationPath;
                 }
                 catch
                 {
-                    TryDeleteTemporaryFile(temporaryPath);
+                    SwfHttpDownloader.TryDeleteTemporaryFile(temporaryPath);
                     throw;
                 }
             }
         }
 
-        throw new HttpRequestException($"The map SWF could not be downloaded after {MaximumRetries} attempts: {sourceUri}");
+        throw new HttpRequestException($"The map SWF could not be downloaded after {SwfHttpDownloader.MaximumRetries} attempts: {sourceUri}");
     }
 
     /// <summary>
@@ -169,125 +156,5 @@ internal static class AqwMapSwfDownloader
         Uri sourceUri = directUri ?? new Uri(
             MapRoot + string.Join('/', segments.Select(Uri.EscapeDataString)));
         return (relativePath, sourceUri);
-    }
-
-    /// <summary>
-    /// Downloads and validates the SWF response before it is moved into the cache.
-    /// </summary>
-    private static async Task DownloadResponseAsync(
-        HttpResponseMessage response,
-        string temporaryPath,
-        CancellationToken cancellationToken)
-    {
-        byte[] signature = new byte[3];
-        int signatureLength = 0;
-        long totalBytes = 0;
-
-        await using Stream source = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
-        await using FileStream destination = new(
-            temporaryPath,
-            FileMode.Create,
-            FileAccess.Write,
-            FileShare.None,
-            81920,
-            FileOptions.Asynchronous | FileOptions.SequentialScan);
-
-        byte[] buffer = new byte[81920];
-        int bytesRead;
-        while ((bytesRead = await source.ReadAsync(buffer.AsMemory(0, buffer.Length), cancellationToken).ConfigureAwait(false)) > 0)
-        {
-            if (signatureLength < signature.Length)
-            {
-                int copyLength = Math.Min(signature.Length - signatureLength, bytesRead);
-                Buffer.BlockCopy(buffer, 0, signature, signatureLength, copyLength);
-                signatureLength += copyLength;
-            }
-
-            totalBytes += bytesRead;
-            if (totalBytes > MaximumSwfBytes)
-                throw new InvalidDataException($"The map SWF exceeded the {MaximumSwfBytes / 1024 / 1024:N0} MB safety limit.");
-
-            await destination.WriteAsync(buffer.AsMemory(0, bytesRead), cancellationToken).ConfigureAwait(false);
-        }
-
-        if (totalBytes == 0 || signatureLength != 3 || !IsSwfSignature(signature))
-            throw new InvalidDataException("AQW returned a response that is not a valid map SWF.");
-
-        await destination.FlushAsync(cancellationToken).ConfigureAwait(false);
-    }
-
-    /// <summary>
-    /// Checks a cached file's length and SWF signature.
-    /// </summary>
-    private static async Task<bool> IsValidSwfAsync(string filePath, CancellationToken cancellationToken)
-    {
-        if (!File.Exists(filePath))
-            return false;
-
-        FileInfo fileInfo = new(filePath);
-        if (fileInfo.Length is < 3 or > MaximumSwfBytes)
-            return false;
-
-        try
-        {
-            await using FileStream stream = new(
-                filePath,
-                FileMode.Open,
-                FileAccess.Read,
-                FileShare.Read,
-                3,
-                FileOptions.Asynchronous | FileOptions.SequentialScan);
-            byte[] signature = new byte[3];
-            int bytesRead = await stream.ReadAsync(signature.AsMemory(), cancellationToken).ConfigureAwait(false);
-            return bytesRead == 3 && IsSwfSignature(signature);
-        }
-        catch (IOException)
-        {
-            return false;
-        }
-        catch (UnauthorizedAccessException)
-        {
-            return false;
-        }
-    }
-
-    /// <summary>
-    /// Recognizes the uncompressed, zlib-compressed, and LZMA-compressed SWF signatures.
-    /// </summary>
-    private static bool IsSwfSignature(byte[] signature) =>
-        signature.Length >= 3 &&
-        signature[1] == (byte)'W' &&
-        signature[2] == (byte)'S' &&
-        (signature[0] is (byte)'F' or (byte)'C' or (byte)'Z');
-
-    /// <summary>
-    /// Creates an AQW-compatible asset request.
-    /// </summary>
-    private static HttpRequestMessage CreateRequest(Uri sourceUri)
-    {
-        HttpRequestMessage request = new(HttpMethod.Get, sourceUri);
-        request.Headers.UserAgent.ParseAdd(UserAgent);
-        request.Headers.Accept.ParseAdd("*/*");
-        request.Headers.AcceptLanguage.ParseAdd("en-US,en;q=0.9");
-        request.Headers.Referrer = new Uri("https://www.aq.com/");
-        request.Headers.CacheControl = new CacheControlHeaderValue { NoCache = true };
-        return request;
-    }
-
-    /// <summary>
-    /// Removes an incomplete download without obscuring the original failure.
-    /// </summary>
-    private static void TryDeleteTemporaryFile(string filePath)
-    {
-        try
-        {
-            File.Delete(filePath);
-        }
-        catch (IOException)
-        {
-        }
-        catch (UnauthorizedAccessException)
-        {
-        }
     }
 }

@@ -65,10 +65,13 @@ public static class QuestClone
     /// raw strings and decoded slot=value lines are published, so either apply method
     /// can consume the file.
     /// </summary>
-    public static bool Publish(IScriptInterface bot, string username)
+    public static bool Publish(IScriptInterface bot, string username, CancellationToken token = default)
     {
         try
         {
+            if (token.IsCancellationRequested)
+                return false;
+
             string content;
             Stopwatch sw = Stopwatch.StartNew();
 
@@ -78,6 +81,9 @@ public static class QuestClone
                 Dictionary<string, string> dict = new();
                 foreach (string field in QuestStringFields)
                 {
+                    if (token.IsCancellationRequested)
+                        return false;
+
                     string? s = bot.Flash.GetGameObject<string>($"world.myAvatar.objData.{field}");
                     if (!string.IsNullOrEmpty(s))
                         dict[field] = s;
@@ -87,40 +93,23 @@ public static class QuestClone
             }
             catch { }
 
-            if (strings == null)
+            if (strings == null && !token.IsCancellationRequested)
             {
                 string? json = null;
                 try { json = bot.Flash.GetGameObject("world.myAvatar.objData"); } catch { }
                 strings = ExtractQuestStrings(json);
             }
 
-            if (strings != null)
-            {
-                sw.Stop();
-                DebugLog.Log("QuestClone", $"read quest strings via objData in {sw.ElapsedMilliseconds}ms (1 flash call, {strings.Count} strings)");
+            if (strings == null)
+                return false;
 
-                StringBuilder sb = new();
-                foreach ((string field, string value) in strings)
-                    sb.Append(field).Append('=').Append(value).Append('\n');
-                foreach ((int slot, int value) in DecodeSlots(strings))
-                    sb.Append(slot).Append('=').Append(value).Append('\n');
-                content = sb.ToString();
-            }
-            else
-            {
-                DebugLog.Log("QuestClone", "objData quest strings not found - falling back to per-slot read");
-                int[]? values = ReadOwnSlots(bot);
-                if (values == null)
-                    return false;
+            sw.Stop();
+            DebugLog.Log("QuestClone", $"read quest strings via objData in {sw.ElapsedMilliseconds}ms ({strings.Count} strings)");
 
-                StringBuilder sb = new();
-                for (int slot = 0; slot < values.Length; slot++)
-                {
-                    if (values[slot] > 0)
-                        sb.Append(slot).Append('=').Append(values[slot]).Append('\n');
-                }
-                content = sb.ToString();
-            }
+            StringBuilder sb = new();
+            foreach ((string field, string value) in strings)
+                sb.Append(field).Append('=').Append(value).Append('\n');
+            content = sb.ToString();
 
             string path = PathFor(username);
             try
@@ -227,18 +216,6 @@ public static class QuestClone
                 sw.Stop();
                 DebugLog.Log("QuestClone",
                     $"(experimental clone) merged & set {set}/{strings.Count} quest strings from {masterUsername} in {sw.ElapsedMilliseconds}ms (merge-max)");
-            }
-            else
-            {
-                int applied = 0;
-                foreach ((int slot, int value) in slots)
-                {
-                    bot.Quests.UpdateQuest(value, slot);
-                    applied++;
-                }
-                sw.Stop();
-                DebugLog.Log("QuestClone",
-                    $"(experimental clone) applied {applied} slots from {masterUsername} in {sw.ElapsedMilliseconds}ms (blind apply fallback)");
             }
         }
         catch (Exception ex)
