@@ -103,20 +103,27 @@ public class HotKeys
         // Keep new actions at the end so existing inter-process action ids remain stable.
         "OpenCommandPalette",
         "ToggleFullscreen",
-        "OpenQuickLaunch"
+        "OpenQuickLaunch",
+        "ToggleGameFullScreen"
     };
 
     public static int GetActionId(string actionName) => _actionList.IndexOf(actionName);
     public static string? GetActionNameById(int id) => id >= 0 && id < _actionList.Count ? _actionList[id] : null;
 
-    private static Dictionary<string, IRelayCommand> _hotkeyRegistry = new();
+    private static readonly Dictionary<string, IRelayCommand> _hotkeyRegistry = new();
+    private static readonly object _registryLock = new();
 
     public static void RegisterHotkey(string name, IRelayCommand command)
     {
-        _hotkeyRegistry[name] = command;
+        lock (_registryLock)
+            _hotkeyRegistry[name] = command;
     }
 
-    public static Dictionary<string, IRelayCommand> GetRegistry() => _hotkeyRegistry;
+    public static Dictionary<string, IRelayCommand> GetRegistry()
+    {
+        lock (_registryLock)
+            return new Dictionary<string, IRelayCommand>(_hotkeyRegistry);
+    }
 
     public static string GetFormattedTitle(string binding)
     {
@@ -261,7 +268,8 @@ public class HotKeys
         try
         {
             using var proc = System.Diagnostics.Process.GetProcessById((int)pid);
-            if (string.Equals(proc.ProcessName, System.Diagnostics.Process.GetCurrentProcess().ProcessName, StringComparison.OrdinalIgnoreCase))
+            using var currentProc = System.Diagnostics.Process.GetCurrentProcess();
+            if (string.Equals(proc.ProcessName, currentProc.ProcessName, StringComparison.OrdinalIgnoreCase))
             {
                 lock (_skuaPids)
                 {
@@ -288,16 +296,21 @@ public class HotKeys
 
     public static void ExecuteHotkeyAction(string actionName)
     {
-        if (_hotkeyRegistry.TryGetValue(actionName, out var command))
-        {
-            if (command.CanExecute(null))
-                command.Execute(null);
-        }
+        IRelayCommand? command;
+        lock (_registryLock)
+            _hotkeyRegistry.TryGetValue(actionName, out command);
+
+        if (command is not null && command.CanExecute(null))
+            command.Execute(null);
     }
 
     public static void ExecuteHotkeyActionDirect(string actionName)
     {
-        if (_hotkeyRegistry.Count == 0)
+        bool empty;
+        lock (_registryLock)
+            empty = _hotkeyRegistry.Count == 0;
+
+        if (empty)
         {
             try
             {
@@ -306,10 +319,12 @@ public class HotKeys
             catch { }
         }
 
-        if (_hotkeyRegistry.TryGetValue(actionName, out var command))
-        {
+        IRelayCommand? command;
+        lock (_registryLock)
+            _hotkeyRegistry.TryGetValue(actionName, out command);
+
+        if (command is not null && command.CanExecute(null))
             command.Execute(null);
-        }
     }
 
     public static void SendHostCommand(string command)
@@ -364,101 +379,119 @@ public class HotKeys
         localExecute();
     }
 
-    public static Dictionary<string, IRelayCommand> CreateHotKeys(IServiceProvider s)
+    private static void RegisterForwarded(string name, Action action)
     {
-        _hotkeyRegistry["ToggleScript"] = new RelayCommand(() => ExecuteOrForward("ToggleScript", ToggleScriptLocal));
-        _hotkeyRegistry["LoadScript"] = new RelayCommand(() => ExecuteOrForward("LoadScript", LoadScriptLocal));
-        _hotkeyRegistry["OpenBank"] = new RelayCommand(() => ExecuteOrForward("OpenBank", () => Ioc.Default.GetRequiredService<IScriptBank>().Open()));
-        _hotkeyRegistry["OpenConsole"] = new RelayCommand(() => ExecuteOrForward("OpenConsole", OpenConsoleLocal));
-        _hotkeyRegistry["SearchScripts"] = new RelayCommand(() => ExecuteOrForward("SearchScripts", SearchScriptsLocal));
-        _hotkeyRegistry["ToggleAutoAttack"] = new RelayCommand(() => ExecuteOrForward("ToggleAutoAttack", ToggleAutoAttackLocal));
-        _hotkeyRegistry["ToggleAutoHunt"] = new RelayCommand(() => ExecuteOrForward("ToggleAutoHunt", ToggleAutoHuntLocal));
-        _hotkeyRegistry["ToggleLagKiller"] = new RelayCommand(() => ExecuteOrForward("ToggleLagKiller", ToggleLagKillerLocal));
+        _hotkeyRegistry[name] = new RelayCommand(() => ExecuteOrForward(name, action));
+    }
 
-        // Fullscreen & Game-Only Actions (handled by Host or forwarded from embedded tabs to Host)
-        _hotkeyRegistry["ToggleFullscreen"] = new RelayCommand(ToggleFullScreen);
-        _hotkeyRegistry["ToggleGameFullScreen"] = new RelayCommand(ToggleGameFullScreen);
-        _hotkeyRegistry["OpenCommandPalette"] = new RelayCommand(() => ExecuteOrForward("OpenCommandPalette", () => OpenCommandPaletteRequested?.Invoke()));
-        _hotkeyRegistry["OpenQuickLaunch"] = new RelayCommand(OpenQuickLaunch);
-        _hotkeyRegistry["ToggleHeadlessMode"] = new RelayCommand(() => ExecuteOrForward("ToggleHeadlessMode", () => Ioc.Default.GetRequiredService<IScriptOption>().HeadlessMode ^= true));
-        _hotkeyRegistry["ToggleStreamerMode"] = new RelayCommand(() => ExecuteOrForward("ToggleStreamerMode", () => Ioc.Default.GetRequiredService<IScriptOption>().StreamerMode ^= true));
-        _hotkeyRegistry["ToggleHidePlayers"] = new RelayCommand(() => ExecuteOrForward("ToggleHidePlayers", () => Ioc.Default.GetRequiredService<IScriptOption>().HidePlayers ^= true));
-        _hotkeyRegistry["ToggleDisableFX"] = new RelayCommand(() => ExecuteOrForward("ToggleDisableFX", () => Ioc.Default.GetRequiredService<IScriptOption>().DisableFX ^= true));
-        _hotkeyRegistry["ToggleMagnetise"] = new RelayCommand(() => ExecuteOrForward("ToggleMagnetise", () => Ioc.Default.GetRequiredService<IScriptOption>().Magnetise ^= true));
-        _hotkeyRegistry["ToggleInfiniteRange"] = new RelayCommand(() => ExecuteOrForward("ToggleInfiniteRange", () => Ioc.Default.GetRequiredService<IScriptOption>().InfiniteRange ^= true));
-        _hotkeyRegistry["Logout"] = new RelayCommand(() => ExecuteOrForward("Logout", () => Ioc.Default.GetRequiredService<IScriptServers>().Logout()));
-        _hotkeyRegistry["StopScript"] = new RelayCommand(() => ExecuteOrForward("StopScript", () => Ioc.Default.GetRequiredService<IScriptManager>().StopScript()));
-        _hotkeyRegistry["JumpToHome"] = new RelayCommand(() => ExecuteOrForward("JumpToHome", () => Ioc.Default.GetRequiredService<IScriptMap>().Join("home", "Enter", "Spawn")));
+    private static void RegisterToggle<TService>(string name, Func<TService, bool> toggle) where TService : class
+    {
+        _hotkeyRegistry[name] = new RelayCommand(() => ExecuteOrForward(name, () => toggle(Ioc.Default.GetRequiredService<TService>())));
+    }
 
-        // Army Control
-        _hotkeyRegistry["ArmyStartScripts"] = new RelayCommand(() => ExecuteOrForward("ArmyStartScripts", () => BroadcastArmyMessage(0x0400 + 450, 99, 1)));
-        _hotkeyRegistry["ArmyStopScripts"] = new RelayCommand(() => ExecuteOrForward("ArmyStopScripts", () => BroadcastArmyMessage(0x0400 + 450, 99, 0)));
-        _hotkeyRegistry["ArmyLoginAll"] = new RelayCommand(() => ExecuteOrForward("ArmyLoginAll", () => BroadcastArmyMessage(0x0400 + 447, 0, 0)));
-        _hotkeyRegistry["ArmyLogoutAll"] = new RelayCommand(() => ExecuteOrForward("ArmyLogoutAll", () => BroadcastArmyMessage(0x0400 + 448, 0, 0)));
-        _hotkeyRegistry["ArmyLoadScriptAll"] = new RelayCommand(ArmyLoadScriptAllLocal);
-        
-        _hotkeyRegistry["ArmyToggleLagKiller"] = new RelayCommand(() => ExecuteOrForward("ArmyToggleLagKiller", () => BroadcastArmyMessage(0x0400 + 450, 1, (Ioc.Default.GetRequiredService<IScriptOption>().LagKiller ^= true) ? 1 : 0)));
-        _hotkeyRegistry["ArmyToggleHeadlessMode"] = new RelayCommand(() => ExecuteOrForward("ArmyToggleHeadlessMode", () => BroadcastArmyMessage(0x0400 + 450, 2, (Ioc.Default.GetRequiredService<IScriptOption>().HeadlessMode ^= true) ? 1 : 0)));
-        _hotkeyRegistry["ArmyToggleHidePlayers"] = new RelayCommand(() => ExecuteOrForward("ArmyToggleHidePlayers", () => BroadcastArmyMessage(0x0400 + 450, 3, (Ioc.Default.GetRequiredService<IScriptOption>().HidePlayers ^= true) ? 1 : 0)));
-        _hotkeyRegistry["ArmyToggleDisableFX"] = new RelayCommand(() => ExecuteOrForward("ArmyToggleDisableFX", () => BroadcastArmyMessage(0x0400 + 450, 4, (Ioc.Default.GetRequiredService<IScriptOption>().DisableFX ^= true) ? 1 : 0)));
-        _hotkeyRegistry["ArmyToggleInfiniteRange"] = new RelayCommand(() => ExecuteOrForward("ArmyToggleInfiniteRange", () => BroadcastArmyMessage(0x0400 + 450, 5, (Ioc.Default.GetRequiredService<IScriptOption>().InfiniteRange ^= true) ? 1 : 0)));
-        _hotkeyRegistry["ArmyToggleUseFunctionBasedSkills"] = new RelayCommand(() => ExecuteOrForward("ArmyToggleUseFunctionBasedSkills", () => BroadcastArmyMessage(0x0400 + 450, 8, (Ioc.Default.GetRequiredService<IScriptOption>().UseFunctionBasedSkills ^= true) ? 1 : 0)));
-        _hotkeyRegistry["ArmyToggleStreamerMode"] = new RelayCommand(() => ExecuteOrForward("ArmyToggleStreamerMode", () => BroadcastArmyMessage(0x0400 + 450, 9, (Ioc.Default.GetRequiredService<IScriptOption>().StreamerMode ^= true) ? 1 : 0)));
+    private static void RegisterArmyToggle(string name, int param, Func<IScriptOption, bool> toggle)
+    {
+        _hotkeyRegistry[name] = new RelayCommand(() => ExecuteOrForward(name, () => BroadcastArmyMessage(0x0400 + 450, param, toggle(Ioc.Default.GetRequiredService<IScriptOption>()) ? 1 : 0)));
+    }
 
-        // IScriptOption Toggles
-        _hotkeyRegistry["ToggleRejectAllDrops"] = new RelayCommand(() => ExecuteOrForward("ToggleRejectAllDrops", () => Ioc.Default.GetRequiredService<IScriptOption>().RejectAllDrops ^= true));
-        _hotkeyRegistry["ToggleAggroAllMonsters"] = new RelayCommand(() => ExecuteOrForward("ToggleAggroAllMonsters", () => Ioc.Default.GetRequiredService<IScriptOption>().AggroAllMonsters ^= true));
-        _hotkeyRegistry["ToggleAggroMonsters"] = new RelayCommand(() => ExecuteOrForward("ToggleAggroMonsters", () => Ioc.Default.GetRequiredService<IScriptOption>().AggroMonsters ^= true));
-        _hotkeyRegistry["ToggleAttackWithoutTarget"] = new RelayCommand(() => ExecuteOrForward("ToggleAttackWithoutTarget", () => Ioc.Default.GetRequiredService<IScriptOption>().AttackWithoutTarget ^= true));
-        _hotkeyRegistry["ToggleDisableDeathAds"] = new RelayCommand(() => ExecuteOrForward("ToggleDisableDeathAds", () => Ioc.Default.GetRequiredService<IScriptOption>().DisableDeathAds ^= true));
-        _hotkeyRegistry["ToggleRestPackets"] = new RelayCommand(() => ExecuteOrForward("ToggleRestPackets", () => Ioc.Default.GetRequiredService<IScriptOption>().RestPackets ^= true));
-        _hotkeyRegistry["ToggleShowFPS"] = new RelayCommand(() => ExecuteOrForward("ToggleShowFPS", () => Ioc.Default.GetRequiredService<IScriptOption>().ShowFPS ^= true));
-        _hotkeyRegistry["ToggleSkipCutscenes"] = new RelayCommand(() => ExecuteOrForward("ToggleSkipCutscenes", () => Ioc.Default.GetRequiredService<IScriptOption>().SkipCutscenes ^= true));
+    public static Dictionary<string, IRelayCommand> CreateHotKeys(IServiceProvider _)
+    {
+        lock (_registryLock)
+        {
+            RegisterForwarded("ToggleScript", ToggleScriptLocal);
+            RegisterForwarded("LoadScript", LoadScriptLocal);
+            RegisterForwarded("OpenBank", () => Ioc.Default.GetRequiredService<IScriptBank>().Open());
+            RegisterForwarded("OpenConsole", OpenConsoleLocal);
+            RegisterForwarded("SearchScripts", SearchScriptsLocal);
+            RegisterForwarded("ToggleAutoAttack", ToggleAutoAttackLocal);
+            RegisterForwarded("ToggleAutoHunt", ToggleAutoHuntLocal);
+            RegisterForwarded("ToggleLagKiller", ToggleLagKillerLocal);
 
-        // IScriptLite Toggles
-        _hotkeyRegistry["ToggleCustomDropsUI"] = new RelayCommand(() => ExecuteOrForward("ToggleCustomDropsUI", () => Ioc.Default.GetRequiredService<IScriptLite>().CustomDropsUI ^= true));
-        _hotkeyRegistry["ToggleQuestLogTurnIns"] = new RelayCommand(() => ExecuteOrForward("ToggleQuestLogTurnIns", () => Ioc.Default.GetRequiredService<IScriptLite>().QuestLogTurnIns ^= true));
-        _hotkeyRegistry["ToggleBattlePets"] = new RelayCommand(() => ExecuteOrForward("ToggleBattlePets", () => Ioc.Default.GetRequiredService<IScriptLite>().BattlePets ^= true));
-        _hotkeyRegistry["ToggleStaticPlayerArt"] = new RelayCommand(() => ExecuteOrForward("ToggleStaticPlayerArt", () => Ioc.Default.GetRequiredService<IScriptLite>().StaticPlayerArt ^= true));
-        _hotkeyRegistry["ToggleChatFilter"] = new RelayCommand(() => ExecuteOrForward("ToggleChatFilter", () => Ioc.Default.GetRequiredService<IScriptLite>().ChatFilter ^= true));
-        _hotkeyRegistry["ToggleChatUI"] = new RelayCommand(() => ExecuteOrForward("ToggleChatUI", () => Ioc.Default.GetRequiredService<IScriptLite>().ChatUI ^= true));
-        _hotkeyRegistry["ToggleAurasUI"] = new RelayCommand(() => ExecuteOrForward("ToggleAurasUI", () => Ioc.Default.GetRequiredService<IScriptLite>().AurasUI ^= true));
-        _hotkeyRegistry["ToggleDraggableDrops"] = new RelayCommand(() => ExecuteOrForward("ToggleDraggableDrops", () => Ioc.Default.GetRequiredService<IScriptLite>().DraggableDrops ^= true));
-        _hotkeyRegistry["ToggleDisableDamageNumbers"] = new RelayCommand(() => ExecuteOrForward("ToggleDisableDamageNumbers", () => Ioc.Default.GetRequiredService<IScriptLite>().DisableDamageNumbers ^= true));
-        _hotkeyRegistry["ToggleDisableSoundFx"] = new RelayCommand(() => ExecuteOrForward("ToggleDisableSoundFx", () => Ioc.Default.GetRequiredService<IScriptLite>().DisableSoundFx ^= true));
-        _hotkeyRegistry["ToggleDisableQuestPopup"] = new RelayCommand(() => ExecuteOrForward("ToggleDisableQuestPopup", () => Ioc.Default.GetRequiredService<IScriptLite>().DisableQuestPopup ^= true));
-        _hotkeyRegistry["ToggleDisableQuestTracker"] = new RelayCommand(() => ExecuteOrForward("ToggleDisableQuestTracker", () => Ioc.Default.GetRequiredService<IScriptLite>().DisableQuestTracker ^= true));
-        _hotkeyRegistry["ToggleQuestPinner"] = new RelayCommand(() => ExecuteOrForward("ToggleQuestPinner", () => Ioc.Default.GetRequiredService<IScriptLite>().QuestPinner ^= true));
-        _hotkeyRegistry["ToggleQuestProgressNotifications"] = new RelayCommand(() => ExecuteOrForward("ToggleQuestProgressNotifications", () => Ioc.Default.GetRequiredService<IScriptLite>().QuestProgressNotifications ^= true));
-        _hotkeyRegistry["ToggleVisualSkillCooldowns"] = new RelayCommand(() => ExecuteOrForward("ToggleVisualSkillCooldowns", () => Ioc.Default.GetRequiredService<IScriptLite>().VisualSkillCooldowns ^= true));
-        _hotkeyRegistry["ToggleHideGroundItems"] = new RelayCommand(() => ExecuteOrForward("ToggleHideGroundItems", () => Ioc.Default.GetRequiredService<IScriptLite>().HideGroundItems ^= true));
-        _hotkeyRegistry["ToggleHideHealingBubbles"] = new RelayCommand(() => ExecuteOrForward("ToggleHideHealingBubbles", () => Ioc.Default.GetRequiredService<IScriptLite>().HideHealingBubbles ^= true));
-        _hotkeyRegistry["ToggleDisableAuraAnimations"] = new RelayCommand(() => ExecuteOrForward("ToggleDisableAuraAnimations", () => Ioc.Default.GetRequiredService<IScriptLite>().DisableAuraAnimations ^= true));
-        _hotkeyRegistry["ToggleHidePlayerNames"] = new RelayCommand(() => ExecuteOrForward("ToggleHidePlayerNames", () => Ioc.Default.GetRequiredService<IScriptLite>().HidePlayerNames ^= true));
-        _hotkeyRegistry["ToggleDisableDamageStrobe"] = new RelayCommand(() => ExecuteOrForward("ToggleDisableDamageStrobe", () => Ioc.Default.GetRequiredService<IScriptLite>().DisableDamageStrobe ^= true));
-        _hotkeyRegistry["ToggleDisableMonsterAnimation"] = new RelayCommand(() => ExecuteOrForward("ToggleDisableMonsterAnimation", () => Ioc.Default.GetRequiredService<IScriptLite>().DisableMonsterAnimation ^= true));
-        _hotkeyRegistry["ToggleDisableRedWarning"] = new RelayCommand(() => ExecuteOrForward("ToggleDisableRedWarning", () => Ioc.Default.GetRequiredService<IScriptLite>().DisableRedWarning ^= true));
-        _hotkeyRegistry["ToggleDisableSelfAnimation"] = new RelayCommand(() => ExecuteOrForward("ToggleDisableSelfAnimation", () => Ioc.Default.GetRequiredService<IScriptLite>().DisableSelfAnimation ^= true));
-        _hotkeyRegistry["ToggleDisableSkillAnimation"] = new RelayCommand(() => ExecuteOrForward("ToggleDisableSkillAnimation", () => Ioc.Default.GetRequiredService<IScriptLite>().DisableSkillAnimation ^= true));
-        _hotkeyRegistry["ToggleDisableWeaponAnimation"] = new RelayCommand(() => ExecuteOrForward("ToggleDisableWeaponAnimation", () => Ioc.Default.GetRequiredService<IScriptLite>().DisableWeaponAnimation ^= true));
-        _hotkeyRegistry["ToggleFreezeMonsterPosition"] = new RelayCommand(() => ExecuteOrForward("ToggleFreezeMonsterPosition", () => Ioc.Default.GetRequiredService<IScriptLite>().FreezeMonsterPosition ^= true));
-        _hotkeyRegistry["ToggleHideUI"] = new RelayCommand(() => ExecuteOrForward("ToggleHideUI", () => Ioc.Default.GetRequiredService<IScriptLite>().HideUI ^= true));
-        _hotkeyRegistry["ToggleInvisibleMonsters"] = new RelayCommand(() => ExecuteOrForward("ToggleInvisibleMonsters", () => Ioc.Default.GetRequiredService<IScriptLite>().InvisibleMonsters ^= true));
-        _hotkeyRegistry["ToggleShowNameTags"] = new RelayCommand(() => ExecuteOrForward("ToggleShowNameTags", () => Ioc.Default.GetRequiredService<IScriptLite>().ShowNameTags ^= true));
-        _hotkeyRegistry["ToggleShowShadows"] = new RelayCommand(() => ExecuteOrForward("ToggleShowShadows", () => Ioc.Default.GetRequiredService<IScriptLite>().ShowShadows ^= true));
-        _hotkeyRegistry["ToggleHideGuildNamesOnly"] = new RelayCommand(() => ExecuteOrForward("ToggleHideGuildNamesOnly", () => Ioc.Default.GetRequiredService<IScriptLite>().HideGuildNamesOnly ^= true));
-        _hotkeyRegistry["ToggleHideYourNameOnly"] = new RelayCommand(() => ExecuteOrForward("ToggleHideYourNameOnly", () => Ioc.Default.GetRequiredService<IScriptLite>().HideYourNameOnly ^= true));
-        _hotkeyRegistry["ToggleShowYourGroundItemOnly"] = new RelayCommand(() => ExecuteOrForward("ToggleShowYourGroundItemOnly", () => Ioc.Default.GetRequiredService<IScriptLite>().ShowYourGroundItemOnly ^= true));
-        _hotkeyRegistry["ToggleShowYourAuraAnimationOnly"] = new RelayCommand(() => ExecuteOrForward("ToggleShowYourAuraAnimationOnly", () => Ioc.Default.GetRequiredService<IScriptLite>().ShowYourAuraAnimationOnly ^= true));
-        _hotkeyRegistry["ToggleShowMonsterType"] = new RelayCommand(() => ExecuteOrForward("ToggleShowMonsterType", () => Ioc.Default.GetRequiredService<IScriptLite>().ShowMonsterType ^= true));
-        _hotkeyRegistry["ToggleUntargetDead"] = new RelayCommand(() => ExecuteOrForward("ToggleUntargetDead", () => Ioc.Default.GetRequiredService<IScriptLite>().UntargetDead ^= true));
-        _hotkeyRegistry["ToggleUntargetSelf"] = new RelayCommand(() => ExecuteOrForward("ToggleUntargetSelf", () => Ioc.Default.GetRequiredService<IScriptLite>().UntargetSelf ^= true));
+            // Fullscreen & Game-Only Actions (handled by Host or forwarded from embedded tabs to Host)
+            _hotkeyRegistry["ToggleFullscreen"] = new RelayCommand(ToggleFullScreen);
+            _hotkeyRegistry["ToggleGameFullScreen"] = new RelayCommand(ToggleGameFullScreen);
+            RegisterForwarded("OpenCommandPalette", () => OpenCommandPaletteRequested?.Invoke());
+            _hotkeyRegistry["OpenQuickLaunch"] = new RelayCommand(OpenQuickLaunch);
+            RegisterToggle<IScriptOption>("ToggleHeadlessMode", o => o.HeadlessMode ^= true);
+            RegisterToggle<IScriptOption>("ToggleStreamerMode", o => o.StreamerMode ^= true);
+            RegisterToggle<IScriptOption>("ToggleHidePlayers", o => o.HidePlayers ^= true);
+            RegisterToggle<IScriptOption>("ToggleDisableFX", o => o.DisableFX ^= true);
+            RegisterToggle<IScriptOption>("ToggleMagnetise", o => o.Magnetise ^= true);
+            RegisterToggle<IScriptOption>("ToggleInfiniteRange", o => o.InfiniteRange ^= true);
+            RegisterForwarded("Logout", () => Ioc.Default.GetRequiredService<IScriptServers>().Logout());
+            RegisterForwarded("StopScript", () => Ioc.Default.GetRequiredService<IScriptManager>().StopScript());
+            RegisterForwarded("JumpToHome", () => Ioc.Default.GetRequiredService<IScriptMap>().Join("home", "Enter", "Spawn"));
 
-        // Utilities
-        _hotkeyRegistry["PlayerRest"] = new RelayCommand(() => ExecuteOrForward("PlayerRest", () => Ioc.Default.GetRequiredService<IScriptPlayer>().Rest()));
-        _hotkeyRegistry["RejectAllDrops"] = new RelayCommand(() => ExecuteOrForward("RejectAllDrops", () => Ioc.Default.GetRequiredService<IScriptDrop>().RejectAll()));
+            // Army Control
+            RegisterForwarded("ArmyStartScripts", () => BroadcastArmyMessage(0x0400 + 450, 99, 1));
+            RegisterForwarded("ArmyStopScripts", () => BroadcastArmyMessage(0x0400 + 450, 99, 0));
+            RegisterForwarded("ArmyLoginAll", () => BroadcastArmyMessage(0x0400 + 447, 0, 0));
+            RegisterForwarded("ArmyLogoutAll", () => BroadcastArmyMessage(0x0400 + 448, 0, 0));
+            _hotkeyRegistry["ArmyLoadScriptAll"] = new RelayCommand(ArmyLoadScriptAllLocal);
 
-        return _hotkeyRegistry;
+            RegisterArmyToggle("ArmyToggleLagKiller", 1, o => o.LagKiller ^= true);
+            RegisterArmyToggle("ArmyToggleHeadlessMode", 2, o => o.HeadlessMode ^= true);
+            RegisterArmyToggle("ArmyToggleHidePlayers", 3, o => o.HidePlayers ^= true);
+            RegisterArmyToggle("ArmyToggleDisableFX", 4, o => o.DisableFX ^= true);
+            RegisterArmyToggle("ArmyToggleInfiniteRange", 5, o => o.InfiniteRange ^= true);
+            RegisterArmyToggle("ArmyToggleUseFunctionBasedSkills", 8, o => o.UseFunctionBasedSkills ^= true);
+            RegisterArmyToggle("ArmyToggleStreamerMode", 9, o => o.StreamerMode ^= true);
+
+            // IScriptOption Toggles
+            RegisterToggle<IScriptOption>("ToggleRejectAllDrops", o => o.RejectAllDrops ^= true);
+            RegisterToggle<IScriptOption>("ToggleAggroAllMonsters", o => o.AggroAllMonsters ^= true);
+            RegisterToggle<IScriptOption>("ToggleAggroMonsters", o => o.AggroMonsters ^= true);
+            RegisterToggle<IScriptOption>("ToggleAttackWithoutTarget", o => o.AttackWithoutTarget ^= true);
+            RegisterToggle<IScriptOption>("ToggleDisableDeathAds", o => o.DisableDeathAds ^= true);
+            RegisterToggle<IScriptOption>("ToggleRestPackets", o => o.RestPackets ^= true);
+            RegisterToggle<IScriptOption>("ToggleShowFPS", o => o.ShowFPS ^= true);
+            RegisterToggle<IScriptOption>("ToggleSkipCutscenes", o => o.SkipCutscenes ^= true);
+
+            // IScriptLite Toggles
+            RegisterToggle<IScriptLite>("ToggleCustomDropsUI", l => l.CustomDropsUI ^= true);
+            RegisterToggle<IScriptLite>("ToggleQuestLogTurnIns", l => l.QuestLogTurnIns ^= true);
+            RegisterToggle<IScriptLite>("ToggleBattlePets", l => l.BattlePets ^= true);
+            RegisterToggle<IScriptLite>("ToggleStaticPlayerArt", l => l.StaticPlayerArt ^= true);
+            RegisterToggle<IScriptLite>("ToggleChatFilter", l => l.ChatFilter ^= true);
+            RegisterToggle<IScriptLite>("ToggleChatUI", l => l.ChatUI ^= true);
+            RegisterToggle<IScriptLite>("ToggleAurasUI", l => l.AurasUI ^= true);
+            RegisterToggle<IScriptLite>("ToggleDraggableDrops", l => l.DraggableDrops ^= true);
+            RegisterToggle<IScriptLite>("ToggleDisableDamageNumbers", l => l.DisableDamageNumbers ^= true);
+            RegisterToggle<IScriptLite>("ToggleDisableSoundFx", l => l.DisableSoundFx ^= true);
+            RegisterToggle<IScriptLite>("ToggleDisableQuestPopup", l => l.DisableQuestPopup ^= true);
+            RegisterToggle<IScriptLite>("ToggleDisableQuestTracker", l => l.DisableQuestTracker ^= true);
+            RegisterToggle<IScriptLite>("ToggleQuestPinner", l => l.QuestPinner ^= true);
+            RegisterToggle<IScriptLite>("ToggleQuestProgressNotifications", l => l.QuestProgressNotifications ^= true);
+            RegisterToggle<IScriptLite>("ToggleVisualSkillCooldowns", l => l.VisualSkillCooldowns ^= true);
+            RegisterToggle<IScriptLite>("ToggleHideGroundItems", l => l.HideGroundItems ^= true);
+            RegisterToggle<IScriptLite>("ToggleHideHealingBubbles", l => l.HideHealingBubbles ^= true);
+            RegisterToggle<IScriptLite>("ToggleDisableAuraAnimations", l => l.DisableAuraAnimations ^= true);
+            RegisterToggle<IScriptLite>("ToggleHidePlayerNames", l => l.HidePlayerNames ^= true);
+            RegisterToggle<IScriptLite>("ToggleDisableDamageStrobe", l => l.DisableDamageStrobe ^= true);
+            RegisterToggle<IScriptLite>("ToggleDisableMonsterAnimation", l => l.DisableMonsterAnimation ^= true);
+            RegisterToggle<IScriptLite>("ToggleDisableRedWarning", l => l.DisableRedWarning ^= true);
+            RegisterToggle<IScriptLite>("ToggleDisableSelfAnimation", l => l.DisableSelfAnimation ^= true);
+            RegisterToggle<IScriptLite>("ToggleDisableSkillAnimation", l => l.DisableSkillAnimation ^= true);
+            RegisterToggle<IScriptLite>("ToggleDisableWeaponAnimation", l => l.DisableWeaponAnimation ^= true);
+            RegisterToggle<IScriptLite>("ToggleFreezeMonsterPosition", l => l.FreezeMonsterPosition ^= true);
+            RegisterToggle<IScriptLite>("ToggleHideUI", l => l.HideUI ^= true);
+            RegisterToggle<IScriptLite>("ToggleInvisibleMonsters", l => l.InvisibleMonsters ^= true);
+            RegisterToggle<IScriptLite>("ToggleShowNameTags", l => l.ShowNameTags ^= true);
+            RegisterToggle<IScriptLite>("ToggleShowShadows", l => l.ShowShadows ^= true);
+            RegisterToggle<IScriptLite>("ToggleHideGuildNamesOnly", l => l.HideGuildNamesOnly ^= true);
+            RegisterToggle<IScriptLite>("ToggleHideYourNameOnly", l => l.HideYourNameOnly ^= true);
+            RegisterToggle<IScriptLite>("ToggleShowYourGroundItemOnly", l => l.ShowYourGroundItemOnly ^= true);
+            RegisterToggle<IScriptLite>("ToggleShowYourAuraAnimationOnly", l => l.ShowYourAuraAnimationOnly ^= true);
+            RegisterToggle<IScriptLite>("ToggleShowMonsterType", l => l.ShowMonsterType ^= true);
+            RegisterToggle<IScriptLite>("ToggleUntargetDead", l => l.UntargetDead ^= true);
+            RegisterToggle<IScriptLite>("ToggleUntargetSelf", l => l.UntargetSelf ^= true);
+
+            // Utilities
+            RegisterForwarded("PlayerRest", () => Ioc.Default.GetRequiredService<IScriptPlayer>().Rest());
+            RegisterForwarded("RejectAllDrops", () => Ioc.Default.GetRequiredService<IScriptDrop>().RejectAll());
+
+            return new Dictionary<string, IRelayCommand>(_hotkeyRegistry);
+        }
     }
 
     private static void ToggleAutoHuntLocal()

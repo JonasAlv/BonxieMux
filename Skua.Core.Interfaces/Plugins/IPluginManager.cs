@@ -59,5 +59,5 @@ public interface IPluginManager
     /// </summary>
     /// <typeparam name="T">The type of the plugin to get the container for.</typeparam>
     /// <returns>The container for the plugin with the given type.</returns>
-    IPluginContainer GetContainer<T>() where T : ISkuaPlugin;
+    IPluginContainer? GetContainer<T>() where T : ISkuaPlugin;
 }

@@ -9,13 +9,19 @@ using System.Reflection;
 
 namespace Skua.Core.Plugins;
 
-public delegate void PluginLoadDelegate(IPluginContainer container);
-
 public class PluginManager : IPluginManager
 {
-    private Dictionary<ISkuaPlugin, IPluginContainer> _plugins = new();
+    private readonly Dictionary<ISkuaPlugin, IPluginContainer> _plugins = new();
+    private readonly object _pluginsLock = new();
 
-    public List<IPluginContainer> Containers => _plugins.Values.ToList();
+    public List<IPluginContainer> Containers
+    {
+        get
+        {
+            lock (_pluginsLock)
+                return _plugins.Values.ToList();
+        }
+    }
 
     public void Initialize()
     {
@@ -32,7 +38,10 @@ public class PluginManager : IPluginManager
                     if (!File.Exists(dest) || File.GetLastWriteTimeUtc(file) > File.GetLastWriteTimeUtc(dest))
                         File.Copy(file, dest, true);
                 }
-                catch { }
+                catch (Exception ex)
+                {
+                    Trace.WriteLine($"Error while copying plugin '{file}' to '{dest}': {ex.Message}");
+                }
             }
         }
 
@@ -53,7 +62,7 @@ public class PluginManager : IPluginManager
         try
         {
             Assembly asm = Assembly.LoadFrom(path);
-            TypeInfo? type = asm.DefinedTypes.FirstOrDefault(t => typeof(ISkuaPlugin).IsAssignableFrom(t));
+            TypeInfo? type = asm.DefinedTypes.FirstOrDefault(t => !t.IsInterface && !t.IsAbstract && typeof(ISkuaPlugin).IsAssignableFrom(t));
             if (type is null)
                 return new Exception("Plugin class not found.");
 
@@ -64,7 +73,8 @@ public class PluginManager : IPluginManager
             PluginContainer? container = new(plugin);
 
             // Add to dictionary first to ensure proper tracking
-            _plugins.Add(plugin, container);
+            lock (_pluginsLock)
+                _plugins.Add(plugin, container);
 
             try
             {
@@ -77,7 +87,8 @@ public class PluginManager : IPluginManager
             catch (Exception loadException)
             {
                 // If plugin.Load() fails, remove from dictionary to prevent partial state
-                _plugins.Remove(plugin);
+                lock (_pluginsLock)
+                    _plugins.Remove(plugin);
 
                 // Attempt to unload the plugin gracefully
                 try
@@ -97,7 +108,8 @@ public class PluginManager : IPluginManager
             // Ensure cleanup if we have references but something went wrong
             if (plugin != null)
             {
-                _plugins.Remove(plugin);
+                lock (_pluginsLock)
+                    _plugins.Remove(plugin);
             }
 
             return e;
@@ -110,9 +122,23 @@ public class PluginManager : IPluginManager
     /// <param name="plugin">The plugin to unload.</param>
     public void Unload(ISkuaPlugin plugin)
     {
-        StrongReferenceMessenger.Default.Send<PluginUnloadedMessage, int>(new(_plugins[plugin]), (int)MessageChannels.Plugins);
-        plugin.Unload();
-        _plugins.Remove(plugin);
+        IPluginContainer? container;
+        lock (_pluginsLock)
+        {
+            if (!_plugins.TryGetValue(plugin, out container))
+                return;
+        }
+
+        StrongReferenceMessenger.Default.Send<PluginUnloadedMessage, int>(new(container), (int)MessageChannels.Plugins);
+        try
+        {
+            plugin.Unload();
+        }
+        finally
+        {
+            lock (_pluginsLock)
+                _plugins.Remove(plugin);
+        }
     }
 
     /// <summary>
@@ -121,13 +147,11 @@ public class PluginManager : IPluginManager
     /// <param name="pluginName">The name o the plugin to unload.</param>
     public void Unload(string pluginName)
     {
-        ISkuaPlugin? plugin = Containers.Find(x => x.ToString() == pluginName)?.Plugin;
+        ISkuaPlugin? plugin = GetContainer(pluginName)?.Plugin;
         if (plugin is null)
             return;
 
-        StrongReferenceMessenger.Default.Send<PluginUnloadedMessage, int>(new(_plugins[plugin]), (int)MessageChannels.Plugins);
-        plugin.Unload();
-        _plugins.Remove(plugin);
+        Unload(plugin);
     }
 
     /// <summary>
@@ -137,7 +161,8 @@ public class PluginManager : IPluginManager
     /// <returns>The plugin's container.</returns>
     public IPluginContainer? GetContainer(ISkuaPlugin plugin)
     {
-        return _plugins.TryGetValue(plugin, out IPluginContainer? container) ? container : null;
+        lock (_pluginsLock)
+            return _plugins.TryGetValue(plugin, out IPluginContainer? container) ? container : null;
     }
 
     /// <summary>
@@ -147,7 +172,8 @@ public class PluginManager : IPluginManager
     /// <returns>The plugin's container</returns>
     public IPluginContainer? GetContainer(string pluginName)
     {
-        return Containers.Exists(x => x.ToString() == pluginName) ? Containers.Find(x => x.ToString() == pluginName) : null;
+        lock (_pluginsLock)
+            return _plugins.Values.FirstOrDefault(x => x.ToString() == pluginName);
     }
 
     /// <summary>
@@ -155,8 +181,9 @@ public class PluginManager : IPluginManager
     /// </summary>
     /// <typeparam name="T">The type of the plugin to get the container for.</typeparam>
     /// <returns>The container for the plugin with the given type.</returns>
-    public IPluginContainer GetContainer<T>() where T : ISkuaPlugin
+    public IPluginContainer? GetContainer<T>() where T : ISkuaPlugin
     {
-        return _plugins.FirstOrDefault(kvp => kvp.Key is T).Value;
+        lock (_pluginsLock)
+            return _plugins.FirstOrDefault(kvp => kvp.Key is T).Value;
     }
 }

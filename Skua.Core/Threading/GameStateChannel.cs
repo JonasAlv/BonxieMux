@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Threading.Channels;
 
 namespace Skua.Core.Threading;
@@ -22,21 +23,23 @@ public class GameStateChannel : IDisposable
     private readonly CancellationTokenSource _cts;
     private Task? _processingTask;
     private readonly Action<GameStateChange> _stateProcessor;
+    private volatile bool _disposed;
 
     public GameStateChannel(Action<GameStateChange> stateProcessor, int capacity = 100)
     {
         _stateProcessor = stateProcessor;
         _cts = new();
-        _stateChannel = Channel.CreateUnbounded<GameStateChange>(new UnboundedChannelOptions
+        _stateChannel = Channel.CreateBounded<GameStateChange>(new BoundedChannelOptions(capacity > 0 ? capacity : 100)
         {
-            SingleReader = false,
-            SingleWriter = false
+            SingleReader = true,
+            SingleWriter = false,
+            FullMode = BoundedChannelFullMode.DropOldest
         });
     }
 
     public void Start()
     {
-        if (_processingTask != null)
+        if (_disposed || _processingTask != null)
             return;
 
         _processingTask = ProcessStateChangesAsync(_cts.Token);
@@ -44,46 +47,57 @@ public class GameStateChannel : IDisposable
 
     public async ValueTask PublishAsync(IGameStateChange change)
     {
-        if (change is not GameStateChange gsc)
-        {
-            gsc = new GameStateChange
-            {
-                Category = change.Category,
-                Data = change.Data,
-                Timestamp = change.Timestamp
-            };
-        }
+        if (_disposed || _cts.IsCancellationRequested)
+            return;
 
-        await _stateChannel.Writer.WriteAsync(gsc, _cts.Token);
+        GameStateChange gsc = ToGameStateChange(change);
+
+        try
+        {
+            await _stateChannel.Writer.WriteAsync(gsc, _cts.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (ChannelClosedException)
+        {
+        }
+        catch (ObjectDisposedException)
+        {
+        }
     }
 
     public void Publish(IGameStateChange change)
     {
-        if (change is not GameStateChange gsc)
-        {
-            gsc = new GameStateChange
-            {
-                Category = change.Category,
-                Data = change.Data,
-                Timestamp = change.Timestamp
-            };
-        }
+        if (_disposed || _cts.IsCancellationRequested)
+            return;
 
-        _stateChannel.Writer.TryWrite(gsc);
+        _stateChannel.Writer.TryWrite(ToGameStateChange(change));
+    }
+
+    private static GameStateChange ToGameStateChange(IGameStateChange change)
+    {
+        return change as GameStateChange ?? new GameStateChange
+        {
+            Category = change.Category,
+            Data = change.Data,
+            Timestamp = change.Timestamp
+        };
     }
 
     private async Task ProcessStateChangesAsync(CancellationToken ct)
     {
         try
         {
-            await foreach (GameStateChange stateChange in _stateChannel.Reader.ReadAllAsync(ct))
+            await foreach (GameStateChange stateChange in _stateChannel.Reader.ReadAllAsync(ct).ConfigureAwait(false))
             {
                 try
                 {
                     _stateProcessor(stateChange);
                 }
-                catch
+                catch (Exception ex)
                 {
+                    Trace.WriteLine($"GameStateChannel processor error: {ex}");
                 }
             }
         }
@@ -94,17 +108,26 @@ public class GameStateChannel : IDisposable
 
     public async Task StopAsync()
     {
-        _stateChannel.Writer.Complete();
+        if (_disposed)
+            return;
+
+        _stateChannel.Writer.TryComplete();
         _cts.Cancel();
         if (_processingTask != null)
         {
-            await _processingTask;
+            await _processingTask.ConfigureAwait(false);
         }
     }
 
     public void Dispose()
     {
-        _cts?.Dispose();
+        if (_disposed)
+            return;
+
+        _disposed = true;
+        _stateChannel.Writer.TryComplete();
+        _cts.Cancel();
+        _cts.Dispose();
     }
 }
 

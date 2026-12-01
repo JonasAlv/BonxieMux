@@ -142,16 +142,31 @@ public partial class CaptureProxy : ObservableRecipient, ICaptureProxy
                 };
                 localForwarder.ConnectAsync(Destination!).WaitAsync(token).GetAwaiter().GetResult();
 
-                _client = localClient;
-                _forwarder = localForwarder;
+                lock (_lifecycleLock)
+                {
+                    if (token.IsCancellationRequested)
+                    {
+                        localClient.Close();
+                        localClient.Dispose();
+                        localForwarder.Close();
+                        localForwarder.Dispose();
+                        break;
+                    }
+
+                    try { _forwarder?.Close(); } catch { }
+                    try { _forwarder?.Dispose(); } catch { }
+                    try { _client?.Close(); } catch { }
+                    try { _client?.Dispose(); } catch { }
+
+                    _client = localClient;
+                    _forwarder = localForwarder;
+                }
                 TcpClient client = localClient;
                 TcpClient forwarder = localForwarder;
 
                 Interlocked.Add(ref _activeStreams, 2);
-                // Do not pass the cancellation token to StartNew: a pre-cancelled task would
-                // never enter _DataInterceptor and would leave ActiveStreams permanently elevated.
-                Task.Factory.StartNew(() => _DataInterceptor(client, forwarder, true, token));
-                Task.Factory.StartNew(() => _DataInterceptor(forwarder, client, false, token));
+                _ = Task.Run(() => _DataInterceptor(client, forwarder, true, token));
+                _ = Task.Run(() => _DataInterceptor(forwarder, client, false, token));
             }
             catch
             {
@@ -193,6 +208,8 @@ public partial class CaptureProxy : ObservableRecipient, ICaptureProxy
                     byte b = messageBuffer[i];
                     if (b > 0)
                     {
+                        if (cpacket.Count >= MaxDecompressedPacketBytes)
+                            throw new InvalidDataException($"Packet frame exceeded {MaxDecompressedPacketBytes} bytes without terminator.");
                         cpacket.Add(b);
                         continue;
                     }
@@ -223,9 +240,15 @@ public partial class CaptureProxy : ObservableRecipient, ICaptureProxy
                     IInterceptor[] currentInterceptors;
                     lock (Interceptors)
                     {
-                        currentInterceptors = Interceptors.Count == 0
-                            ? Array.Empty<IInterceptor>()
-                            : Interceptors.OrderBy(i => i.Priority).ToArray();
+                        if (Interceptors.Count == 0)
+                        {
+                            currentInterceptors = Array.Empty<IInterceptor>();
+                        }
+                        else
+                        {
+                            currentInterceptors = Interceptors.ToArray();
+                            Array.Sort(currentInterceptors, static (a, b) => a.Priority.CompareTo(b.Priority));
+                        }
                     }
 
                     if (currentInterceptors.Length > 0)
@@ -233,7 +256,14 @@ public partial class CaptureProxy : ObservableRecipient, ICaptureProxy
                         long interceptorStart = Stopwatch.GetTimestamp();
                         foreach (IInterceptor interceptor in currentInterceptors)
                         {
-                            interceptor.Intercept(message, outbound);
+                            try
+                            {
+                                interceptor.Intercept(message, outbound);
+                            }
+                            catch
+                            {
+                                Interlocked.Increment(ref _forwardingExceptions);
+                            }
                             Interlocked.Increment(ref _interceptorInvocations);
                         }
                         Interlocked.Add(ref _interceptorElapsedTicks, Stopwatch.GetTimestamp() - interceptorStart);

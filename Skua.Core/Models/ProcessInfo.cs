@@ -8,6 +8,7 @@ public partial class ProcessInfo : ObservableObject
     public ProcessInfo(Process process, string accountName)
     {
         Process = process;
+        ProcessId = process.Id;
         AccountName = accountName;
     }
 
@@ -16,7 +17,7 @@ public partial class ProcessInfo : ObservableObject
     [ObservableProperty]
     private string _accountName;
 
-    public int ProcessId => Process.Id;
+    public int ProcessId { get; }
 
     public bool HasExited
     {

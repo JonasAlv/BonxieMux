@@ -182,9 +182,9 @@ public class Compiler : CSharpScriptExecution
     [RequiresUnreferencedCode("This method may require code that cannot be statically analyzed for trimming. Use with caution.")]
     public new Type? CompileClassToType(string code, int? cacheHash = null, ScriptLoadContext? loadContext = null, string? scriptName = null)
     {
-        int hash = cacheHash ?? code.GetHashCode();
+        int hash = cacheHash ?? BitConverter.ToInt32(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(code)), 0);
 
-        if (loadContext != null || !CachedAssemblies.ContainsKey(hash))
+        if (loadContext != null || !CachedAssemblies.TryGetValue(hash, out Assembly? cachedAssembly))
         {
             string? cachedAssemblyPath = TryLoadFromDiskCache(hash, scriptName);
 
@@ -246,7 +246,7 @@ public class Compiler : CSharpScriptExecution
         }
         else
         {
-            Assembly = CachedAssemblies[hash];
+            Assembly = cachedAssembly!;
         }
 
         Type? firstType = Assembly.ExportedTypes.FirstOrDefault();
@@ -283,51 +283,54 @@ public class Compiler : CSharpScriptExecution
         if (SaveGeneratedCode)
             GeneratedClassCode = sourceWithNamespaces;
 
-        bool isFileAssembly = false;
-        Stream? codeStream = null;
-        if (string.IsNullOrEmpty(OutputAssembly))
+        bool isFileAssembly = !string.IsNullOrEmpty(OutputAssembly);
+        byte[]? assemblyBytes = null;
+
+        if (!isFileAssembly)
         {
-            codeStream = new MemoryStream();
+            using MemoryStream codeStream = new();
+            if (!EmitCompilationToStream(compilation, codeStream))
+                return false;
+            if (!noLoad)
+                assemblyBytes = codeStream.ToArray();
         }
         else
         {
-            codeStream = new FileStream(OutputAssembly, FileMode.Create, FileAccess.Write);
-            isFileAssembly = true;
+            using (FileStream codeStream = new(OutputAssembly, FileMode.Create, FileAccess.Write))
+            {
+                if (!EmitCompilationToStream(compilation, codeStream))
+                    return false;
+            }
         }
 
-        using (codeStream)
+        if (!noLoad)
         {
-            EmitResult? compilationResult = null;
-            if (CompileWithDebug)
+            Assembly = !isFileAssembly ? Assembly.Load(assemblyBytes!) : Assembly.LoadFrom(OutputAssembly);
+        }
+
+        return true;
+    }
+
+    private bool EmitCompilationToStream(CSharpCompilation compilation, Stream codeStream)
+    {
+        EmitResult compilationResult = CompileWithDebug
+            ? compilation.Emit(codeStream, options: new EmitOptions(debugInformationFormat: DebugInformationFormat.Embedded))
+            : compilation.Emit(codeStream);
+
+        if (!compilationResult.Success)
+        {
+            StringBuilder sb = new();
+            foreach (Diagnostic diag in
+                compilationResult.Diagnostics
+                    .Where(diagnostic => diagnostic.IsWarningAsError || diagnostic.Severity == DiagnosticSeverity.Error))
             {
-                const DebugInformationFormat debugOptions = DebugInformationFormat.Embedded;
-                compilationResult = compilation.Emit(codeStream, options: new EmitOptions(debugInformationFormat: debugOptions));
-            }
-            else
-            {
-                compilationResult = compilation.Emit(codeStream);
+                sb.AppendLine(diag.ToString());
             }
 
-            if (!compilationResult.Success)
-            {
-                StringBuilder sb = new();
-                foreach (Diagnostic diag in
-                    compilationResult.Diagnostics
-                        .Where(diagnostic => diagnostic.IsWarningAsError || diagnostic.Severity == DiagnosticSeverity.Error))
-                {
-                    sb.AppendLine(diag.ToString());
-                }
-
-                ErrorType = ExecutionErrorTypes.Compilation;
-                ErrorMessage = sb.ToString();
-                SetErrors(new ApplicationException(ErrorMessage));
-                return false;
-            }
-
-            if (!noLoad)
-            {
-                Assembly = !isFileAssembly ? Assembly.Load(((MemoryStream)codeStream).ToArray()) : Assembly.LoadFrom(OutputAssembly);
-            }
+            ErrorType = ExecutionErrorTypes.Compilation;
+            ErrorMessage = sb.ToString();
+            SetErrors(new ApplicationException(ErrorMessage));
+            return false;
         }
 
         return true;
@@ -505,6 +508,7 @@ public class Compiler : CSharpScriptExecution
             if (!CompileAssemblyToDisk(source, outputPath))
                 return false;
 
+            Exception? lastLoadException = null;
             for (int attempt = 0; attempt < 10; attempt++)
             {
                 try
@@ -520,16 +524,25 @@ public class Compiler : CSharpScriptExecution
                     }
                     return true;
                 }
-                catch (IOException) when (attempt < 9)
+                catch (IOException ex) when (attempt < 9)
                 {
+                    lastLoadException = ex;
                     Thread.Sleep(50);
                 }
+                catch (Exception ex)
+                {
+                    lastLoadException = ex;
+                    break;
+                }
             }
+            if (lastLoadException != null)
+                SetErrors(lastLoadException);
             return false;
         }
         finally
         {
             lockStream?.Dispose();
+            try { if (File.Exists(lockPath)) File.Delete(lockPath); } catch { }
         }
     }
 
@@ -556,32 +569,8 @@ public class Compiler : CSharpScriptExecution
         {
             using (FileStream codeStream = new(tempPath, FileMode.Create, FileAccess.Write, FileShare.None))
             {
-                EmitResult? compilationResult = null;
-                if (CompileWithDebug)
-                {
-                    const DebugInformationFormat debugOptions = DebugInformationFormat.Embedded;
-                    compilationResult = compilation.Emit(codeStream, options: new EmitOptions(debugInformationFormat: debugOptions));
-                }
-                else
-                {
-                    compilationResult = compilation.Emit(codeStream);
-                }
-
-                if (!compilationResult.Success)
-                {
-                    StringBuilder sb = new();
-                    foreach (Diagnostic diag in
-                        compilationResult.Diagnostics
-                            .Where(diagnostic => diagnostic.IsWarningAsError || diagnostic.Severity == DiagnosticSeverity.Error))
-                    {
-                        sb.AppendLine(diag.ToString());
-                    }
-
-                    ErrorType = ExecutionErrorTypes.Compilation;
-                    ErrorMessage = sb.ToString();
-                    SetErrors(new ApplicationException(ErrorMessage));
+                if (!EmitCompilationToStream(compilation, codeStream))
                     return false;
-                }
             }
 
             File.Move(tempPath, outputPath, overwrite: true);
@@ -625,8 +614,20 @@ public class Compiler : CSharpScriptExecution
                 files[i] = new FileInfo(filePaths[i]);
             }
 
-            DateTime now = DateTime.Now;
+            DateTime now = DateTime.UtcNow;
             HashSet<FileInfo> filesToDelete = [];
+
+            foreach (string lockFile in Directory.GetFiles(_cacheDirectory, "*.dll.lock"))
+            {
+                try
+                {
+                    if ((now - File.GetLastWriteTimeUtc(lockFile)) > _cacheExpiration)
+                        File.Delete(lockFile);
+                }
+                catch
+                {
+                }
+            }
 
             foreach (FileInfo file in files)
             {
@@ -648,6 +649,9 @@ public class Compiler : CSharpScriptExecution
                     continue;
 
                 string scriptName = GetScriptNameFromCacheFile(file.Name);
+                if (string.IsNullOrEmpty(scriptName))
+                    continue;
+
                 if (!scriptGroups.ContainsKey(scriptName))
                 {
                     scriptGroups[scriptName] = [];

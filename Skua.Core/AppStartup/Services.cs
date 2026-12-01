@@ -53,7 +53,7 @@ public static class Services
     private static List<PortableExecutableReference>? _cachedBaseReferences;
     private static readonly object _referenceCacheLock = new();
 
-    public static Compiler CreateCompiler(IServiceProvider s)
+    public static Compiler CreateCompiler(IServiceProvider _)
     {
         Compiler compiler = new();
 
@@ -127,8 +127,9 @@ public static class Services
                         {
                             refs.Add(MetadataReference.CreateFromFile(path));
                         }
-                        catch
+                        catch (Exception ex)
                         {
+                            System.Diagnostics.Trace.WriteLine($"Failed to load metadata reference '{path}': {ex.Message}");
                         }
                     }
 

@@ -32,29 +32,35 @@ public class FlashArray<T> : FlashObject<T[]>, IFlashArray<T>, IEnumerable<Flash
     private class FlashArrayEnumerator<S> : IEnumerator<FlashObject<S>>
     {
         private int _index;
-        private FlashArray<S> _array;
-        private FlashObject<int> _length;
+        private readonly FlashArray<S> _array;
+        private readonly FlashObject<int> _length;
+        private int _lengthValue;
 
-        public FlashObject<S> Current { get; set; }
+        public FlashObject<S> Current { get; set; } = null!;
         object IEnumerator.Current => Current;
 
         public FlashArrayEnumerator(FlashArray<S> array)
         {
             _array = array;
             _length = (FlashObject<int>)_array.GetChild<int>("length");
+            _lengthValue = _length.Value;
         }
 
         public void Dispose()
         {
             Current?.Dispose();
+            Current = null!;
             _length.Dispose();
         }
 
         public bool MoveNext()
         {
-            int length = _length.Value;
-            if (_index >= length)
+            if (_index >= _lengthValue)
+            {
+                Current?.Dispose();
+                Current = null!;
                 return false;
+            }
             Current?.Dispose();
             Current = (FlashObject<S>)_array.Get(_index);
             _index++;
@@ -64,7 +70,9 @@ public class FlashArray<T> : FlashObject<T[]>, IFlashArray<T>, IEnumerable<Flash
         public void Reset()
         {
             _index = 0;
+            _lengthValue = _length.Value;
             Current?.Dispose();
+            Current = null!;
         }
     }
 }

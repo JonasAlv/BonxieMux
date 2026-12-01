@@ -1,10 +1,13 @@
 ﻿using Newtonsoft.Json;
 using Skua.Core.Interfaces;
+using System.Diagnostics;
 
 namespace Skua.Core.Flash;
 
 public class FlashObject<T> : IFlashObject<T>, IDisposable
 {
+    private bool _disposed;
+
     public IFlashUtil FlashUtil { get; init; }
     public int ID { get; private set; }
 
@@ -22,8 +25,9 @@ public class FlashObject<T> : IFlashObject<T>, IDisposable
             {
                 return JsonConvert.DeserializeObject<T>(FlashUtil.Call("lnkGetValue", ID)!);
             }
-            catch
+            catch (Exception ex)
             {
+                Trace.WriteLine($"FlashObject<{typeof(T).Name}>.Value failed for ID {ID}: {ex.Message}");
                 return default;
             }
         }
@@ -43,16 +47,15 @@ public class FlashObject<T> : IFlashObject<T>, IDisposable
 
     public void Dispose()
     {
+        if (_disposed)
+            return;
+
+        _disposed = true;
         FlashUtil.Call("lnkDestroy", ID);
     }
 
     public IFlashArray<T> ToArray()
     {
         return new FlashArray<T>(ID, FlashUtil);
-    }
-
-    public IFlashObject<T> Create(string path)
-    {
-        return new FlashObject<T>(FlashUtil.Call<int>("lnkCreate", path), FlashUtil);
     }
 }

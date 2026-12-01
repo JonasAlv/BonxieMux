@@ -1,6 +1,7 @@
 using CommunityToolkit.Mvvm.ComponentModel;
 using Skua.Core.Interfaces;
 using Skua.Core.Interfaces.ViewModels;
+using System.Diagnostics;
 
 namespace Skua.Core.Options;
 
@@ -35,7 +36,12 @@ public class OptionContainer : ObservableObject, IOptionContainer
 
     public T? Get<T>(string category, string name) where T : IConvertible
     {
-        return category == "Options" ? Get<T>(name) : Get<T>(MultipleOptions[category].Find(o => o.Name == name));
+        if (category == "Options")
+            return Get<T>(name);
+
+        return MultipleOptions.TryGetValue(category, out List<IOption>? list)
+            ? Get<T>(list.Find(o => o.Name == name))
+            : default;
     }
 
     private static string ToEnumText(string value)
@@ -51,15 +57,33 @@ public class OptionContainer : ObservableObject, IOptionContainer
 
     public T? Get<T>(IOption? option) where T : IConvertible
     {
-        return option is null
-            ? default
-            : OptionValues.TryGetValue(option, out string? value)
-            ? string.IsNullOrEmpty(value)
-                ? default
-                : typeof(T).IsEnum
+        if (option is null || !OptionValues.TryGetValue(option, out string? value) || string.IsNullOrEmpty(value))
+            return default;
+
+        try
+        {
+            return typeof(T).IsEnum
                 ? (T)Enum.Parse(typeof(T), ToEnumText(value))
-                : (T)Convert.ChangeType(value, typeof(T))
-            : default;
+                : (T)Convert.ChangeType(value, typeof(T));
+        }
+        catch (Exception ex) when (ex is FormatException or InvalidCastException or OverflowException or ArgumentException)
+        {
+            string defaultStr = option.DefaultValue?.ToString() ?? string.Empty;
+            OptionValues[option] = defaultStr;
+            if (string.IsNullOrEmpty(defaultStr))
+                return default;
+
+            try
+            {
+                return typeof(T).IsEnum
+                    ? (T)Enum.Parse(typeof(T), ToEnumText(defaultStr))
+                    : (T)Convert.ChangeType(defaultStr, typeof(T));
+            }
+            catch
+            {
+                return default;
+            }
+        }
     }
 
     public string GetDirect(IOption? option)
@@ -78,7 +102,14 @@ public class OptionContainer : ObservableObject, IOptionContainer
 
     public void Set(string category, string name, object value)
     {
-        Set(MultipleOptions[category].Find(o => o.Name == name), value);
+        if (category == "Options")
+        {
+            Set(name, value);
+            return;
+        }
+
+        if (MultipleOptions.TryGetValue(category, out List<IOption>? list))
+            Set(list.Find(o => o.Name == name), value);
     }
 
     public void Set<T>(IOption? option, T value)
@@ -124,32 +155,36 @@ public class OptionContainer : ObservableObject, IOptionContainer
 
         try
         {
-            foreach (string line in File.ReadLines(OptionsFile))
+            foreach (string rawLine in File.ReadLines(OptionsFile))
             {
+                string line = rawLine.TrimEnd('\r', '\n');
                 if (string.IsNullOrWhiteSpace(line))
                     continue;
 
-                string[] parts = line.Trim().Split(new char[] { ':', '=' }, 3);
-                switch (parts.Length)
+                int equalsIndex = line.IndexOf('=');
+                if (equalsIndex <= 0)
+                    continue;
+
+                string keyPart = line[..equalsIndex].Trim();
+                string value = line[(equalsIndex + 1)..].Replace("\\n", "\n").Replace("\\r", "\r");
+                int colonIndex = keyPart.IndexOf(':');
+                if (colonIndex > 0)
                 {
-                    case 3:
-                        {
-                            IOption? option = parts[0] switch
-                            {
-                                "Options" => Options.Find(o => o.Name.Equals(parts[1], StringComparison.OrdinalIgnoreCase)),
-                                _ => MultipleOptions.TryGetValue(parts[0], out var list) ? list.Find(o => o.Name.Equals(parts[1], StringComparison.OrdinalIgnoreCase)) : null,
-                            };
-                            if (option is not null)
-                                OptionValues[option] = parts[2];
-                            break;
-                        }
-                    case 2:
-                        {
-                            IOption? option = Options.Find(o => o.Name.Equals(parts[0], StringComparison.OrdinalIgnoreCase));
-                            if (option is not null)
-                                OptionValues[option] = parts[1];
-                            break;
-                        }
+                    string category = keyPart[..colonIndex];
+                    string name = keyPart[(colonIndex + 1)..];
+                    IOption? option = category switch
+                    {
+                        "Options" => Options.Find(o => o.Name.Equals(name, StringComparison.OrdinalIgnoreCase)),
+                        _ => MultipleOptions.TryGetValue(category, out var list) ? list.Find(o => o.Name.Equals(name, StringComparison.OrdinalIgnoreCase)) : null,
+                    };
+                    if (option is not null)
+                        OptionValues[option] = value;
+                }
+                else
+                {
+                    IOption? option = Options.Find(o => o.Name.Equals(keyPart, StringComparison.OrdinalIgnoreCase));
+                    if (option is not null)
+                        OptionValues[option] = value;
                 }
             }
             ResetInvalidEnumValues();
@@ -157,7 +192,10 @@ public class OptionContainer : ObservableObject, IOptionContainer
             OnPropertyChanged(nameof(OptionValues));
             OnPropertyChanged(nameof(Options));
         }
-        catch { }
+        catch (Exception ex)
+        {
+            Trace.WriteLine($"Failed to load options from '{OptionsFile}': {ex.Message}");
+        }
     }
 
     private void ResetInvalidEnumValues()
@@ -189,11 +227,15 @@ public class OptionContainer : ObservableObject, IOptionContainer
                 Directory.CreateDirectory(dir);
 
             List<string> linesToSave = new();
-            linesToSave.AddRange(Options.Where(o => !o.Transient).Select(o => $"Options:{o.Name}={OptionValues.GetValueOrDefault(o, string.Empty)}"));
+            static string EscapeValue(string value) => value.Replace("\r", "\\r").Replace("\n", "\\n");
+            linesToSave.AddRange(Options.Where(o => !o.Transient).Select(o => $"Options:{o.Name}={EscapeValue(OptionValues.GetValueOrDefault(o, string.Empty))}"));
             foreach (KeyValuePair<string, List<IOption>> item in MultipleOptions)
-                linesToSave.AddRange(item.Value.Where(o => !o.Transient).Select(o => $"{item.Key}:{o.Name}={OptionValues.GetValueOrDefault(o, string.Empty)}"));
+                linesToSave.AddRange(item.Value.Where(o => !o.Transient).Select(o => $"{item.Key}:{o.Name}={EscapeValue(OptionValues.GetValueOrDefault(o, string.Empty))}"));
             File.WriteAllLines(OptionsFile, linesToSave);
         }
-        catch { }
+        catch (Exception ex)
+        {
+            Trace.WriteLine($"Failed to save options to '{OptionsFile}': {ex.Message}");
+        }
     }
 }
