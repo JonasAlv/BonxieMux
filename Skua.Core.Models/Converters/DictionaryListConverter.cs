@@ -11,7 +11,8 @@ public class DictionaryListConverter<TKey, TVal> : JsonConverter
 
     public override object ReadJson(JsonReader reader, Type objectType, object existingValue, JsonSerializer serializer)
     {
-        return serializer.Deserialize<Dictionary<TKey, TVal>>(reader).Values.ToList();
+        Dictionary<TKey, TVal>? dict = serializer.Deserialize<Dictionary<TKey, TVal>>(reader);
+        return dict is null ? new List<TVal>() : dict.Values.ToList();
     }
 
     public override void WriteJson(JsonWriter writer, object value, JsonSerializer serializer)

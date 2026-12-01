@@ -12,7 +12,10 @@ public class QuestRewardConverter : JsonConverter
 
     public override object ReadJson(JsonReader reader, Type objectType, object existingValue, JsonSerializer serializer)
     {
-        return serializer.Deserialize<Dictionary<string, Dictionary<int, ItemBase>>>(reader).Values.SelectMany(x => x.Values).ToList();
+        Dictionary<string, Dictionary<int, ItemBase>>? dict = serializer.Deserialize<Dictionary<string, Dictionary<int, ItemBase>>>(reader);
+        return dict is null
+            ? new List<ItemBase>()
+            : dict.Values.Where(static x => x is not null).SelectMany(static x => x.Values).ToList();
     }
 
     public override void WriteJson(JsonWriter writer, object value, JsonSerializer serializer)

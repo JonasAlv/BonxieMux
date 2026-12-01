@@ -30,9 +30,6 @@ public class GroupData
 
 public class AccountDataDictionaryJsonConverter : JsonConverter<Dictionary<string, AccountData>>
 {
-    private const string LegacySeparator = "{=}";
-    private static readonly string[] LegacyArrSeparator = { LegacySeparator };
-
     public override Dictionary<string, AccountData> Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
     {
         Dictionary<string, AccountData> dictionary = new(StringComparer.OrdinalIgnoreCase);
@@ -52,33 +49,6 @@ public class AccountDataDictionaryJsonConverter : JsonConverter<Dictionary<strin
                         {
                             accountData.Password = Skua.Core.Utils.CryptoUtils.Decrypt(accountData.Password);
                             dictionary[key] = accountData;
-                        }
-                    }
-                }
-            }
-        }
-        else if (reader.TokenType == JsonTokenType.StartArray)
-        {
-            while (reader.Read() && reader.TokenType != JsonTokenType.EndArray)
-            {
-                if (reader.TokenType == JsonTokenType.String)
-                {
-                    string? item = reader.GetString();
-                    if (item != null && item.Contains(LegacySeparator))
-                    {
-                        string[] info = item.Split(LegacyArrSeparator, StringSplitOptions.None);
-                        if (info.Length >= 3)
-                        {
-                            string displayName = info[0];
-                            string username = info[1];
-                            string password = info[2];
-                            dictionary[username] = new AccountData
-                            {
-                                DisplayName = displayName,
-                                Password = Skua.Core.Utils.CryptoUtils.Decrypt(password),
-                                Tags = new List<string>(),
-                                UseCheck = false
-                            };
                         }
                     }
                 }

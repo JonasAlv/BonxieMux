@@ -179,7 +179,7 @@ public class ItemBase
 
     public override bool Equals(object? obj)
     {
-        return obj is ItemBase item && ID == item.ID;
+        return obj?.GetType() == GetType() && ID == ((ItemBase)obj).ID;
     }
 
     public override int GetHashCode()

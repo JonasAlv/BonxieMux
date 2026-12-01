@@ -59,9 +59,26 @@ public class ScriptInfo
 
     public string RelativePath => FilePath == FileName ? "Scripts/" : $"Scripts/{FilePath.Replace(FileName, "")}";
 
-    public string LocalFile => Path.GetFullPath(Path.Combine(ClientFileSources.SkuaScriptsDIR, FilePath.Replace('\\', Path.DirectorySeparatorChar).Replace('/', Path.DirectorySeparatorChar)));
+    public string LocalFile => ResolveLocalFile();
 
-    public string ManagerLocalFile => Path.GetFullPath(Path.Combine(ClientFileSources.SkuaScriptsDIR, FilePath.Replace('\\', Path.DirectorySeparatorChar).Replace('/', Path.DirectorySeparatorChar)));
+    public string ManagerLocalFile => LocalFile;
+
+    private string ResolveLocalFile()
+    {
+        string normalized = (FilePath ?? string.Empty)
+            .Replace('\\', Path.DirectorySeparatorChar)
+            .Replace('/', Path.DirectorySeparatorChar);
+        if (string.IsNullOrWhiteSpace(normalized) || Path.IsPathRooted(normalized))
+            throw new InvalidDataException($"Script path must be relative: '{FilePath}'.");
+
+        string root = Path.GetFullPath(ClientFileSources.SkuaScriptsDIR)
+            .TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+        string full = Path.GetFullPath(Path.Combine(ClientFileSources.SkuaScriptsDIR, normalized));
+        if (!full.StartsWith(root, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException($"Script path escapes scripts directory: '{FilePath}'.");
+
+        return full;
+    }
 
     [JsonIgnore]
     public bool? CachedDownloaded { get; set; }

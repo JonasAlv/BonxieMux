@@ -140,7 +140,18 @@ public class Quest
     /// <summary>
     /// The items used to turn in the quest.
     /// </summary>
-    public List<ItemBase> Requirements => _reqCache ??= _reqs.Select(x => (x.Quantity = _turnin.Find(y => y.ID == x.ID).Quantity) != -1 ? x : x).ToList();
+    public List<ItemBase> Requirements => _reqCache ??= BuildRequirements();
+
+    private List<ItemBase> BuildRequirements()
+    {
+        foreach (ItemBase item in _reqs)
+        {
+            SimpleRequirement? req = _turnin.Find(y => y.ID == item.ID);
+            if (req is not null)
+                item.Quantity = req.Quantity;
+        }
+        return _reqs.ToList();
+    }
 
     /// <summary>
     /// The items given as a reward for completing the quest.

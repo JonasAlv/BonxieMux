@@ -25,6 +25,6 @@ public class ShopInfo
 
     public override int GetHashCode()
     {
-        return HashCode.Combine(ID, Name);
+        return ID;
     }
 }

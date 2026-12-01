@@ -132,12 +132,12 @@ public class QuestData : IEqualityComparer<QuestData>
 
     public override int GetHashCode()
     {
-        return HashCode.Combine(ID, Name);
+        return ID;
     }
 
     public int GetHashCode([DisallowNull] QuestData obj)
     {
-        return HashCode.Combine(obj.ID, obj.Name);
+        return obj.ID;
     }
 
     public override string ToString()

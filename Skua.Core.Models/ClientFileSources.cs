@@ -52,25 +52,27 @@ public static class ClientFileSources
         catch { }
     }
 
-    public static string TabsDIR
+    private static readonly Lazy<string> _tabsDir = new(ResolveAndSecureTabsDir);
+
+    public static string TabsDIR => _tabsDir.Value;
+
+    private static string ResolveAndSecureTabsDir()
     {
-        get
+        string? xdgRuntime = Environment.GetEnvironmentVariable("XDG_RUNTIME_DIR");
+        if (!string.IsNullOrWhiteSpace(xdgRuntime) && Directory.Exists(xdgRuntime))
         {
-            string? xdgRuntime = Environment.GetEnvironmentVariable("XDG_RUNTIME_DIR");
-            if (!string.IsNullOrWhiteSpace(xdgRuntime) && Directory.Exists(xdgRuntime))
-            {
-                string dir = Path.Combine(xdgRuntime, "BonxieMuxTabs");
-                Directory.CreateDirectory(dir);
-                RestrictDirectoryPermissions(dir);
-                return dir;
-            }
-            string fallbackRunDir = Path.Combine(SkuaDIR, "run");
-            Directory.CreateDirectory(SkuaDIR);
-            RestrictDirectoryPermissions(SkuaDIR);
-            Directory.CreateDirectory(fallbackRunDir);
-            RestrictDirectoryPermissions(fallbackRunDir);
-            return fallbackRunDir;
+            string dir = Path.Combine(xdgRuntime, "BonxieMuxTabs");
+            Directory.CreateDirectory(dir);
+            RestrictDirectoryPermissions(dir);
+            return dir;
         }
+
+        string fallbackRunDir = Path.Combine(SkuaDIR, "run");
+        Directory.CreateDirectory(SkuaDIR);
+        RestrictDirectoryPermissions(SkuaDIR);
+        Directory.CreateDirectory(fallbackRunDir);
+        RestrictDirectoryPermissions(fallbackRunDir);
+        return fallbackRunDir;
     }
 
     private static bool _initialized;

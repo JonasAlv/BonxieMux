@@ -145,6 +145,6 @@ public class Server : INotifyPropertyChanged
 
     public override int GetHashCode()
     {
-        return HashCode.Combine(Name, IP);
+        return Name?.GetHashCode() ?? 0;
     }
 }
