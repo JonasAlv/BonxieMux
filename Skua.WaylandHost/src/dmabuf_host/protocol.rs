@@ -719,9 +719,46 @@ impl Dispatch<WlDataDevice, ()> for DmabufState {
             let _ = std::thread::Builder::new()
                 .name("bonxie-clip-rx".to_string())
                 .spawn(move || {
-                    let file = std::fs::File::from(read_fd);
+                    use std::os::fd::AsRawFd;
+                    const MAX_CLIP_BYTES: usize = 4 * 1024 * 1024;
+                    let mut file = std::fs::File::from(read_fd);
                     let mut buf = Vec::new();
-                    let _ = file.take(4 * 1024 * 1024).read_to_end(&mut buf);
+                    let mut chunk = [0u8; 8192];
+                    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+
+                    while buf.len() < MAX_CLIP_BYTES {
+                        if on_clipboard.lock().map(|g| g.is_none()).unwrap_or(true) {
+                            return;
+                        }
+                        let now = std::time::Instant::now();
+                        if now >= deadline {
+                            break;
+                        }
+                        let wait_ms = deadline.saturating_duration_since(now).as_millis().min(100) as i32;
+                        let mut pfd = libc::pollfd {
+                            fd: file.as_raw_fd(),
+                            events: libc::POLLIN,
+                            revents: 0,
+                        };
+                        // SAFETY: pfd points to a valid single pollfd struct for the open read_fd.
+                        let ready = unsafe { libc::poll(&mut pfd, 1, wait_ms) };
+                        if ready < 0 {
+                            let err = std::io::Error::last_os_error();
+                            if err.kind() == std::io::ErrorKind::Interrupted {
+                                continue;
+                            }
+                            break;
+                        }
+                        if ready == 0 {
+                            continue;
+                        }
+                        let max_read = chunk.len().min(MAX_CLIP_BYTES - buf.len());
+                        match file.read(&mut chunk[..max_read]) {
+                            Ok(0) | Err(_) => break,
+                            Ok(n) => buf.extend_from_slice(&chunk[..n]),
+                        }
+                    }
+
                     if let Ok(cb_opt) = on_clipboard.lock() {
                         if let Some((cb, user_data)) = *cb_opt {
                             cb(user_data, buf.as_ptr(), buf.len());

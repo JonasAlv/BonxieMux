@@ -234,6 +234,15 @@ impl DmabufHost {
 
 impl Drop for DmabufHost {
     fn drop(&mut self) {
+        if let Ok(mut g) = self.on_frame.lock() {
+            *g = None;
+        }
+        if let Ok(mut g) = self.on_clipboard.lock() {
+            *g = None;
+        }
+        if let Ok(mut g) = self.on_cursor_shape.lock() {
+            *g = None;
+        }
         self.stop.store(true, Ordering::Relaxed);
         self.wake_loop();
         if let Some(t) = self.thread.take() {
