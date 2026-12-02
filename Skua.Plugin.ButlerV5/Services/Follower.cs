@@ -110,10 +110,8 @@ public class Follower
     private volatile bool _roomFull;
     private volatile bool _gotoOff;
     private volatile bool _isParking;
-    private bool _antiLagApplied;  // we turned AntiLag on for this follow, so we revert it on stop
-    private AntiLagSnapshot? _antiLagPrior;  // the user's AntiLag settings before we forced them on
-    private bool _butlerOptsApplied;         // we turned the butler QoL options on for this follow
-    private (bool InfiniteRange, bool SkipCutscenes)? _butlerOptsPrior;  // their values before we did
+    private readonly ClientStateGuard _stateGuard;
+    private CancellationTokenSource? _parkCts;
     private bool _autoStopLogged;  // logged the "stopped Skua Auto" notice once per on->off transition
     private string? _ownHouseUsername;  // cache belongs to this logged-in account only
     private string? _ownHouseRoom;      // house-<CharID>, not ScriptPlayer.ID (session uid)
@@ -137,52 +135,57 @@ public class Follower
         _bot = bot;
         _settings = settings;
         _log = log;
+        _stateGuard = new ClientStateGuard(bot);
     }
 
     private readonly object _lifecycleLock = new();
 
     public void Start(string master, FollowSource source)
     {
+        Stop();
+
         lock (_lifecycleLock)
         {
-            Stop();
+            try { _parkCts?.Cancel(); } catch { }
+            if (_cts != null)
+                StopLocked(out _, out _);
 
-        Master = master;
-        Source = source;
-        _lastReportedOffGoto = null;
-        _lastQuestSyncCheck = DateTime.MinValue;
-        _lastQuestSyncFileTime = DateTime.MinValue;
-        _lastWalkCommandTime = DateTime.MinValue;
-        _lastWalkTargetX = 0;
-        _lastWalkTargetY = 0;
-        _hasWalkTarget = false;
-        _directJoinTarget = null;
-        _directJoinAttempts = 0;
-        _suspended = false;
-        _parked = false;
-        _lastWithMaster = null;
-        _lastPreApplyMap = null;
-        _lastRescueMap = null;
-        _rescueRounds = 0;
-        _blockedMap = null;
-        _roomFullAttempts = 0;
-        _fullCountRoom = null;
-        _blockedRoom = null;
-        _lockedZone = _roomFull = _gotoOff = false;
-        DebugLog.Log("Follower", $"Start following {master} ({source})");
+            Master = master;
+            Source = source;
+            _lastReportedOffGoto = null;
+            _lastQuestSyncCheck = DateTime.MinValue;
+            _lastQuestSyncFileTime = DateTime.MinValue;
+            _lastWalkCommandTime = DateTime.MinValue;
+            _lastWalkTargetX = 0;
+            _lastWalkTargetY = 0;
+            _hasWalkTarget = false;
+            _directJoinTarget = null;
+            _directJoinAttempts = 0;
+            _suspended = false;
+            _parked = false;
+            _lastWithMaster = null;
+            _lastPreApplyMap = null;
+            _lastRescueMap = null;
+            _rescueRounds = 0;
+            _blockedMap = null;
+            _roomFullAttempts = 0;
+            _fullCountRoom = null;
+            _blockedRoom = null;
+            _lockedZone = _roomFull = _gotoOff = false;
+            DebugLog.Log("Follower", $"Start following {master} ({source})");
 
-        _cts = new CancellationTokenSource();
-        CancellationToken token = _cts.Token;
+            _cts = new CancellationTokenSource();
+            CancellationToken token = _cts.Token;
 
-        _bot.Events.ExtensionPacketReceived += PacketListener;
-        try { _bot.Flash.FlashCall += OnFlashCall; } catch { }
-        _packetStreamLogged = false;
-        DebugLog.Log("Follower",
-            $"options in THIS client: passiveAttack={_settings.PassiveAttack()} leech={_settings.LeechMode()} " +
-            $"park={_settings.Park()} gotoDelay={_settings.GotoDelayMs()}ms alwaysGoto={_settings.AlwaysGoto()} copyWalk={_settings.CopyWalk()} " +
-            $"questSync={_settings.QuestSync()} rescue={_settings.RescueThreshold()} " +
-            $"instantWarnings={_settings.InstantWarnings()} questBypass={_settings.QuestBypasses()} questClone={_settings.QuestClone()}");
-        _log($"Following {master} ({source}).", $"Following the master ({source}).");
+            _bot.Events.ExtensionPacketReceived += PacketListener;
+            try { _bot.Flash.FlashCall += OnFlashCall; } catch { }
+            _packetStreamLogged = false;
+            DebugLog.Log("Follower",
+                $"options in THIS client: passiveAttack={_settings.PassiveAttack()} leech={_settings.LeechMode()} " +
+                $"park={_settings.Park()} gotoDelay={_settings.GotoDelayMs()}ms alwaysGoto={_settings.AlwaysGoto()} copyWalk={_settings.CopyWalk()} " +
+                $"questSync={_settings.QuestSync()} rescue={_settings.RescueThreshold()} " +
+                $"instantWarnings={_settings.InstantWarnings()} questBypass={_settings.QuestBypasses()} questClone={_settings.QuestClone()}");
+            _log($"Following {master} ({source}).", $"Following the master ({source}).");
 
             _loop = Task.Run(() => Run(master, token), token);
         }
@@ -190,8 +193,14 @@ public class Follower
 
     public void Stop(bool park = false)
     {
+        Task? loopToWait;
+        CancellationTokenSource? ctsToDispose;
+        CancellationTokenSource? parkCts = null;
+
         lock (_lifecycleLock)
         {
+            try { _parkCts?.Cancel(); } catch { }
+
             if (_cts == null)
             {
                 ClearSyncedQuestRegistrations();
@@ -199,34 +208,76 @@ public class Follower
                 return;
             }
 
-            _bot.Events.ExtensionPacketReceived -= PacketListener;
-            try { _bot.Flash.FlashCall -= OnFlashCall; } catch { }
-            _cts.Cancel();
-            bool loopFinished = false;
-            try { loopFinished = _loop?.Wait(5000) ?? true; } catch { loopFinished = true; }
-            if (loopFinished)
-                _cts.Dispose();
-            _cts = null;
-            _loop = null;
-            ClearSyncedQuestRegistrations();
+            StopLocked(out loopToWait, out ctsToDispose);
 
-            StopSkills();
-            StopAttacking(deaggroJump: true);
-            RevertAntiLag();
-            RevertButlerOptions();
-            // A parked butler may still be in someone else's house after an unreachable
-            // direct join. On release, only skip the house transfer if it is truly home.
-            if (park && (!_parked ||
-                (_settings.Park() == ParkSpot.House && !IsInOwnHouse(GetMyMapRoom()))))
-                Park("Released by master.", "Released by master.", CancellationToken.None);
+            bool shouldPark = park && (!_parked ||
+                (_settings.Park() == ParkSpot.House && !IsInOwnHouse(GetMyMapRoom())));
+            if (shouldPark)
+            {
+                parkCts = new CancellationTokenSource();
+                _parkCts = parkCts;
+            }
             else if (park)
+            {
                 DebugLog.Log("Follower", "released while already parked - staying put");
-
-            _log(Master != null ? $"Stopped following {Master}." : "Follow stopped.",
-                Master != null ? "Stopped following the master." : "Follow stopped.");
-            Master = null;
-            Source = FollowSource.None;
+            }
         }
+
+        if (loopToWait != null)
+        {
+            bool loopFinished = false;
+            try { loopFinished = loopToWait.Wait(5000); } catch { loopFinished = true; }
+            if (ctsToDispose != null)
+            {
+                if (loopFinished)
+                    ctsToDispose.Dispose();
+                else
+                    _ = loopToWait.ContinueWith(_ => ctsToDispose.Dispose(), TaskScheduler.Default);
+            }
+        }
+        else
+        {
+            ctsToDispose?.Dispose();
+        }
+
+        if (parkCts != null)
+        {
+            try
+            {
+                Park("Released by master.", "Released by master.", parkCts.Token);
+            }
+            finally
+            {
+                lock (_lifecycleLock)
+                {
+                    if (ReferenceEquals(_parkCts, parkCts))
+                        _parkCts = null;
+                }
+                parkCts.Dispose();
+            }
+        }
+    }
+
+    private void StopLocked(out Task? loopToWait, out CancellationTokenSource? ctsToDispose)
+    {
+        _bot.Events.ExtensionPacketReceived -= PacketListener;
+        try { _bot.Flash.FlashCall -= OnFlashCall; } catch { }
+        ctsToDispose = _cts;
+        loopToWait = _loop;
+        try { ctsToDispose?.Cancel(); } catch { }
+        _cts = null;
+        _loop = null;
+        ClearSyncedQuestRegistrations();
+
+        StopSkills();
+        StopAttacking(deaggroJump: true);
+        _stateGuard.RevertAntiLag();
+        _stateGuard.RevertButlerOptions();
+
+        _log(Master != null ? $"Stopped following {Master}." : "Follow stopped.",
+            Master != null ? "Stopped following the master." : "Follow stopped.");
+        Master = null;
+        Source = FollowSource.None;
     }
 
     private void Run(string master, CancellationToken token)
@@ -348,7 +399,8 @@ public class Follower
                               $"pidAlive={SyncFile.IsProcessAlive(m.Pid)}). Parked, waiting for them to return.",
                             m == null
                                 ? "No ButlerV5 file for the master - is their plugin installed? Parked."
-                                : "The master looks offline. Parked, waiting for them to return.");
+                                : "The master looks offline. Parked, waiting for them to return.",
+                            token);
                     }
                     Wait(token, 1000);
                     continue;
@@ -374,7 +426,8 @@ public class Follower
                 {
                     ClearSyncedQuestRegistrations();
                     ParkOnce($"{master} is on a different server (theirs='{m.Server}' mine='{GameServer.CurrentName(_bot)}'). Parked.",
-                        "The master is on a different server. Parked.");
+                        "The master is on a different server. Parked.",
+                        token);
                     Wait(token, 2000);
                     continue;
                 }
@@ -442,7 +495,8 @@ public class Follower
                             _roomFullAttempts = 0;
                             _fullCountRoom = null;
                             ParkOnce($"{m.MapWithRoom} is full after 3 attempts - parked until {master} changes rooms.",
-                                "The master's room is full after 3 attempts - parked until the master changes rooms.");
+                                "The master's room is full after 3 attempts - parked until the master changes rooms.",
+                                token);
                             Wait(token, 2000);
                             continue;
                         }
@@ -555,13 +609,15 @@ public class Follower
                                     : $"Can't enter {m.MapWithRoom} after 3 direct joins - parked until {master} changes rooms.",
                                     m.Map.Equals("house", StringComparison.OrdinalIgnoreCase)
                                         ? "Can't reach the master through their own house - they may be visiting someone else's house. Parked until they change rooms."
-                                        : "Can't enter the master's room after 3 direct joins - parked until the master changes rooms.");
+                                        : "Can't enter the master's room after 3 direct joins - parked until the master changes rooms.",
+                                    token);
                             }
                             else
                             {
                                 _blockedMap = m.Map;
                                 ParkOnce($"Can't enter {m.Map} after 3 direct joins - parked until {master} changes maps.",
-                                    "Can't enter the master's map after 3 direct joins - parked until the master changes maps.");
+                                    "Can't enter the master's map after 3 direct joins - parked until the master changes maps.",
+                                    token);
                             }
                             Wait(token, 2000);
                             continue;
@@ -606,13 +662,15 @@ public class Follower
                                 {
                                     _blockedRoom = m.MapWithRoom;
                                     ParkOnce($"{m.MapWithRoom} is full after 3 rescue attempts - parked until {master} changes rooms.",
-                                        "The master's room is full after 3 rescue attempts - parked until the master changes rooms.");
+                                        "The master's room is full after 3 rescue attempts - parked until the master changes rooms.",
+                                        token);
                                 }
                                 else
                                 {
                                     _blockedMap = m.Map;
                                     ParkOnce($"Can't enter {m.Map} after 3 rescue attempts - a quest gate may be missing. Parked until {master} changes maps.",
-                                        "Can't enter the master's map after 3 rescue attempts - a quest gate may be missing. Parked until the master changes maps.");
+                                        "Can't enter the master's map after 3 rescue attempts - a quest gate may be missing. Parked until the master changes maps.",
+                                        token);
                                 }
                                 Wait(token, 2000);
                                 continue;
@@ -760,205 +818,10 @@ public class Follower
             }
         }
 
-        ApplyAntiLag();
-        ApplyButlerOptions();
-    }
-
-    /// <summary>
-    /// Turns Skua's AntiLag on if the option for this follow's source is enabled. Called
-    /// from Arm(), so it re-applies after a relogin too (the Flash-side toggles reset on a
-    /// game reload). Only touches AntiLag when the matching option is on - it never fights
-    /// a user who has enabled Lag Killer by hand for a source we aren't asked to manage.
-    /// </summary>
-    /// <summary>The nine AntiLag settings, snapshotted before we force them on.</summary>
-    private readonly record struct AntiLagSnapshot(
-        bool LagKiller, bool FreezeMonsterPosition, bool DisableMonsterAnimation,
-        bool DisableDamageStrobe, bool DisableSelfAnimation, bool DisableWeaponAnimation,
-        bool DisableSkillAnimation, bool DisableAuraAnimations, bool MonstersHidden, string CrowdMode);
-
-    private void ApplyAntiLag()
-    {
-        bool want = (Source == FollowSource.Ordered && _settings.AntiLagSummoned())
-                 || (Source == FollowSource.Manual && _settings.AntiLagFollowing());
-        if (!want)
-            return;
-
-        if (!_antiLagApplied)
-        {
-            // Snapshot the user's settings BEFORE forcing AntiLag on, so releasing can
-            // restore exactly what they had - never turning off something they'd enabled
-            // by hand. Captured once; a relogin re-apply must not overwrite it.
-            _antiLagPrior = CaptureAntiLagState();
-            _antiLagApplied = true;
-            DebugLog.Log("Follower", $"AntiLag ON (source={Source})");
-        }
-        SetAntiLag(true);
-    }
-
-    /// <summary>
-    /// Turns on the two client options a butler always wants while following: Infinite Range
-    /// (hit the master's target without walking into range) and Skip Cutscenes (never sit
-    /// through a cutscene the master triggered). Applies for BOTH follow sources. The user's
-    /// prior values are snapshotted so Stop() restores them instead of forcing both off.
-    /// </summary>
-    private void ApplyButlerOptions()
-    {
-        try
-        {
-            if (!_butlerOptsApplied)
-            {
-                _butlerOptsPrior = (_bot.Options.InfiniteRange, _bot.Options.SkipCutscenes);
-                _butlerOptsApplied = true;
-                DebugLog.Log("Follower",
-                    $"butler options ON (was infiniteRange={_butlerOptsPrior.Value.InfiniteRange} " +
-                    $"skipCutscenes={_butlerOptsPrior.Value.SkipCutscenes})");
-            }
-            SetInfiniteRange(true);
-            SetSkipCutscenes(true);
-        }
-        catch (Exception ex)
-        {
-            DebugLog.Log("Follower", $"butler options apply failed: {ex.Message}");
-        }
-    }
-
-    private void RevertButlerOptions()
-    {
-        if (!_butlerOptsApplied)
-            return;
-        _butlerOptsApplied = false;
-        try
-        {
-            if (_butlerOptsPrior is { } prior)
-            {
-                SetInfiniteRange(prior.InfiniteRange);
-                SetSkipCutscenes(prior.SkipCutscenes);
-                DebugLog.Log("Follower", "butler options OFF (restored pre-follow settings)");
-            }
-        }
-        catch (Exception ex)
-        {
-            DebugLog.Log("Follower", $"butler options restore failed: {ex.Message}");
-        }
-        _butlerOptsPrior = null;
-    }
-
-    // Both of these Skua properties are TOGGLES on the Flash side: the setter calls
-    // Flash.Call("infiniteRange") / Flash.Call("skipCutscenes") with NO value, so assigning
-    // the same value twice flips the game state back while the C# property still reports the
-    // value we assigned. Only ever assign when the tracked value actually differs.
-    private void SetInfiniteRange(bool on)
-    {
-        if (_bot.Options.InfiniteRange != on)
-            _bot.Options.InfiniteRange = on;
-    }
-
-    private void SetSkipCutscenes(bool on)
-    {
-        if (_bot.Options.SkipCutscenes != on)
-            _bot.Options.SkipCutscenes = on;
-    }
-
-    private void RevertAntiLag()
-    {
-        if (!_antiLagApplied)
-            return;
-        _antiLagApplied = false;
-        RestoreAntiLag(_antiLagPrior);
-        _antiLagPrior = null;
-        DebugLog.Log("Follower", "AntiLag OFF (restored pre-follow settings)");
-    }
-
-    private AntiLagSnapshot? CaptureAntiLagState()
-    {
-        try
-        {
-            return new AntiLagSnapshot(
-                _bot.Options.LagKiller,
-                _bot.Lite.FreezeMonsterPosition,
-                _bot.Lite.DisableMonsterAnimation,
-                _bot.Lite.DisableDamageStrobe,
-                _bot.Lite.DisableSelfAnimation,
-                _bot.Lite.DisableWeaponAnimation,
-                _bot.Lite.DisableSkillAnimation,
-                _bot.Lite.DisableAuraAnimations,
-                _bot.Flash.GetGameObject<bool>("ui.monsterIcon.redX.visible"),
-                _bot.Flash.GetGameObject<string>("litePreference.data.sCrowd") ?? "off");
-        }
-        catch (Exception ex)
-        {
-            DebugLog.Log("Follower", $"AntiLag capture failed: {ex.Message}");
-            return null;
-        }
-    }
-
-    /// <summary>Puts each setting back to its snapshotted value. Only what we turned on
-    /// (was false, now true) gets turned off; anything the user already had on stays on.</summary>
-    private void RestoreAntiLag(AntiLagSnapshot? snapshot)
-    {
-        // No snapshot (capture failed) - fall back to the old behavior of turning all off.
-        if (snapshot is not { } s)
-        {
-            SetAntiLag(false);
-            return;
-        }
-
-        try
-        {
-            _bot.Options.LagKiller = s.LagKiller;
-            _bot.Lite.FreezeMonsterPosition = s.FreezeMonsterPosition;
-            _bot.Lite.DisableMonsterAnimation = s.DisableMonsterAnimation;
-            _bot.Lite.DisableDamageStrobe = s.DisableDamageStrobe;
-            _bot.Lite.DisableSelfAnimation = s.DisableSelfAnimation;
-            _bot.Lite.DisableWeaponAnimation = s.DisableWeaponAnimation;
-            _bot.Lite.DisableSkillAnimation = s.DisableSkillAnimation;
-            _bot.Lite.DisableAuraAnimations = s.DisableAuraAnimations;
-
-            string restoreCrowd = !string.IsNullOrEmpty(s.CrowdMode) ? s.CrowdMode : "off";
-            _bot.Flash.SetGameObject("litePreference.data.sCrowd", restoreCrowd);
-            _bot.Flash.SetGameObject("world.rootClass.crowdOn", restoreCrowd == "on");
-            _bot.Flash.CallGameFunction("world.rootClass.applyPlayerCache");
-
-            // Restore monster visibility to what it was (toggle only if it differs now).
-            bool hidden = _bot.Flash.GetGameObject<bool>("ui.monsterIcon.redX.visible");
-            if (hidden != s.MonstersHidden)
-                _bot.Flash.CallGameFunction("world.toggleMonsters");
-        }
-        catch (Exception ex)
-        {
-            DebugLog.Log("Follower", $"AntiLag restore failed: {ex.Message}");
-        }
-    }
-
-    /// <summary>The exact bundle CoreBots' AntiLag uses: Lag Killer, the Lite animation
-    /// cuts, and hidden monster visuals.</summary>
-    private void SetAntiLag(bool on)
-    {
-        try
-        {
-            _bot.Options.LagKiller = on;
-            _bot.Lite.FreezeMonsterPosition = on;
-            _bot.Lite.DisableMonsterAnimation = on;
-            _bot.Lite.DisableDamageStrobe = on;
-            _bot.Lite.DisableSelfAnimation = on;
-            _bot.Lite.DisableWeaponAnimation = on;
-            _bot.Lite.DisableSkillAnimation = on;
-            _bot.Lite.DisableAuraAnimations = on;
-
-            _bot.Flash.SetGameObject("litePreference.data.sCrowd", on ? "on" : "off");
-            _bot.Flash.SetGameObject("world.rootClass.crowdOn", on);
-            _bot.Flash.CallGameFunction("world.rootClass.applyPlayerCache");
-
-            // Hide/show monster visuals. world.toggleMonsters is a TOGGLE, so only flip it
-            // when the current state doesn't match; redX.visible is true when hidden.
-            bool hidden = _bot.Flash.GetGameObject<bool>("ui.monsterIcon.redX.visible");
-            if (hidden != on)
-                _bot.Flash.CallGameFunction("world.toggleMonsters");
-        }
-        catch (Exception ex)
-        {
-            DebugLog.Log("Follower", $"AntiLag set {on} failed: {ex.Message}");
-        }
+        bool wantAntiLag = (Source == FollowSource.Ordered && _settings.AntiLagSummoned())
+                        || (Source == FollowSource.Manual && _settings.AntiLagFollowing());
+        _stateGuard.ApplyAntiLag(wantAntiLag, Source);
+        _stateGuard.ApplyButlerOptions();
     }
 
     /// <summary>
@@ -1526,7 +1389,8 @@ public class Follower
                         // instance. They may be visiting another player's house.
                         _blockedRoom = m.MapWithRoom;
                         ParkOnce($"House join reached {currentRoom}, but {m.Username} is in {m.MapWithRoom}. Parked until they change rooms.",
-                            "House join reached a different house from the master's room. Parked until they change rooms.");
+                            "House join reached a different house from the master's room. Parked until they change rooms.",
+                            token);
                         return true;
                     }
                 }
@@ -1577,12 +1441,12 @@ public class Follower
         }
     }
 
-    private void ParkOnce(string reason, string scriptReason)
+    private void ParkOnce(string reason, string scriptReason, CancellationToken token)
     {
         if (_parked)
             return;
         _parked = true;
-        Park(reason, scriptReason, _cts?.Token ?? CancellationToken.None);
+        Park(reason, scriptReason, token);
     }
 
     private void Park(string reason, string scriptReason, CancellationToken token)
@@ -1784,15 +1648,8 @@ public class Follower
             if (string.IsNullOrEmpty(name) || name == "-1")
                 return "";
 
-            string fullName = _bot.Map.FullName ?? "";
-            int dash = fullName.LastIndexOf('-');
-            if (dash > 0 && dash < fullName.Length - 1)
-            {
-                string room = fullName[(dash + 1)..];
-                if (room.All(char.IsDigit))
-                    return $"{name}-{room}";
-            }
-            return "";
+            string formatted = ButlerDomainHelpers.FormatMapRoom(name, _bot.Map.FullName);
+            return formatted.Contains('-', StringComparison.Ordinal) ? formatted : "";
         }
         catch
         {

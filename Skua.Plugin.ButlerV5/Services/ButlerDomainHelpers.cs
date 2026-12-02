@@ -58,18 +58,27 @@ internal static class ButlerDomainHelpers
         return null;
     }
 
+    public static string? ExtractRoomNumber(string? fullName)
+    {
+        if (string.IsNullOrWhiteSpace(fullName))
+            return null;
+
+        int dash = fullName.LastIndexOf('-');
+        if (dash <= 0 || dash >= fullName.Length - 1)
+            return null;
+
+        string room = fullName[(dash + 1)..].Trim();
+        return room.Length > 0 && room.All(char.IsDigit) ? room : null;
+    }
+
     public static string FormatMapRoom(string? mapName, string? fullName)
     {
         string name = mapName?.Trim().ToLowerInvariant() ?? "";
         if (string.IsNullOrEmpty(name))
             return "";
 
-        int dash = fullName?.LastIndexOf('-') ?? -1;
-        string? room = dash >= 0 && fullName != null ? fullName[(dash + 1)..].Trim() : null;
-        if (!string.IsNullOrEmpty(room) && room.All(char.IsDigit))
-            return $"{name}-{room}";
-
-        return name;
+        string? room = ExtractRoomNumber(fullName);
+        return room != null ? $"{name}-{room}" : name;
     }
 
     public static ServerWarningKind MatchServerWarning(string? text)

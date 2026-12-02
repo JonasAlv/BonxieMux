@@ -15,6 +15,10 @@ public sealed partial class RosterWindow : Window
     private readonly ButlerV5Plugin _plugin;
     private readonly DispatcherTimer _timer;
     private string _lastSnapshot = "";
+    private int _refreshRunning;
+    private bool _refreshForce;
+    private bool _refreshPending;
+    private bool _closed;
 
     public RosterWindow()
     {
@@ -39,6 +43,7 @@ public sealed partial class RosterWindow : Window
 
         Closed += (_, _) =>
         {
+            _closed = true;
             _timer.Stop();
             _plugin.SyncFilesChanged -= OnSyncFilesChanged;
         };
@@ -53,10 +58,7 @@ public sealed partial class RosterWindow : Window
     public void RefreshRoster() => Refresh(force: true);
 
     private void StopButton_Click(object? sender, RoutedEventArgs e)
-    {
-        _plugin.StopFollow();
-        Refresh(force: true);
-    }
+        => RunPluginActionOffUi(_plugin.StopFollow);
 
     private void ReleaseAllButton_Click(object? sender, RoutedEventArgs e)
     {
@@ -79,9 +81,20 @@ public sealed partial class RosterWindow : Window
     }
 
     private void SummonAllButton_Click(object? sender, RoutedEventArgs e)
+        => RunPluginActionOffUi(_plugin.SummonAll);
+
+    private void RunPluginActionOffUi(Action action)
     {
-        _plugin.SummonAll();
-        Refresh(force: true);
+        _ = Task.Run(() =>
+        {
+            try { action(); }
+            catch (Exception ex) { DebugLog.Log("Roster", $"Roster action failed: {ex.Message}"); }
+            finally
+            {
+                if (!_closed)
+                    Dispatcher.UIThread.Post(() => Refresh(force: true));
+            }
+        });
     }
 
     private void SettingsButton_Click(object? sender, RoutedEventArgs e)
@@ -89,7 +102,57 @@ public sealed partial class RosterWindow : Window
 
     private void Refresh(bool force = false)
     {
-        List<SyncData> online = Roster.GetOnline(_plugin.OwnUsername);
+        if (_closed)
+            return;
+
+        if (force)
+            _refreshForce = true;
+
+        if (Interlocked.Exchange(ref _refreshRunning, 1) == 1)
+        {
+            _refreshPending = true;
+            return;
+        }
+
+        string? ownUsername = _plugin.OwnUsername;
+        bool useForce = _refreshForce;
+        _refreshForce = false;
+
+        _ = Task.Run(() =>
+        {
+            List<SyncData> online;
+            try
+            {
+                online = Roster.GetOnline(ownUsername);
+            }
+            catch (Exception ex)
+            {
+                DebugLog.Log("Roster", $"Roster refresh failed: {ex.Message}");
+                online = new List<SyncData>();
+            }
+
+            Dispatcher.UIThread.Post(() =>
+            {
+                try
+                {
+                    if (!_closed)
+                        ApplySnapshot(online, useForce);
+                }
+                finally
+                {
+                    Interlocked.Exchange(ref _refreshRunning, 0);
+                    if (_refreshPending && !_closed)
+                    {
+                        _refreshPending = false;
+                        Refresh();
+                    }
+                }
+            });
+        });
+    }
+
+    private void ApplySnapshot(List<SyncData> online, bool force)
+    {
         HashSet<string> myFollowers = new(_plugin.CurrentFollowers, StringComparer.OrdinalIgnoreCase);
         string? followingWho = _plugin.FollowingWho;
         bool pluginOff = !_plugin.PluginEnabled;
@@ -218,7 +281,7 @@ public sealed partial class RosterWindow : Window
         if (amFollowing)
         {
             follow.Classes.Add("skua-danger");
-            follow.Click += (_, _) => { _plugin.StopFollow(); Refresh(force: true); };
+            follow.Click += (_, _) => RunPluginActionOffUi(_plugin.StopFollow);
         }
         else
         {
@@ -229,8 +292,8 @@ public sealed partial class RosterWindow : Window
                     _plugin.ShowMessage($"A script is running on this account ({_plugin.RunningScriptName}).\nStop it before following someone.");
                     return;
                 }
-                _plugin.StartFollow(account.Username, FollowSource.Manual);
-                Refresh(force: true);
+                string target = account.Username;
+                RunPluginActionOffUi(() => _plugin.StartFollow(target, FollowSource.Manual));
             };
         }
 

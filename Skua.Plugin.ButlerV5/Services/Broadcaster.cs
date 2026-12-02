@@ -173,8 +173,13 @@ public class Broadcaster
                         }
                     }
                 }
-                catch
+                catch (OperationCanceledException) when (token.IsCancellationRequested)
                 {
+                    break;
+                }
+                catch (Exception ex)
+                {
+                    DebugLog.Log("Broadcaster", $"Broadcaster loop error: {ex.Message}");
                 }
                 token.WaitHandle.WaitOne(250);
             }
@@ -405,19 +410,15 @@ public class Broadcaster
     {
         try
         {
-            int dash = fullName.LastIndexOf('-');
-            if (dash > 0 && dash < fullName.Length - 1)
+            if (ButlerDomainHelpers.ExtractRoomNumber(fullName) is { } room)
             {
-                string room = fullName[(dash + 1)..];
-                if (room.All(char.IsDigit))
-                {
-                    _lastKnownRoom = room;
-                    return room;
-                }
+                _lastKnownRoom = room;
+                return room;
             }
         }
-        catch
+        catch (Exception ex)
         {
+            DebugLog.Log("Broadcaster", $"ResolveRoom failed: {ex.Message}");
         }
         return _lastKnownRoom;
     }

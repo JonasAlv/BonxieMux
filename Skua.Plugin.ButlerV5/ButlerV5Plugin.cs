@@ -701,14 +701,7 @@ public class ButlerV5Plugin : ISkuaPlugin
                 {
                     string? me = OwnUsername;
 
-                    // Order matters: the class-type bridge must persist any change made
-                    // in THIS client's settings window before a reload re-reads the file.
-                    if (me != null)
-                        SyncClassTypeOption(me);
-                    else
-                        _classTypePushed = false;
-
-                    CheckOptionsReload();
+                    _optionsSync.Tick(me);
 
                     // Master switch. Keep the class bridge + option reload above running so
                     // we always notice it being turned back on, but if ButlerV5 is disabled,
@@ -828,8 +821,13 @@ public class ButlerV5Plugin : ISkuaPlugin
                         }
                     }
                 }
-                catch
+                catch (OperationCanceledException) when (token.IsCancellationRequested)
                 {
+                    break;
+                }
+                catch (Exception ex)
+                {
+                    DebugLog.Log("OrderWatcher", $"OrderWatcher tick error: {ex.Message}");
                 }
                 WaitForOrderTick(token);
             }
@@ -890,22 +888,6 @@ public class ButlerV5Plugin : ISkuaPlugin
             {
                 DebugLog.Log("OrderWatcher", $"send-all goto failed for {command.SendAllTarget}: {ex.Message}");
             }
-        }
-    }
-
-    /// <summary>Sets an option's in-memory value without persisting the shared file.</summary>
-    private void SetOptionQuiet(string name, string value)
-    {
-        try
-        {
-            IOptionContainer? oc = _container?.OptionContainer;
-            IOption? option = oc?.Options.FirstOrDefault(o => o.Name == name);
-            if (oc != null && option != null)
-                oc.OptionValues[option] = value;
-        }
-        catch (Exception ex)
-        {
-            DebugLog.Log("Plugin", $"quiet option set failed: {ex.Message}");
         }
     }
 
@@ -1006,81 +988,11 @@ public class ButlerV5Plugin : ISkuaPlugin
 
     public int RosterRefreshSeconds => GetOptionInt("rosterRefresh", 2);
 
-    // ----- per-account class type -----
-    // The Class type option lives in the shared options window, but its true store is
-    // per-account (AccountConfig): on login the account's saved value is pushed INTO
-    // the option so the window shows it; when the user changes it in the window, the
-    // new value is saved back for that account only.
-
-    private bool _classTypePushed;
-    private ButlerClassType _lastUiClassType;
-    private DateTime _lastOptionsFileTime = DateTime.MinValue;
-
-    /// <summary>
-    /// Live settings sync: every client watches the shared options file and reloads
-    /// when any client saves - change a setting once and the whole fleet picks it up
-    /// within a couple of seconds. The per-account class type is re-pushed after each
-    /// reload so another account's choice can never clobber this one's.
-    /// </summary>
-    private void CheckOptionsReload()
-    {
-        try
-        {
-            string? path = _container?.OptionsFile;
-            if (path == null || !File.Exists(path))
-                return;
-
-            DateTime fileTime = File.GetLastWriteTimeUtc(path);
-            if (_lastOptionsFileTime == DateTime.MinValue)
-            {
-                _lastOptionsFileTime = fileTime;
-                return;
-            }
-            if (fileTime <= _lastOptionsFileTime)
-                return;
-            _lastOptionsFileTime = fileTime;
-
-            _container!.OptionContainer.Load();
-            // Restore our per-account class type WITHOUT saving: using Set() here
-            // persisted the file, which re-triggered every other client's reload -
-            // an endless save/reload ping-pong across the fleet.
-            if (_classTypePushed)
-                SetOptionQuiet("classType", _lastUiClassType.ToString());
-
-            DebugLog.Log("Plugin", "options file changed on disk - reloaded (live settings sync)");
-            Log("Settings reloaded (changed from another client).");
-        }
-        catch (Exception ex)
-        {
-            DebugLog.Log("Plugin", $"options reload failed: {ex.Message}");
-        }
-    }
-
-    private void SyncClassTypeOption(string me)
-    {
-        try
-        {
-            if (!_classTypePushed)
-            {
-                _lastUiClassType = AccountConfig.GetClassType(me);
-                SetOptionQuiet("classType", _lastUiClassType.ToString());
-                _classTypePushed = true;
-                DebugLog.Log("Plugin", $"class type for {me} loaded: {_lastUiClassType}");
-                return;
-            }
-
-            ButlerClassType ui = GetOptionEnum("classType", _lastUiClassType);
-            if (ui != _lastUiClassType)
-            {
-                _lastUiClassType = ui;
-                AccountConfig.SetClassType(me, ui);
-                DebugLog.Log("Plugin", $"class type for {me} -> {ui} (changed in options window)");
-            }
-        }
-        catch
-        {
-        }
-    }
+    private OptionsSync? _optionsSyncField;
+    private OptionsSync _optionsSync => _optionsSyncField ??= new OptionsSync(
+        () => _container,
+        GetOptionEnum,
+        Log);
 
     private void Log(string message)
         => Log(message, message);
