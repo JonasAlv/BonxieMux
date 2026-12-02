@@ -92,7 +92,7 @@ public class OptionValueEditorControl : ContentControl
     private static Control? BuildCommandOptionEditor(CommandOptionItemViewModel option)
     {
         if (option.DisplayType == typeof(bool))
-            return OptionItemControl.CreateBoundBoolSwitch(option, bindTwoWay: false);
+            return OptionItemControl.CreateBoundBoolSwitch(option);
 
         if (option.DisplayType == typeof(int))
         {
@@ -110,6 +110,29 @@ public class OptionValueEditorControl : ContentControl
                 HorizontalContentAlignment = HorizontalAlignment.Right,
             };
             UiTokens.Bind(input, Layoutable.HeightProperty, UiTokens.UiControlHeight);
+
+            void SyncIntFromVm()
+            {
+                if (input.IsKeyboardFocusWithin)
+                    return;
+                string expected = Convert.ToString(option.Value, CultureInfo.InvariantCulture) ?? string.Empty;
+                if (!string.Equals(input.Text, expected, StringComparison.Ordinal))
+                    input.SetCurrentValue(TextBox.TextProperty, expected);
+            }
+
+            System.ComponentModel.PropertyChangedEventHandler vmHandler = (_, e) =>
+            {
+                if (string.IsNullOrEmpty(e.PropertyName) || e.PropertyName == nameof(DisplayOptionItemViewModelBase.Value))
+                    SyncIntFromVm();
+            };
+            input.AttachedToVisualTree += (_, _) =>
+            {
+                option.PropertyChanged -= vmHandler;
+                option.PropertyChanged += vmHandler;
+                SyncIntFromVm();
+            };
+            input.DetachedFromVisualTree += (_, _) => option.PropertyChanged -= vmHandler;
+
             input.TextChanged += (_, _) =>
             {
                 if (!input.IsKeyboardFocusWithin ||
@@ -128,16 +151,15 @@ public class OptionValueEditorControl : ContentControl
             {
                 if (!int.TryParse(input.Text, NumberStyles.Integer, CultureInfo.InvariantCulture, out int value) ||
                     value < minimum || value > maximum)
-                    input.Text = Convert.ToString(option.Value, CultureInfo.InvariantCulture) ?? string.Empty;
+                    input.SetCurrentValue(TextBox.TextProperty, Convert.ToString(option.Value, CultureInfo.InvariantCulture) ?? string.Empty);
             };
 
             if (string.IsNullOrEmpty(suffix))
                 return input;
 
-            return new StackPanel
+            StackPanel row = new()
             {
                 Orientation = Orientation.Horizontal,
-                Spacing = UiTokens.GetDouble(UiTokens.UiGapSm, 6),
                 VerticalAlignment = VerticalAlignment.Center,
                 Children =
                 {
@@ -150,6 +172,8 @@ public class OptionValueEditorControl : ContentControl
                     }
                 }
             };
+            UiTokens.Bind(row, StackPanel.SpacingProperty, UiTokens.UiGapSm);
+            return row;
         }
 
         return null;

@@ -181,22 +181,6 @@ public partial class OptionItemControl : UserControl
         return BuildRow(vm, comboBox, compactText);
     }
 
-    public static ToggleButton CreateBoundToggleButton(DisplayOptionItemViewModelBase vm, object? content = null)
-    {
-        ToggleButton toggleButton = new()
-        {
-            Content = content ?? vm.Content
-        };
-        BindValue(toggleButton, vm);
-
-        if (vm is CommandOptionItemViewModel commandVm)
-        {
-            toggleButton.IsCheckedChanged += (_, _) => commandVm.Command.Execute(toggleButton.IsChecked == true);
-        }
-
-        return toggleButton;
-    }
-
     public static TextBox CreateBoundTextBox(DisplayOptionItemViewModelBase vm, bool numericOnly = false)
     {
         TextBox textBox = new();
@@ -224,7 +208,7 @@ public partial class OptionItemControl : UserControl
         return textBox;
     }
 
-    public static Button CreateBoundButton(DisplayOptionItemViewModelBase vm, object? content = null, Func<string?>? commandArgumentFactory = null)
+    public static Button CreateBoundButton(DisplayOptionItemViewModelBase vm, object? content = null)
     {
         Button button = new()
         {
@@ -234,21 +218,12 @@ public partial class OptionItemControl : UserControl
         button.Classes.Add("skua-button");
 
         if (vm is CommandOptionItemViewModel commandVm)
-        {
-            if (commandArgumentFactory is null)
-            {
-                button.Command = commandVm.Command;
-            }
-            else
-            {
-                button.Click += (_, _) => commandVm.Command.Execute(commandArgumentFactory());
-            }
-        }
+            button.Command = commandVm.Command;
 
         return button;
     }
 
-    public static ToggleSwitch CreateBoundBoolSwitch(DisplayOptionItemViewModelBase vm, bool bindTwoWay = true)
+    public static ToggleSwitch CreateBoundBoolSwitch(DisplayOptionItemViewModelBase vm)
     {
         ToggleSwitch toggle = new()
         {
@@ -257,20 +232,51 @@ public partial class OptionItemControl : UserControl
             MinWidth = 0,
             VerticalAlignment = VerticalAlignment.Center
         };
-        if (bindTwoWay)
-            BindValue(toggle, vm);
-        else
-            toggle.IsChecked = vm.Value is bool value && value;
 
-        if (vm is CommandOptionItemViewModel commandVm)
+        bool syncingFromVm = false;
+        void SyncFromVm()
         {
-            toggle.IsCheckedChanged += (_, _) =>
+            bool target = vm.Value is bool value && value;
+            if (toggle.IsChecked == target)
+                return;
+
+            syncingFromVm = true;
+            try
             {
-                bool next = toggle.IsChecked == true;
-                if (commandVm.Command.CanExecute(next))
-                    commandVm.Command.Execute(next);
-            };
+                toggle.IsChecked = target;
+            }
+            finally
+            {
+                syncingFromVm = false;
+            }
         }
+
+        SyncFromVm();
+
+        System.ComponentModel.PropertyChangedEventHandler vmHandler = (_, e) =>
+        {
+            if (string.IsNullOrEmpty(e.PropertyName) || e.PropertyName == nameof(DisplayOptionItemViewModelBase.Value))
+                SyncFromVm();
+        };
+
+        toggle.AttachedToVisualTree += (_, _) =>
+        {
+            vm.PropertyChanged -= vmHandler;
+            vm.PropertyChanged += vmHandler;
+            SyncFromVm();
+        };
+        toggle.DetachedFromVisualTree += (_, _) => vm.PropertyChanged -= vmHandler;
+
+        toggle.IsCheckedChanged += (_, _) =>
+        {
+            if (syncingFromVm)
+                return;
+
+            bool next = toggle.IsChecked == true;
+            vm.Value = next;
+            if (vm is CommandOptionItemViewModel commandVm && commandVm.Command.CanExecute(next))
+                commandVm.Command.Execute(next);
+        };
 
         return toggle;
     }
@@ -290,9 +296,9 @@ public partial class OptionItemControl : UserControl
 
         StackPanel panel = new()
         {
-            Spacing = UiTokens.GetDouble(UiTokens.UiGapSm, 6),
             Margin = new Thickness(0, UiTokens.GetDouble(UiTokens.UiGap2xs, 2))
         };
+        UiTokens.Bind(panel, StackPanel.SpacingProperty, UiTokens.UiGapSm);
         panel.Children.Add(BuildLabel(vm));
         panel.Children.Add(field);
         return panel;
@@ -354,7 +360,7 @@ public partial class OptionItemControl : UserControl
                 }
                 catch (Exception ex) when (ex is FormatException or OverflowException or InvalidCastException)
                 {
-                    textBox.Text = Current();
+                    textBox.SetCurrentValue(TextBox.TextProperty, Current());
                     ShowState(applied: false);
                     return;
                 }
@@ -363,7 +369,7 @@ public partial class OptionItemControl : UserControl
             vm.Value = value;
             if (vm is CommandOptionItemViewModel commandVm)
                 commandVm.Command.Execute(text);
-            textBox.Text = Current();
+            textBox.SetCurrentValue(TextBox.TextProperty, Current());
             ShowState(applied: true);
         }
         textBox.KeyDown += (_, e) =>
@@ -412,15 +418,6 @@ public partial class OptionItemControl : UserControl
             Mode = BindingMode.OneWay
         };
         textBox.GotFocus += (_, _) => textBox.SelectAll();
-    }
-
-    private static void BindValue(ToggleButton toggleButton, DisplayOptionItemViewModelBase vm)
-    {
-        toggleButton[!ToggleButton.IsCheckedProperty] = new Binding(nameof(DisplayOptionItemViewModelBase.Value))
-        {
-            Source = vm,
-            Mode = BindingMode.TwoWay
-        };
     }
 
     private static bool IsNumericDisplayType(Type displayType)

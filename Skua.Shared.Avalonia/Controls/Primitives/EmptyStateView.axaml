@@ -27,11 +27,11 @@
                    HorizontalAlignment="Center"
                    TextWrapping="Wrap"
                    TextAlignment="Center"
-                   IsVisible="{Binding HasDescription, RelativeSource={RelativeSource AncestorType=local:EmptyStateView}}" />
+                   IsVisible="{Binding Description, RelativeSource={RelativeSource AncestorType=local:EmptyStateView}, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
         <Button Classes="skua-button w140"
                 HorizontalAlignment="Center"
                 Command="{Binding ActionCommand, RelativeSource={RelativeSource AncestorType=local:EmptyStateView}}"
-                IsVisible="{Binding HasAction, RelativeSource={RelativeSource AncestorType=local:EmptyStateView}}">
+                IsVisible="{Binding ActionText, RelativeSource={RelativeSource AncestorType=local:EmptyStateView}, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
             <TextBlock Text="{Binding ActionText, RelativeSource={RelativeSource AncestorType=local:EmptyStateView}}"
                        VerticalAlignment="Center" />
         </Button>

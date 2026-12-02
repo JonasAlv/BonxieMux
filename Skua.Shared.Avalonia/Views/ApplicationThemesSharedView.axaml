@@ -55,7 +55,7 @@
 
             <Border Height="1" Background="{DynamicResource SkuaBorderBrush}" />
 
-            <sharedTheming:AccentEditorPanel SeparatorBrush="{DynamicResource SkuaBorderBrush}" />
+            <sharedTheming:AccentEditorPanel />
           </StackPanel>
         </Border>
 

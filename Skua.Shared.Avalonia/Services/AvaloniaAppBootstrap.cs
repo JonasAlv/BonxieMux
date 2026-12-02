@@ -9,14 +9,17 @@ namespace Skua.Shared.Avalonia.Services;
 
 public static class AvaloniaAppBootstrap
 {
+    // Keep a strong static reference so GC finalization cannot unregister the POSIX SIGHUP handler.
+    private static PosixSignalRegistration? s_sighupRegistration;
+
     public static void IgnoreSighup()
     {
-        if (!OperatingSystem.IsLinux())
+        if (!OperatingSystem.IsLinux() || s_sighupRegistration is not null)
             return;
 
         try
         {
-            PosixSignalRegistration.Create(PosixSignal.SIGHUP, ctx => ctx.Cancel = true);
+            s_sighupRegistration = PosixSignalRegistration.Create(PosixSignal.SIGHUP, ctx => ctx.Cancel = true);
         }
         catch
         {

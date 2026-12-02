@@ -1,7 +1,6 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
-using CommunityToolkit.Mvvm.DependencyInjection;
 using Skua.Core.Interfaces;
 using Skua.Shared.Avalonia.Services;
 using System;
@@ -13,6 +12,10 @@ namespace Skua.App.Avalonia.Services;
 public class WindowService : WindowServiceBase
 {
     private readonly Dictionary<Type, Window> _typeWindows = new();
+
+    public WindowService(IServiceProvider serviceProvider) : base(serviceProvider)
+    {
+    }
 
     public override void ShowWindow<TViewModel>(int width, int height) where TViewModel : class =>
         ShowSingleWindow<TViewModel>(width, height);
@@ -69,7 +72,7 @@ public class WindowService : WindowServiceBase
             return;
         }
 
-        TViewModel vm = Ioc.Default.GetRequiredService<TViewModel>();
+        TViewModel vm = ResolveService<TViewModel>();
         Window window = CreateHostWindow(vm, GetWindowTitle(vm), width, height);
         _typeWindows[typeof(TViewModel)] = window;
         window.Closed += (_, _) => _typeWindows.Remove(typeof(TViewModel));

@@ -13,13 +13,15 @@ using System.Runtime.CompilerServices;
 
 namespace Skua.Shared.Avalonia.Services;
 
-public class AvaloniaThemeService : IThemeService, IThemePaletteManagement, INotifyPropertyChanged
+public class AvaloniaThemeService : IThemeService, IThemePaletteManagement, INotifyPropertyChanged, IDisposable
 {
     private readonly ISettingsService _settingsService;
     private readonly ThemeStateCoordinator _state;
     private readonly DispatcherTimer _applyThrottleTimer;
     private readonly DispatcherTimer _saveDebounceTimer;
+    private IPlatformSettings? _platformSettings;
     private bool _suppressSelectedColorApply;
+    private bool _disposed;
 
     public AvaloniaThemeService(
         ISettingsService settingsService,
@@ -60,16 +62,6 @@ public class AvaloniaThemeService : IThemeService, IThemePaletteManagement, INot
         else if (_state.UseThemeAccentColor)
         {
             ApplyPaletteAccent(_state.ActivePalette, raiseEvents: false);
-        }
-
-        if (Application.Current is { } app)
-        {
-            ThemeVariant targetVariant = _state.IsDarkTheme ? ThemeVariant.Dark : ThemeVariant.Light;
-            if (app.RequestedThemeVariant != targetVariant)
-                app.RequestedThemeVariant = targetVariant;
-
-            ThemeResourceApplicator.ApplyVsCodePalette(app, _state.ActivePalette);
-            ThemeResourceApplicator.ApplyUiDensity(app, _state.IsComfortableDensity);
         }
 
         _state.Save();
@@ -254,6 +246,23 @@ public class AvaloniaThemeService : IThemeService, IThemePaletteManagement, INot
         _state.ActivePalette = VsCodeThemeLoader.LoadByName(normalized);
         OnPropertyChanged(nameof(ActiveThemeName));
 
+        if (_state.ActivePalette.IsDark)
+        {
+            if (!string.Equals(_state.PreferredDarkTheme, normalized, StringComparison.OrdinalIgnoreCase))
+            {
+                _state.PreferredDarkTheme = normalized;
+                OnPropertyChanged(nameof(PreferredDarkTheme));
+            }
+        }
+        else
+        {
+            if (!string.Equals(_state.PreferredLightTheme, normalized, StringComparison.OrdinalIgnoreCase))
+            {
+                _state.PreferredLightTheme = normalized;
+                OnPropertyChanged(nameof(PreferredLightTheme));
+            }
+        }
+
         if (_state.IsDarkTheme != _state.ActivePalette.IsDark)
         {
             _state.IsDarkTheme = _state.ActivePalette.IsDark;
@@ -368,11 +377,6 @@ public class AvaloniaThemeService : IThemeService, IThemePaletteManagement, INot
         }
 
         _state.ActivePalette = VsCodeThemeLoader.LoadByName(_state.ActiveThemeName);
-        if (Application.Current is { } app)
-        {
-            ThemeResourceApplicator.ApplyVsCodePalette(app, _state.ActivePalette);
-            ThemeResourceApplicator.ApplyUiDensity(app, _state.IsComfortableDensity);
-        }
 
         _state.PrimaryColor = primary;
         _state.PrimaryForegroundColor = foreground;
@@ -457,16 +461,36 @@ public class AvaloniaThemeService : IThemeService, IThemePaletteManagement, INot
         if (Application.Current?.PlatformSettings is not { } settings)
             return;
 
-        settings.ColorValuesChanged += (_, values) =>
+        _platformSettings = settings;
+        settings.ColorValuesChanged += OnPlatformColorValuesChanged;
+    }
+
+    private void OnPlatformColorValuesChanged(object? sender, PlatformColorValues values)
+    {
+        Dispatcher.UIThread.Post(() =>
         {
-            Dispatcher.UIThread.Post(() =>
-            {
-                if (SyncThemeWithSystem)
-                    ApplySystemThemeVariant(values.ThemeVariant);
-                if (UseSystemAccentColor)
-                    SyncWithSystemAccentColor(values.AccentColor1);
-            });
-        };
+            if (_disposed)
+                return;
+            if (SyncThemeWithSystem)
+                ApplySystemThemeVariant(values.ThemeVariant);
+            if (UseSystemAccentColor)
+                SyncWithSystemAccentColor(values.AccentColor1);
+        });
+    }
+
+    public void Dispose()
+    {
+        if (_disposed)
+            return;
+        _disposed = true;
+
+        _applyThrottleTimer.Stop();
+        _saveDebounceTimer.Stop();
+        if (_platformSettings is not null)
+        {
+            _platformSettings.ColorValuesChanged -= OnPlatformColorValuesChanged;
+            _platformSettings = null;
+        }
     }
 
     private void ApplyColorToActiveScheme(Color color, bool immediate)

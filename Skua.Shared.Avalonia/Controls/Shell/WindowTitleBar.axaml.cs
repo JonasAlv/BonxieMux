@@ -134,7 +134,11 @@ public partial class WindowTitleBar : UserControl
             ArtworkPathChanged += ApplyArtworkPath;
             ApplyArtworkPath(_artworkPath);
         };
-        Unloaded += (_, _) => ArtworkPathChanged -= ApplyArtworkPath;
+        Unloaded += (_, _) =>
+        {
+            ArtworkPathChanged -= ApplyArtworkPath;
+            DisposeArtwork();
+        };
         PointerPressed += OnTitleBarPointerPressed;
         MinimizeButton.Click += OnMinimizeClicked;
         MaximizeButton.Click += OnMaximizeClicked;
@@ -211,17 +215,20 @@ public partial class WindowTitleBar : UserControl
         LoadArtworkPath(path);
     }
 
-    private void LoadArtworkPath(string? path)
+    private void DisposeArtwork()
     {
         ArtworkImage.ClearValue(ImageBehavior.AnimatedSourceProperty);
         _artworkBitmap?.Dispose();
         _artworkBitmap = null;
+        ArtworkImage.Source = null;
+    }
+
+    private void LoadArtworkPath(string? path)
+    {
+        DisposeArtwork();
 
         if (string.IsNullOrWhiteSpace(path) || !System.IO.File.Exists(path))
-        {
-            ArtworkImage.Source = null;
             return;
-        }
 
         try
         {

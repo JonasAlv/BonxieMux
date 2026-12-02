@@ -59,14 +59,14 @@ public static class Services
                 s.GetRequiredService<ICustomScriptService>(),
                 s.GetRequiredService<ISettingsService>(),
                 s.GetRequiredService<IFileDialogService>(),
-                s.GetRequiredService<IDialogService>())
+                s.GetRequiredService<IDialogService>(),
+                s.GetRequiredService<IDispatcherService>())
             {
                 IsManagerMode = true
             };
             return vm;
         });
         services.AddSingleton<AboutViewModel>();
-        services.AddSingleton<ChangeLogsViewModel>();
         services.AddSingleton<ManagerStatusBarViewModel>();
         services.AddSingleton(SkuaManager.CreateViewModel);
         services.AddSingleton(SkuaManager.CreateOptionsViewModel);

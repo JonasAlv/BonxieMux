@@ -1,11 +1,9 @@
-using Avalonia.Media;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using CommunityToolkit.Mvvm.Messaging;
 using Skua.Core.Messaging;
 using Skua.Core.Models;
 using Skua.Core.Models.GitHub;
-using Skua.Shared.Avalonia.Theming;
 using System;
 using System.Collections.ObjectModel;
 using System.IO;
@@ -41,7 +39,7 @@ public partial class ScriptInfoViewModel : ObservableObject
     private readonly IMessenger _messenger;
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(Outdated), nameof(StatusText), nameof(StatusColor))]
+    [NotifyPropertyChangedFor(nameof(Outdated), nameof(StatusText))]
     private int _localSize;
 
     [ObservableProperty]
@@ -104,7 +102,7 @@ public partial class ScriptInfoViewModel : ObservableObject
     public ObservableCollection<string> InfoTags => _infoTags ??= new((Info.Tags ?? Array.Empty<string>()).Where(t => !string.IsNullOrWhiteSpace(t)));
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(Outdated), nameof(StatusText), nameof(StatusColor), nameof(CanUpdate))]
+    [NotifyPropertyChangedFor(nameof(Outdated), nameof(StatusText), nameof(CanUpdate))]
     private bool _downloaded;
 
     public bool CanUpdate => Downloaded && !IsCustom;
@@ -126,7 +124,6 @@ public partial class ScriptInfoViewModel : ObservableObject
         _infoOutdated = IsCustom ? false : await Task.Run(() => Info.Outdated);
         OnPropertyChanged(nameof(Outdated));
         OnPropertyChanged(nameof(StatusText));
-        OnPropertyChanged(nameof(StatusColor));
     }
 
     public string FormattedSize => Size > 1024 * 1024
@@ -136,12 +133,6 @@ public partial class ScriptInfoViewModel : ObservableObject
             : $"{Size} B";
 
     public string StatusText => IsCustom ? "Local" : Outdated ? "Update Available" : Downloaded ? "Downloaded" : "Available";
-    public IBrush StatusColor => UiTokens.GetBrush(
-        IsCustom ? UiTokens.SkuaAccentBrush
-        : Outdated ? UiTokens.SkuaWarningBrush
-        : Downloaded ? UiTokens.SkuaSuccessBrush
-        : UiTokens.SkuaMutedTextBrush,
-        Brushes.Transparent);
 
     [RelayCommand]
     private void LoadScript(ScriptInfoViewModel selectedScript)

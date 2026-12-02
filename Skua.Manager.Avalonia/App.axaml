@@ -85,13 +85,10 @@
             <uc:ManagerOptionsUserControl />
         </DataTemplate>
         <DataTemplate DataType="sharedVms:ApplicationThemesViewModel">
-            <uc:ApplicationThemesUserControl />
+            <sharedViews:ApplicationThemesSharedView />
         </DataTemplate>
         <DataTemplate DataType="sharedVms:AboutViewModel">
             <sharedViews:AboutView />
-        </DataTemplate>
-        <DataTemplate DataType="sharedVms:ChangeLogsViewModel">
-            <sharedViews:ChangeLogsView />
         </DataTemplate>
         <DataTemplate DataType="scriptRepo:ScriptRepoViewModel">
             <sharedScriptRepo:ScriptRepoControl />

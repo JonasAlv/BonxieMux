@@ -50,8 +50,6 @@ public static class ThemeResourceApplicator
         Application app,
         Color primary,
         Color primaryForeground,
-        Color? secondary = null,
-        Color? secondaryForeground = null,
         bool? isDarkTheme = null,
         Color? accentHover = null,
         Color? accentPressed = null)
@@ -103,23 +101,6 @@ public static class ThemeResourceApplicator
             SetOrUpdateBrush(selDarkDict, UiTokens.SkuaTagBorderHoverBrush, Color.FromArgb(0x80, primary.R, primary.G, primary.B));
             SetOrUpdateBrush(selDarkDict, UiTokens.SkuaTagTextBrush, Lighten(primary, 0.18));
         }
-    }
-
-    public static void ApplyAccentBrushes(
-        Application app,
-        string? accentHex = null,
-        string? accentForegroundHex = null,
-        string? secondaryHex = null,
-        string? secondaryForegroundHex = null,
-        string fallbackAccentHex = "#0078D4",
-        bool? isDarkTheme = null)
-    {
-        Color primary = ParseColorSafe(accentHex, GetResourceColor(app, UiTokens.SkuaAccentColor, fallbackAccentHex));
-        Color primaryForeground = ParseColorSafe(accentForegroundHex, GetResourceColor(app, UiTokens.SkuaAccentForegroundColor, "#FFFFFFFF"));
-        Color secondary = ParseColorSafe(secondaryHex, primary);
-        Color secondaryForeground = ParseColorSafe(secondaryForegroundHex, primaryForeground);
-
-        ApplyAccentBrushes(app, primary, primaryForeground, secondary, secondaryForeground, isDarkTheme);
     }
 
     private static readonly string[] FluentOnAccentBrushKeys =
@@ -228,70 +209,35 @@ public static class ThemeResourceApplicator
         }
     }
 
-    private static Color ParseColorSafe(string? hex, Color fallback)
-    {
-        if (string.IsNullOrWhiteSpace(hex))
-            return fallback;
-
-        return Color.TryParse(hex, out Color parsed) ? parsed : fallback;
-    }
-
-    private static Color GetResourceColor(Application app, string resourceKey, string fallbackHex)
-    {
-        if (app.Resources.TryGetValue(resourceKey, out object? value))
-        {
-            if (value is Color c)
-                return c;
-            if (value is SolidColorBrush b)
-                return b.Color;
-            if (value is string s && Color.TryParse(s, out Color parsed))
-                return parsed;
-        }
-
-        return Color.TryParse(fallbackHex, out Color fallback)
-            ? fallback
-            : Color.FromArgb(255, 16, 185, 129);
-    }
-
     public static void AttachThemeService(
         Application app,
         Core.Interfaces.IThemeService themeService,
         Action<AvaloniaThemeService>? onApplied = null)
     {
-        void Apply(object? themeArg = null, Core.Models.ColorScheme? scheme = null)
+        if (themeService is not AvaloniaThemeService ats)
+            throw new InvalidOperationException($"Unsupported IThemeService implementation: {themeService.GetType().FullName}");
+
+        void Apply()
         {
-            bool isDark = themeService.IsDarkTheme;
+            bool isDark = ats.IsDarkTheme;
             ThemeVariant targetVariant = isDark ? ThemeVariant.Dark : ThemeVariant.Light;
             if (app.RequestedThemeVariant != targetVariant)
                 app.RequestedThemeVariant = targetVariant;
 
-            if (themeService is AvaloniaThemeService ats)
-            {
-                ApplyVsCodePalette(app, ats.ActivePalette);
-                ApplyUiDensity(app, ats.IsComfortableDensity);
-                ApplyTitleBarTheme(app, isDark);
-                ApplyAccentBrushes(
-                    app,
-                    ats.PrimaryColor,
-                    ats.PrimaryForegroundColor,
-                    ats.SecondaryColor,
-                    ats.SecondaryForegroundColor,
-                    isDarkTheme: isDark,
-                    accentHover: ats.UseThemeAccentColor ? ats.ActivePalette.AccentHover : null,
-                    accentPressed: ats.UseThemeAccentColor ? ats.ActivePalette.AccentPressed : null);
-                onApplied?.Invoke(ats);
-                return;
-            }
-
+            ApplyVsCodePalette(app, ats.ActivePalette);
+            ApplyUiDensity(app, ats.IsComfortableDensity);
             ApplyTitleBarTheme(app, isDark);
-            if (scheme == Core.Models.ColorScheme.PrimaryForeground)
-                ApplyAccentBrushes(app, accentForegroundHex: themeArg?.ToString(), isDarkTheme: isDark);
-            else
-                ApplyAccentBrushes(app, accentHex: themeArg?.ToString() ?? themeService.SelectedColor?.ToString(), isDarkTheme: isDark);
+            ApplyAccentBrushes(
+                app,
+                ats.PrimaryColor,
+                ats.PrimaryForegroundColor,
+                isDarkTheme: isDark,
+                accentHover: ats.UseThemeAccentColor ? ats.ActivePalette.AccentHover : null,
+                accentPressed: ats.UseThemeAccentColor ? ats.ActivePalette.AccentPressed : null);
+            onApplied?.Invoke(ats);
         }
 
-        themeService.ThemeChanged += theme => Apply(themeArg: theme);
-        themeService.SchemeChanged += (scheme, color) => Apply(themeArg: color, scheme: scheme);
+        ats.ThemeChanged += _ => Apply();
         Apply();
     }
 

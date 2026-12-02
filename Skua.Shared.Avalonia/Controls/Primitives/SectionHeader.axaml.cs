@@ -44,9 +44,6 @@ public partial class SectionHeader : UserControl
         set => SetValue(ActionContentProperty, value);
     }
 
-    public bool HasCategory => !string.IsNullOrWhiteSpace(Category);
-    public bool HasDescription => !string.IsNullOrWhiteSpace(Description);
-
     public SectionHeader()
     {
         InitializeComponent();

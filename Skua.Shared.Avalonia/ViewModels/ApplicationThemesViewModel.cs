@@ -13,23 +13,24 @@ public sealed record InstalledThemeItemViewModel(
     string DirectoryPath,
     bool IsBuiltIn);
 
-public class ApplicationThemesViewModel : BotControlViewModelBase
+public class ApplicationThemesViewModel : BotControlViewModelBase, IDisposable
 {
     private readonly ISettingsService _settingsService;
     private readonly IThemePackageStore _packageStore;
     private readonly IThemePaletteManagement? _paletteManagement;
     private string _managerTitleBarArtworkPath;
     private string _selectedThemeSection = "Themes";
+    private bool _disposed;
 
     public ApplicationThemesViewModel(
         IThemeService themeService,
         ISettingsService settingsService,
-        IThemePackageStore? packageStore = null)
+        IThemePackageStore packageStore)
         : base("Application Themes", 700, 620)
     {
         ThemeService = themeService;
         _settingsService = settingsService;
-        _packageStore = packageStore ?? new ThemePackageStore();
+        _packageStore = packageStore;
         _paletteManagement = themeService as IThemePaletteManagement;
         _managerTitleBarArtworkPath = _settingsService.Get<string>("ManagerTitleBarArtworkPath") ?? string.Empty;
 
@@ -40,6 +41,16 @@ public class ApplicationThemesViewModel : BotControlViewModelBase
 
         UninstallInstalledThemeCommand = new RelayCommand<InstalledThemeItemViewModel?>(UninstallInstalledTheme);
         RefreshInstalledThemes();
+    }
+
+    public void Dispose()
+    {
+        if (_disposed)
+            return;
+        _disposed = true;
+
+        if (_paletteManagement is not null)
+            _paletteManagement.PropertyChanged -= OnPaletteManagementPropertyChanged;
     }
 
     private void OnPaletteManagementPropertyChanged(object? sender, PropertyChangedEventArgs e)

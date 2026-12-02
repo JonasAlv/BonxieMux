@@ -1,31 +1,21 @@
 using Avalonia;
 using Avalonia.Media;
-using Avalonia.Platform;
-using Avalonia.Styling;
 using System;
 using System.Diagnostics;
 using System.Globalization;
 using System.Text.RegularExpressions;
+using System.Threading;
+using System.Threading.Tasks;
 
 namespace Skua.Shared.Avalonia.Services.Theming;
 
 /// <summary>
-/// Platform adapter querying system dark/light theme and accent color via
-/// Avalonia <see cref="IPlatformSettings"/> with Linux portal fallback.
+/// Platform adapter querying system accent color via Avalonia <see cref="Avalonia.Platform.IPlatformSettings"/>
+/// with a bounded Linux xdg-desktop-portal lookup.
 /// </summary>
 internal static class SystemAppearanceProvider
 {
-    public static bool? TryGetSystemIsDark()
-    {
-        try
-        {
-            if (Application.Current?.PlatformSettings is { } platform)
-                return platform.GetColorValues().ThemeVariant != PlatformThemeVariant.Light;
-        }
-        catch { }
-
-        return null;
-    }
+    private const int PortalTimeoutMs = 1000;
 
     public static Color? TryGetSystemAccentColor()
     {
@@ -59,9 +49,19 @@ internal static class SystemAppearanceProvider
             if (proc is null)
                 return null;
 
-            string output = proc.StandardOutput.ReadToEnd();
-            proc.WaitForExit(1000);
-            if (proc.ExitCode != 0 || string.IsNullOrWhiteSpace(output))
+            using CancellationTokenSource cts = new(PortalTimeoutMs);
+            Task<string> readTask = proc.StandardOutput.ReadToEndAsync(cts.Token);
+            if (!proc.WaitForExit(PortalTimeoutMs))
+            {
+                try { proc.Kill(entireProcessTree: true); } catch { }
+                return null;
+            }
+
+            if (proc.ExitCode != 0)
+                return null;
+
+            string output = readTask.Wait(PortalTimeoutMs) ? readTask.Result : string.Empty;
+            if (string.IsNullOrWhiteSpace(output))
                 return null;
 
             Match match = Regex.Match(output, @"\(([0-9.]+),\s*([0-9.]+),\s*([0-9.]+)\)");

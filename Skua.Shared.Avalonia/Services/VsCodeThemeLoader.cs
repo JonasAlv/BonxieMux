@@ -98,6 +98,8 @@ public static class VsCodeThemeLoader
         return luminance > 0.58 ? Color.Parse("#1F1F1F") : Color.Parse("#FFFFFF");
     }
 
+    private static Dictionary<string, VsCodeThemePalette>? s_paletteCache;
+
     public static (IReadOnlyList<string> AllThemes, IReadOnlyList<string> DarkThemes, IReadOnlyList<string> LightThemes) DiscoverAllThemes()
     {
         List<string> all = [DarkModernName, LightModernName];
@@ -106,36 +108,35 @@ public static class VsCodeThemeLoader
         HashSet<string> seenAll = new(all, StringComparer.OrdinalIgnoreCase);
         HashSet<string> seenDark = new(dark, StringComparer.OrdinalIgnoreCase);
         HashSet<string> seenLight = new(light, StringComparer.OrdinalIgnoreCase);
-
-        foreach ((string name, string path) in DiscoverThemeFiles())
+        Dictionary<string, VsCodeThemePalette> cache = new(StringComparer.OrdinalIgnoreCase)
         {
+            [DarkModernName] = DarkModern,
+            [LightModernName] = LightModern
+        };
+
+        foreach (string path in EnumerateThemeFilePaths())
+        {
+            if (!TryLoadFromFile(path, out VsCodeThemePalette? pal) || pal is null)
+                continue;
+
+            string name = pal.Name;
+            cache.TryAdd(name, pal);
             if (seenAll.Add(name))
                 all.Add(name);
 
-            if (TryLoadFromFile(path, name, out VsCodeThemePalette? pal) && pal is not null)
+            if (pal.IsDark)
             {
-                if (pal.IsDark)
-                {
-                    if (seenDark.Add(name))
-                        dark.Add(name);
-                }
-                else
-                {
-                    if (seenLight.Add(name))
-                        light.Add(name);
-                }
+                if (seenDark.Add(name))
+                    dark.Add(name);
+            }
+            else if (seenLight.Add(name))
+            {
+                light.Add(name);
             }
         }
 
+        System.Threading.Volatile.Write(ref s_paletteCache, cache);
         return (all, dark, light);
-    }
-
-    public static IReadOnlyList<string> DiscoverAvailableThemeNames() => DiscoverAllThemes().AllThemes;
-
-    public static (IReadOnlyList<string> DarkThemes, IReadOnlyList<string> LightThemes) DiscoverThemesByKind()
-    {
-        (_, IReadOnlyList<string> dark, IReadOnlyList<string> light) = DiscoverAllThemes();
-        return (dark, light);
     }
 
     public static VsCodeThemePalette LoadByName(string? name)
@@ -145,14 +146,15 @@ public static class VsCodeThemeLoader
         if (string.Equals(name, LightModernName, StringComparison.OrdinalIgnoreCase))
             return LightModern;
 
-        foreach ((string themeName, string path) in DiscoverThemeFiles())
+        Dictionary<string, VsCodeThemePalette>? cache = System.Threading.Volatile.Read(ref s_paletteCache);
+        if (cache is null)
         {
-            if (string.Equals(themeName, name, StringComparison.OrdinalIgnoreCase))
-            {
-                if (TryLoadFromFile(path, themeName, out VsCodeThemePalette? palette) && palette is not null)
-                    return palette;
-            }
+            DiscoverAllThemes();
+            cache = System.Threading.Volatile.Read(ref s_paletteCache);
         }
+
+        if (cache is not null && cache.TryGetValue(name, out VsCodeThemePalette? cached))
+            return cached;
 
         return DarkModern;
     }
@@ -167,7 +169,7 @@ public static class VsCodeThemeLoader
         return Path.Combine(configRoot, "bonxiemux", "themes");
     }
 
-    private static IEnumerable<(string Name, string Path)> DiscoverThemeFiles()
+    private static IEnumerable<string> EnumerateThemeFilePaths()
     {
         string[] dirs =
         [
@@ -186,7 +188,7 @@ public static class VsCodeThemeLoader
                 if (string.Equals(Path.GetFileName(file), "package.json", StringComparison.OrdinalIgnoreCase))
                     continue;
 
-                yield return (ReadThemeDisplayName(file), file);
+                yield return file;
             }
         }
     }
@@ -197,37 +199,23 @@ public static class VsCodeThemeLoader
         AllowTrailingCommas = true
     };
 
-    private static string ReadThemeDisplayName(string path)
-    {
-        try
-        {
-            using JsonDocument doc = JsonDocument.Parse(File.ReadAllText(path), s_jsoncOptions);
-            if (doc.RootElement.ValueKind == JsonValueKind.Object &&
-                doc.RootElement.TryGetProperty("name", out JsonElement nameEl) &&
-                nameEl.ValueKind == JsonValueKind.String)
-            {
-                string? val = nameEl.GetString();
-                if (!string.IsNullOrWhiteSpace(val))
-                    return val.Trim();
-            }
-        }
-        catch { }
-
-        return Path.GetFileNameWithoutExtension(path);
-    }
-
-    private static bool TryLoadFromFile(string path, string displayName, out VsCodeThemePalette? palette)
+    private static bool TryLoadFromFile(string path, out VsCodeThemePalette? palette)
     {
         palette = null;
         try
         {
             Dictionary<string, string> colors = new(StringComparer.OrdinalIgnoreCase);
             string? themeType = null;
+            string? rootDisplayName = null;
             HashSet<string> visited = new(StringComparer.OrdinalIgnoreCase);
-            MergeThemeFile(path, colors, ref themeType, visited);
+            MergeThemeFile(path, colors, ref themeType, ref rootDisplayName, isRoot: true, visited);
 
             if (colors.Count == 0)
                 return false;
+
+            string displayName = !string.IsNullOrWhiteSpace(rootDisplayName)
+                ? rootDisplayName
+                : Path.GetFileNameWithoutExtension(path);
 
             Color editorBg = TryGetColor(colors, "editor.background") ?? DarkModern.Page;
             bool isDark = themeType?.Equals("light", StringComparison.OrdinalIgnoreCase) == true
@@ -295,7 +283,13 @@ public static class VsCodeThemeLoader
         }
     }
 
-    private static void MergeThemeFile(string path, Dictionary<string, string> colors, ref string? themeType, HashSet<string> visited)
+    private static void MergeThemeFile(
+        string path,
+        Dictionary<string, string> colors,
+        ref string? themeType,
+        ref string? rootDisplayName,
+        bool isRoot,
+        HashSet<string> visited)
     {
         string full = Path.GetFullPath(path);
         if (!visited.Add(full) || !File.Exists(full))
@@ -305,6 +299,15 @@ public static class VsCodeThemeLoader
         if (doc.RootElement.ValueKind != JsonValueKind.Object)
             return;
 
+        if (isRoot &&
+            doc.RootElement.TryGetProperty("name", out JsonElement nameEl) &&
+            nameEl.ValueKind == JsonValueKind.String)
+        {
+            string? val = nameEl.GetString();
+            if (!string.IsNullOrWhiteSpace(val))
+                rootDisplayName = val.Trim();
+        }
+
         if (doc.RootElement.TryGetProperty("include", out JsonElement incEl) && incEl.ValueKind == JsonValueKind.String)
         {
             string? incRel = incEl.GetString();
@@ -312,7 +315,7 @@ public static class VsCodeThemeLoader
             {
                 string? dir = Path.GetDirectoryName(full);
                 if (!string.IsNullOrEmpty(dir))
-                    MergeThemeFile(Path.Combine(dir, incRel), colors, ref themeType, visited);
+                    MergeThemeFile(Path.Combine(dir, incRel), colors, ref themeType, ref rootDisplayName, isRoot: false, visited);
             }
         }
 

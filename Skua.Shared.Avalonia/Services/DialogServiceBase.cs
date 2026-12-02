@@ -113,7 +113,7 @@ public abstract class DialogServiceBase : IDialogService
             InputDialogViewModel input => ShowInputDialog(input, title),
             MessageBoxDialogViewModel messageBox => ShowMessageBoxInternal(messageBox.Message, messageBox.Title, messageBox.YesAndNo),
             CustomDialogViewModel custom => ShowCustomDialog(custom, title),
-            _ => ShowFallbackDialog(viewModel.GetType().Name, title)
+            _ => throw new NotSupportedException($"No dialog handler registered for view model type '{viewModel.GetType().FullName}'.")
         };
     }
 
@@ -195,12 +195,6 @@ public abstract class DialogServiceBase : IDialogService
         return index >= 0;
     }
 
-    private static bool? ShowFallbackDialog(string typeName, string title)
-    {
-        _ = ShowButtonsDialog(title, $"Dialog view: {typeName}", ["OK"]);
-        return true;
-    }
-
     private static bool? ShowMessageBoxInternal(string message, string caption, bool yesAndNo)
     {
         string[] buttons = yesAndNo ? ["No", "Yes"] : ["OK"];
@@ -261,8 +255,6 @@ public abstract class DialogServiceBase : IDialogService
     }
 
     protected static ModalDialogWindow CreateModalDialog(string title, double width = 420) => new(title, width);
-
-    protected static Window CreateBaseDialog(string title) => CreateModalDialog(title);
 
     protected static Control WrapWithShell(string title, Control content) =>
         ShellWindowHelper.CreateShellContent(title, content);

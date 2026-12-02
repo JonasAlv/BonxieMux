@@ -128,19 +128,19 @@ public partial class LoadoutsViewModel : BotControlViewModelBase
     [RelayCommand]
     private async Task EquipLoadoutAsync()
     {
-        if (!EnsureLoggedIn("equip loadouts") || SelectedLoadout is null)
+        if (!EnsureLoggedIn("equip loadouts") || SelectedLoadout is not { } target)
             return;
 
-        List<string> missingItems = await _loadoutService.EquipLoadoutAsync(SelectedLoadout);
+        List<string> missingItems = await _loadoutService.EquipLoadoutAsync(target);
 
         if (missingItems is { Count: > 0 })
         {
             string missingList = string.Join("\n• ", missingItems);
-            _dialogService.ShowMessageBox($"Loadout '{SelectedLoadout.Name}' was partially equipped.\nThe following items were missing or failed to equip:\n• {missingList}", "Equip Incomplete");
+            _dialogService.ShowMessageBox($"Loadout '{target.Name}' was partially equipped.\nThe following items were missing or failed to equip:\n• {missingList}", "Equip Incomplete");
         }
         else
         {
-            _dialogService.ShowMessageBox($"Successfully equipped loadout: {SelectedLoadout.Name}", "Loadout Equipped");
+            _dialogService.ShowMessageBox($"Successfully equipped loadout: {target.Name}", "Loadout Equipped");
         }
     }
 
@@ -219,9 +219,12 @@ public partial class LoadoutsViewModel : BotControlViewModelBase
             return;
         }
 
+        string previousName = SelectedLoadout.Name;
         SelectedLoadout.Name = newName;
         if (!_loadoutService.SaveLoadout(SelectedLoadout))
         {
+            SelectedLoadout.Name = previousName;
+            SelectedLoadoutName = previousName;
             _dialogService.ShowMessageBox("You must be logged in to rename loadouts.", "Rename Failed");
             return;
         }

@@ -65,6 +65,18 @@
                             <Style Selector="ListBoxItem:selected /template/ ContentPresenter#PART_ContentPresenter">
                                 <Setter Property="BorderBrush" Value="{DynamicResource SkuaBorderBrush}" />
                             </Style>
+                            <Style Selector="Ellipse.script-status-dot">
+                                <Setter Property="Fill" Value="{DynamicResource SkuaMutedTextBrush}" />
+                            </Style>
+                            <Style Selector="Ellipse.script-status-dot.downloaded">
+                                <Setter Property="Fill" Value="{DynamicResource SkuaSuccessBrush}" />
+                            </Style>
+                            <Style Selector="Ellipse.script-status-dot.outdated">
+                                <Setter Property="Fill" Value="{DynamicResource SkuaWarningBrush}" />
+                            </Style>
+                            <Style Selector="Ellipse.script-status-dot.local">
+                                <Setter Property="Fill" Value="{DynamicResource SkuaAccentBrush}" />
+                            </Style>
                         </ListBox.Styles>
 
                         <ListBox.ContextMenu>
@@ -77,7 +89,7 @@
                                 <Separator />
                                 <MenuItem Command="{Binding DownloadCommand}"
                                           Header="Download Script"
-                                          IsEnabled="{Binding SelectedItem.Downloaded, Converter={x:Static ObjectConverters.IsNull}, FallbackValue=True}">
+                                          IsEnabled="{Binding CanDownloadSelected}">
                                 </MenuItem>
                                 <MenuItem Command="{Binding DeleteCommand}"
                                           Header="Delete Script"
@@ -93,7 +105,11 @@
                         <ListBox.ItemTemplate>
                             <DataTemplate x:DataType="scriptRepo:ScriptInfoViewModel">
                                 <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="{DynamicResource UiGapLg}">
-                                    <Ellipse Grid.Column="0" Width="8" Height="8" Fill="{Binding StatusColor}" VerticalAlignment="Top" Margin="0,5,0,0"
+                                    <Ellipse Grid.Column="0" Width="8" Height="8" VerticalAlignment="Top" Margin="0,5,0,0"
+                                             Classes="script-status-dot"
+                                             Classes.downloaded="{Binding Downloaded}"
+                                             Classes.outdated="{Binding Outdated}"
+                                             Classes.local="{Binding IsCustom}"
                                              ToolTip.Tip="{Binding StatusText}" />
                                     <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="{DynamicResource UiGap2xs}">
                                         <StackPanel Orientation="Horizontal" Spacing="{DynamicResource UiGapSm}">

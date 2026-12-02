@@ -1,4 +1,3 @@
-using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using CommunityToolkit.Mvvm.Messaging;
@@ -29,6 +28,7 @@ public partial class ScriptRepoViewModel : BotControlViewModelBase
         ISettingsService settingsService,
         IFileDialogService fileDialogService,
         IDialogService dialogService,
+        IDispatcherService dispatcher,
         IScriptManager? scriptManager = null,
         IMessenger? messenger = null)
         : base("Search Scripts", 969, 500)
@@ -37,6 +37,7 @@ public partial class ScriptRepoViewModel : BotControlViewModelBase
         _processService = processService;
         _fileDialogService = fileDialogService;
         _dialogService = dialogService;
+        _dispatcher = dispatcher;
         _scriptManager = scriptManager;
         _messenger = messenger ?? StrongReferenceMessenger.Default;
         _catalogIndex = new ScriptCatalogIndex(settingsService, customScripts);
@@ -44,6 +45,7 @@ public partial class ScriptRepoViewModel : BotControlViewModelBase
     }
 
     private readonly IMessenger _messenger;
+    private readonly IDispatcherService _dispatcher;
     private bool _isLoadingInitial;
     private bool _refreshRunning;
     private bool _refreshDirty;
@@ -66,6 +68,7 @@ public partial class ScriptRepoViewModel : BotControlViewModelBase
 
     protected override void OnActivated()
     {
+        _getScriptsService.PropertyChanged -= GetScriptsService_PropertyChanged;
         _getScriptsService.PropertyChanged += GetScriptsService_PropertyChanged;
         if (!_messenger.IsRegistered<ScriptStartedMessage, int>(this, (int)MessageChannels.ScriptStatus))
             _messenger.Register<ScriptRepoViewModel, ScriptStartedMessage, int>(this, (int)MessageChannels.ScriptStatus, (r, _) => r.OnScriptStarted());
@@ -110,6 +113,16 @@ public partial class ScriptRepoViewModel : BotControlViewModelBase
     {
         _getScriptsService.PropertyChanged -= GetScriptsService_PropertyChanged;
         _messenger.Unregister<ScriptStartedMessage, int>(this, (int)MessageChannels.ScriptStatus);
+
+        CancellationTokenSource? searchCts = Interlocked.Exchange(ref _searchCts, null);
+        try { searchCts?.Cancel(); } catch { }
+        try { searchCts?.Dispose(); } catch { }
+
+        CancellationTokenSource? datesCts = Interlocked.Exchange(ref _updateDatesCts, null);
+        try { datesCts?.Cancel(); } catch { }
+        try { datesCts?.Dispose(); } catch { }
+
+        base.OnDeactivated();
     }
 
     private void GetScriptsService_PropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
@@ -138,7 +151,10 @@ public partial class ScriptRepoViewModel : BotControlViewModelBase
     private RangedObservableCollection<ScriptInfoViewModel> _filteredScripts = new();
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanDownloadSelected))]
     private ScriptInfoViewModel? _selectedItem;
+
+    public bool CanDownloadSelected => SelectedItem is { Downloaded: false };
 
     [ObservableProperty]
     private int _downloadedQuantity;
@@ -255,7 +271,7 @@ public partial class ScriptRepoViewModel : BotControlViewModelBase
                 List<ScriptInfoViewModel> matches = ScriptCatalogIndex.FilterMatches(snapshot, value, scope);
                 if (token.IsCancellationRequested) return;
 
-                await global::Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
+                _dispatcher.Invoke(() =>
                 {
                     if (!token.IsCancellationRequested)
                     {
@@ -336,7 +352,8 @@ public partial class ScriptRepoViewModel : BotControlViewModelBase
         if (!string.IsNullOrEmpty(folder))
         {
             _catalogIndex.SetCustomFolder(folder);
-            FilterBy = "Local";
+            _filterBy = "Local";
+            OnPropertyChanged(nameof(FilterBy));
             await RefreshScriptsList();
         }
     }
@@ -355,7 +372,8 @@ public partial class ScriptRepoViewModel : BotControlViewModelBase
         if (!string.IsNullOrEmpty(path))
         {
             _catalogIndex.AddCustomScriptFile(path);
-            FilterBy = "Local";
+            _filterBy = "Local";
+            OnPropertyChanged(nameof(FilterBy));
             await RefreshScriptsList();
 
             _messenger.Send<LoadScriptMessage, int>(new(path), (int)MessageChannels.ScriptStatus);
@@ -520,10 +538,10 @@ public partial class ScriptRepoViewModel : BotControlViewModelBase
     public void ProgressHandler(string message)
     {
         int id = Interlocked.Increment(ref _messageId);
-        Dispatcher.UIThread.Post(() => ProgressReportMessage = message);
+        _dispatcher.Invoke(() => ProgressReportMessage = message);
         _ = Task.Delay(3000).ContinueWith(_ =>
         {
-            Dispatcher.UIThread.Post(() =>
+            _dispatcher.Invoke(() =>
             {
                 if (Volatile.Read(ref _messageId) == id && ProgressReportMessage == message)
                     ProgressReportMessage = string.Empty;
@@ -739,8 +757,10 @@ public partial class ScriptRepoViewModel : BotControlViewModelBase
         else
             ProgressReportMessage = string.Empty;
 
-        Volatile.Write(ref _busyOperations, 0);
-        IsBusy = false;
+        // Running commands decrement _busyOperations in their own finally blocks;
+        // only clear IsBusy here when nothing is unwinding.
+        if (!wasRunning && Volatile.Read(ref _busyOperations) <= 0)
+            IsBusy = false;
     }
 
     private List<ScriptInfoViewModel> FindMatches(string? text, string scope)

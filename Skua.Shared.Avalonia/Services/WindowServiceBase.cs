@@ -4,9 +4,7 @@ using Avalonia.Controls.Primitives;
 using Avalonia.Layout;
 using Avalonia.Styling;
 using CommunityToolkit.Mvvm.ComponentModel;
-using CommunityToolkit.Mvvm.DependencyInjection;
 using Skua.Core.Interfaces;
-using Skua.Shared.Avalonia.Theming;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -19,9 +17,9 @@ public class WindowServiceBase : IWindowService
     protected readonly Dictionary<string, Window> _managedWindows = new(StringComparer.OrdinalIgnoreCase);
     protected readonly Dictionary<string, Func<IManagedWindow>> _managedWindowFactories = new(StringComparer.OrdinalIgnoreCase);
 
-    public WindowServiceBase(IServiceProvider? serviceProvider = null)
+    public WindowServiceBase(IServiceProvider serviceProvider)
     {
-        _serviceProvider = serviceProvider ?? Ioc.Default;
+        _serviceProvider = serviceProvider ?? throw new ArgumentNullException(nameof(serviceProvider));
     }
 
     protected T ResolveService<T>() where T : class =>
@@ -115,6 +113,9 @@ public class WindowServiceBase : IWindowService
     protected static Window CreateHostWindow(object viewModel, string title, double width, double height)
     {
         bool hasTemplate = Application.Current?.DataTemplates.Any(t => t.Match(viewModel)) == true;
+        if (!hasTemplate)
+            throw new InvalidOperationException($"No DataTemplate registered for view model type '{viewModel.GetType().FullName}'.");
+
         SizeToContent sizeToContent = (width <= 0, height <= 0) switch
         {
             (true, true) => SizeToContent.WidthAndHeight,
@@ -136,14 +137,12 @@ public class WindowServiceBase : IWindowService
             DataContext = viewModel,
             Content = ShellWindowHelper.CreateShellContent(
                 title,
-                hasTemplate
-                    ? new ContentControl
-                    {
-                        Content = viewModel,
-                        HorizontalContentAlignment = HorizontalAlignment.Stretch,
-                        VerticalContentAlignment = VerticalAlignment.Stretch
-                    }
-                    : CreateFallbackContent(title))
+                new ContentControl
+                {
+                    Content = viewModel,
+                    HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                    VerticalContentAlignment = VerticalAlignment.Stretch
+                })
         };
         ShellWindowHelper.ConfigureFramelessWindow(window);
 
@@ -173,21 +172,5 @@ public class WindowServiceBase : IWindowService
         window.Styles.Add(popupStyle);
 
         return window;
-    }
-
-    private static Control CreateFallbackContent(string title)
-    {
-        TextBlock tb = new()
-        {
-            Text = title,
-            VerticalAlignment = VerticalAlignment.Top,
-            HorizontalAlignment = HorizontalAlignment.Left
-        };
-        UiTokens.Bind(tb, TextBlock.FontSizeProperty, UiTokens.UiFontHeading);
-        return new Border
-        {
-            Padding = UiTokens.GetThickness(UiTokens.UiPaddingLg, new Thickness(12)),
-            Child = tb
-        };
     }
 }

@@ -8,7 +8,7 @@
                        FontSize="{DynamicResource UiFontMicro}"
                        FontWeight="Bold"
                        Foreground="{DynamicResource SkuaMutedTextBrush}"
-                       IsVisible="{Binding HasCategory, RelativeSource={RelativeSource AncestorType=local:SectionHeader}}" />
+                       IsVisible="{Binding Category, RelativeSource={RelativeSource AncestorType=local:SectionHeader}, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
             <TextBlock Text="{Binding Title, RelativeSource={RelativeSource AncestorType=local:SectionHeader}}"
                        FontSize="{DynamicResource UiFontHeading}"
                        FontWeight="Bold"
@@ -17,7 +17,7 @@
                        FontSize="{DynamicResource UiFontBody}"
                        Foreground="{DynamicResource SkuaMutedTextBrush}"
                        TextWrapping="Wrap"
-                       IsVisible="{Binding HasDescription, RelativeSource={RelativeSource AncestorType=local:SectionHeader}}" />
+                       IsVisible="{Binding Description, RelativeSource={RelativeSource AncestorType=local:SectionHeader}, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
         </StackPanel>
         <ContentPresenter Grid.Column="1"
                           VerticalAlignment="Center"

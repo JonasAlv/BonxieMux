@@ -64,9 +64,6 @@ public partial class EmptyStateView : UserControl
         set => SetValue(IsLoadingProperty, value);
     }
 
-    public bool HasDescription => !string.IsNullOrWhiteSpace(Description);
-    public bool HasAction => !string.IsNullOrWhiteSpace(ActionText);
-
     public EmptyStateView()
     {
         InitializeComponent();

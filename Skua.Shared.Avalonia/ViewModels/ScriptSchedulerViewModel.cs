@@ -1,4 +1,3 @@
-using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using CommunityToolkit.Mvvm.Messaging;
@@ -17,53 +16,77 @@ using System.Threading.Tasks;
 
 namespace Skua.Shared.Avalonia.ViewModels;
 
-public partial class ScriptSchedulerViewModel : BotControlViewModelBase, IScriptQueueObserver
+public partial class ScriptSchedulerViewModel : BotControlViewModelBase, IScriptQueueObserver, IDisposable
 {
     private readonly IScriptManager _manager;
     private readonly IFileDialogService _fileDialog;
     private readonly IWindowService _windowService;
     private readonly IDialogService _dialogService;
+    private readonly IDispatcherService _dispatcher;
+    private readonly IMessenger _messenger;
     private readonly ScriptQueueRunner _runner;
     private CancellationTokenSource? _queueCts;
+    private bool _disposed;
 
     public ScriptSchedulerViewModel(
         IScriptManager manager,
         IFileDialogService fileDialog,
         IWindowService windowService,
         IDialogService dialogService,
-        IScriptPlayer? player = null)
+        IDispatcherService dispatcher,
+        IScriptPlayer? player = null,
+        IMessenger? messenger = null)
         : base("Scheduler")
     {
         _manager = manager;
         _fileDialog = fileDialog;
         _windowService = windowService;
         _dialogService = dialogService;
+        _dispatcher = dispatcher;
+        _messenger = messenger ?? StrongReferenceMessenger.Default;
         _runner = new ScriptQueueRunner(manager, player);
         _scriptQueue.CollectionChanged += ScriptQueue_CollectionChanged;
 
-        StrongReferenceMessenger.Default.Register<ScriptSchedulerViewModel, ScriptStoppedMessage, int>(
+        _messenger.Register<ScriptSchedulerViewModel, ScriptStoppedMessage, int>(
             this, (int)MessageChannels.ScriptStatus, (r, _) => r._runner.NotifyScriptStopped());
-        StrongReferenceMessenger.Default.Register<ScriptSchedulerViewModel, QueueScriptMessage, int>(
+        _messenger.Register<ScriptSchedulerViewModel, QueueScriptMessage, int>(
             this, (int)MessageChannels.ScriptStatus, (r, m) => r.OnQueueScript(m));
+    }
+
+    public void Dispose()
+    {
+        if (_disposed)
+            return;
+        _disposed = true;
+
+        _messenger.UnregisterAll(this);
+        _scriptQueue.CollectionChanged -= ScriptQueue_CollectionChanged;
+        try { _queueCts?.Cancel(); } catch { }
     }
 
     private void OnQueueScript(QueueScriptMessage message)
     {
-        if (IsRunningQueue)
+        _dispatcher.Invoke(() =>
         {
-            _dialogService.ShowMessageBox("Cannot add scripts while the playlist is running.", "Scheduler Running");
-            return;
-        }
+            if (_disposed)
+                return;
 
-        if (!string.IsNullOrEmpty(message.Path))
-        {
-            ScriptItemViewModel item = new(message.Path);
-            int count = ScriptQueue.Count(x => x.Path == message.Path);
-            if (count > 0)
-                item.Name = $"{Path.GetFileNameWithoutExtension(message.Path)} ({count + 1}){Path.GetExtension(message.Path)}";
+            if (IsRunningQueue)
+            {
+                _dialogService.ShowMessageBox("Cannot add scripts while the playlist is running.", "Scheduler Running");
+                return;
+            }
 
-            ScriptQueue.Add(item);
-        }
+            if (!string.IsNullOrEmpty(message.Path))
+            {
+                ScriptItemViewModel item = new(message.Path);
+                int count = ScriptQueue.Count(x => x.Path == message.Path);
+                if (count > 0)
+                    item.Name = $"{Path.GetFileNameWithoutExtension(message.Path)} ({count + 1}){Path.GetExtension(message.Path)}";
+
+                ScriptQueue.Add(item);
+            }
+        });
     }
 
     [ObservableProperty]
@@ -243,9 +266,9 @@ public partial class ScriptSchedulerViewModel : BotControlViewModelBase, IScript
         foreach (ScriptItemViewModel item in ScriptQueue)
             item.Status = "Queued";
 
-        _queueCts?.Dispose();
         CancellationTokenSource runCts = new();
-        _queueCts = runCts;
+        CancellationTokenSource? previous = Interlocked.Exchange(ref _queueCts, runCts);
+        try { previous?.Cancel(); } catch { }
         List<(string Path, string Name, string Storage)> snapshot = ScriptQueue
             .Select(x => (x.Path, x.Name, x.Storage))
             .ToList();
@@ -268,7 +291,7 @@ public partial class ScriptSchedulerViewModel : BotControlViewModelBase, IScript
         }
         finally
         {
-            Dispatcher.UIThread.Post(() =>
+            _dispatcher.Invoke(() =>
             {
                 if (ReferenceEquals(_queueCts, runCts))
                 {
@@ -285,13 +308,13 @@ public partial class ScriptSchedulerViewModel : BotControlViewModelBase, IScript
     private async Task StopQueue()
     {
         ArmySchedulerStopMessage msg = new();
-        StrongReferenceMessenger.Default.Send(msg);
+        _messenger.Send(msg);
         if (msg.Handled)
             return;
 
         IsRunningQueue = false;
         QueueStartedTime = string.Empty;
-        _queueCts?.Cancel();
+        try { _queueCts?.Cancel(); } catch { }
         if (CurrentIndex < ScriptQueue.Count)
         {
             ScriptQueue[CurrentIndex].Status = "Stopped";
@@ -305,11 +328,6 @@ public partial class ScriptSchedulerViewModel : BotControlViewModelBase, IScript
         catch (Exception ex)
         {
             Trace.WriteLine($"Failed to stop the current scheduler script: {ex}");
-        }
-        finally
-        {
-            _queueCts?.Dispose();
-            _queueCts = null;
         }
     }
 
@@ -371,10 +389,10 @@ public partial class ScriptSchedulerViewModel : BotControlViewModelBase, IScript
     }
 
     void IScriptQueueObserver.OnIndexChanged(int index)
-        => Dispatcher.UIThread.Post(() => CurrentIndex = index);
+        => _dispatcher.Invoke(() => CurrentIndex = index);
 
     void IScriptQueueObserver.OnItemStatus(int index, string status, string? duration)
-        => Dispatcher.UIThread.Post(() =>
+        => _dispatcher.Invoke(() =>
         {
             if (index < 0 || index >= ScriptQueue.Count)
                 return;

@@ -45,7 +45,7 @@ public sealed class ScriptQueueRunner
     {
         _manager.OverrideStorage = null;
         _stopwatch.Stop();
-        _scriptStoppedTcs?.TrySetResult(true);
+        Interlocked.Exchange(ref _scriptStoppedTcs, null)?.TrySetResult(true);
     }
 
     public async Task RunAsync(
@@ -103,56 +103,59 @@ public sealed class ScriptQueueRunner
             _stopwatch.Restart();
 
             TaskCompletionSource<bool> stoppedTcs = new(TaskCreationOptions.RunContinuationsAsynchronously);
-            _scriptStoppedTcs = stoppedTcs;
+            Volatile.Write(ref _scriptStoppedTcs, stoppedTcs);
 
             try
             {
-                _manager.OverrideStorage = storage;
-                _manager.SetLoadedScript(path);
-                _manager.SilentConfig = true;
-                Exception? startEx;
-                try { startEx = await _manager.StartScript(); }
-                finally { _manager.SilentConfig = false; }
-
-                if (startEx is not null)
+                try
                 {
-                    _manager.OverrideStorage = null;
-                    _scriptStoppedTcs = null;
-                    observer.OnItemStatus(index, "Failed", FormattedDuration);
-                    Exception actual = startEx is TargetInvocationException && startEx.InnerException is not null
-                        ? startEx.InnerException
-                        : startEx;
-                    Trace.WriteLine($"Scheduler script failed to start: {actual.Message}");
+                    _manager.OverrideStorage = storage;
+                    _manager.SetLoadedScript(path);
+                    _manager.SilentConfig = true;
+                    Exception? startEx;
+                    try { startEx = await _manager.StartScript(); }
+                    finally { _manager.SilentConfig = false; }
+
+                    if (startEx is not null)
+                    {
+                        observer.OnItemStatus(index, "Failed", FormattedDuration);
+                        Exception actual = startEx is TargetInvocationException && startEx.InnerException is not null
+                            ? startEx.InnerException
+                            : startEx;
+                        Trace.WriteLine($"Scheduler script failed to start: {actual.Message}");
+                        index++;
+                        if (index < items.Count)
+                            await Task.Delay(3000, ct);
+                        continue;
+                    }
+                }
+                catch (OperationCanceledException)
+                {
+                    throw;
+                }
+                catch (Exception ex)
+                {
+                    observer.OnItemStatus(index, "Crashed", FormattedDuration);
+                    Exception actual = ex is TargetInvocationException && ex.InnerException is not null
+                        ? ex.InnerException
+                        : ex;
+                    Trace.WriteLine($"Scheduler script crash: {actual.Message}");
                     index++;
                     if (index < items.Count)
                         await Task.Delay(3000, ct);
                     continue;
                 }
-            }
-            catch (OperationCanceledException)
-            {
-                throw;
-            }
-            catch (Exception ex)
-            {
-                _manager.OverrideStorage = null;
-                _scriptStoppedTcs = null;
-                observer.OnItemStatus(index, "Crashed", FormattedDuration);
-                Exception actual = ex is TargetInvocationException && ex.InnerException is not null
-                    ? ex.InnerException
-                    : ex;
-                Trace.WriteLine($"Scheduler script crash: {actual.Message}");
-                index++;
-                if (index < items.Count)
-                    await Task.Delay(3000, ct);
-                continue;
-            }
 
-            using (ct.Register(() => stoppedTcs.TrySetCanceled(ct)))
-            {
-                await stoppedTcs.Task;
+                using (ct.Register(() => stoppedTcs.TrySetCanceled(ct)))
+                {
+                    await stoppedTcs.Task;
+                }
             }
-            _scriptStoppedTcs = null;
+            finally
+            {
+                Interlocked.CompareExchange(ref _scriptStoppedTcs, null, stoppedTcs);
+                _manager.OverrideStorage = null;
+            }
 
             index = AdvanceAfterStop(index, observer);
             if (index < items.Count)
@@ -163,11 +166,17 @@ public sealed class ScriptQueueRunner
     private async Task<bool> WaitForScriptStopAsync(CancellationToken ct)
     {
         TaskCompletionSource<bool> tcs = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        _scriptStoppedTcs = tcs;
-        using CancellationTokenRegistration reg = ct.Register(() => tcs.TrySetCanceled(ct));
-        await tcs.Task;
-        _scriptStoppedTcs = null;
-        return true;
+        Volatile.Write(ref _scriptStoppedTcs, tcs);
+        try
+        {
+            using CancellationTokenRegistration reg = ct.Register(() => tcs.TrySetCanceled(ct));
+            await tcs.Task;
+            return true;
+        }
+        finally
+        {
+            Interlocked.CompareExchange(ref _scriptStoppedTcs, null, tcs);
+        }
     }
 
     private int AdvanceAfterStop(int index, IScriptQueueObserver observer)

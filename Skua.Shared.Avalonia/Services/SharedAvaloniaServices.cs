@@ -1,6 +1,8 @@
 using Microsoft.Extensions.DependencyInjection;
 using Skua.Core.Interfaces;
 using Skua.Core.Models;
+using Skua.Core.Services;
+using Skua.Shared.Avalonia.Services.Theming;
 
 namespace Skua.Shared.Avalonia.Services;
 
@@ -12,10 +14,11 @@ public static class SharedAvaloniaServices
 {
     public static IServiceCollection AddSharedAvaloniaServices(this IServiceCollection services, AppRole role)
     {
-        services.AddSingleton<ISettingsService>(_ => new SettingsService(role));
+        services.AddSingleton<ISettingsService>(_ => new UnifiedSettingsService(role));
         services.AddSingleton<IDispatcherService, DispatcherService>();
         services.AddSingleton<IFileDialogService, FileDialogService>();
         services.AddSingleton<IClipboardService, ClipboardService>();
+        services.AddSingleton<IThemePackageStore, ThemePackageStore>();
         services.AddSingleton<IThemeService>(s => new AvaloniaThemeService(s.GetRequiredService<ISettingsService>(), role));
         return services;
     }

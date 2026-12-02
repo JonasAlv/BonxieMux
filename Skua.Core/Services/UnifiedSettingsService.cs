@@ -1,3 +1,4 @@
+using Skua.Core.Interfaces;
 using Skua.Core.Models;
 using System.Collections.Specialized;
 using System.Diagnostics;
@@ -8,7 +9,7 @@ using System.Threading;
 
 namespace Skua.Core.Services;
 
-public class UnifiedSettingsService : IDisposable
+public class UnifiedSettingsService : ISettingsService, IDisposable
 {
     private readonly object _lock = new();
     private SettingsRoot _root = SettingsRoot.CreateDefaults();
@@ -27,6 +28,11 @@ public class UnifiedSettingsService : IDisposable
         ClientFileSources.RestrictDirectoryPermissions(ClientFileSources.SkuaDIR);
         Directory.CreateDirectory(ClientFileSources.ManagerDIR);
         ClientFileSources.RestrictDirectoryPermissions(ClientFileSources.ManagerDIR);
+    }
+
+    public UnifiedSettingsService(AppRole role) : this()
+    {
+        Initialize(role);
     }
 
     private bool AcquireSettingsLock()

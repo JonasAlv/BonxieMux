@@ -139,7 +139,7 @@
       <views:CBOOtherOptionsView />
     </DataTemplate>
     <DataTemplate DataType="viewModels:ApplicationThemesViewModel">
-      <views:ApplicationThemesView />
+      <sharedViews:ApplicationThemesSharedView />
     </DataTemplate>
     <DataTemplate DataType="hotKeys:HotKeysViewModel">
       <views:HotKeysView />

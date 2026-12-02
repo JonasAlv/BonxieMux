@@ -98,7 +98,10 @@ public sealed class ThemeStateCoordinator
                 PrimaryForegroundColor = ResolveAccentColor(state.TextOnAccentColor);
         }
 
-        ActiveThemeName = IsDarkTheme ? PreferredDarkTheme : PreferredLightTheme;
+        bool hasExplicitActiveTheme = !string.IsNullOrWhiteSpace(state?.ActiveThemeName);
+        if (!hasExplicitActiveTheme)
+            ActiveThemeName = IsDarkTheme ? PreferredDarkTheme : PreferredLightTheme;
+
         ActivePalette = VsCodeThemeLoader.LoadByName(ActiveThemeName);
     }
 

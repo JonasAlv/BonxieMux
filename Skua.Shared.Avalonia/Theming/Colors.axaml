@@ -35,8 +35,6 @@
     <SolidColorBrush x:Key="SkuaSuccessTintBorderBrush" Color="#5934D399" />
     <SolidColorBrush x:Key="SkuaWarningTintBrush" Color="#1FFBBF24" />
     <SolidColorBrush x:Key="SkuaWarningTintBorderBrush" Color="#59FBBF24" />
-    <SolidColorBrush x:Key="SkuaWindowBorderBrush" Color="#454545" />
-    <Thickness x:Key="SkuaWindowBorderThickness">1</Thickness>
     <SolidColorBrush x:Key="SkuaOverlayBackdropBrush" Color="#A6000000" />
 
     <ResourceDictionary.ThemeDictionaries>
