@@ -105,11 +105,13 @@ public class GameHost : Control, ICustomHitTest
             _activeInstance = null;
         _flash = null;
 
-        // Stop the native Wayland host before freeing the viewport's GCHandle callback.
-        _wayland?.Dispose();
-        _wayland = null;
+        // Detach the viewport callback and retire the Skia renderer (waiting on _hostLock)
+        // BEFORE stopping/freeing the native Wayland host handle, so neither the render
+        // thread nor DetachCallback can dereference a freed BonxieWlHost.
         _glViewport?.DisposeRenderer();
         _glViewport = null;
+        _wayland?.Dispose();
+        _wayland = null;
     }
 
     private void DispatchInput(object payload)
