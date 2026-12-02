@@ -7,8 +7,10 @@ import flash.display.Stage;
 import flash.display.StageAlign;
 import flash.display.StageScaleMode;
 import flash.events.Event;
+import flash.events.IOErrorEvent;
 import flash.events.KeyboardEvent;
 import flash.events.MouseEvent;
+import flash.events.SecurityErrorEvent;
 import flash.events.TimerEvent;
 import flash.net.URLLoader;
 import flash.net.URLRequest;
@@ -41,6 +43,9 @@ public class Main extends MovieClip {
     private var urlLoader:URLLoader;
     private var vars:Object;
     private var loader:Loader;
+    private var _versionRetries:int = 0;
+    private var _gameSwfRetries:int = 0;
+    private static const MAX_LOAD_RETRIES:int = 5;
     private var sTitle:String = '<font color="#FDAF2D">AURAS!!!</font>';
     private var stg:Stage;
     private var gameDomain:ApplicationDomain;
@@ -72,26 +77,68 @@ public class Main extends MovieClip {
 
     private function onAddedToStage():void {
         Security.allowDomain('*');
+        this._versionRetries = 0;
+        this.loadVersion();
+    }
+
+    private function loadVersion():void {
         this.urlLoader = new URLLoader();
         this.urlLoader.addEventListener(Event.COMPLETE, this.onDataComplete);
+        this.urlLoader.addEventListener(IOErrorEvent.IO_ERROR, this.onVersionLoadError);
+        this.urlLoader.addEventListener(SecurityErrorEvent.SECURITY_ERROR, this.onVersionLoadError);
         this.urlLoader.load(new URLRequest(this.versionUrl));
+    }
+
+    private function onVersionLoadError(event:Event):void {
+        this.urlLoader.removeEventListener(Event.COMPLETE, this.onDataComplete);
+        this.urlLoader.removeEventListener(IOErrorEvent.IO_ERROR, this.onVersionLoadError);
+        this.urlLoader.removeEventListener(SecurityErrorEvent.SECURITY_ERROR, this.onVersionLoadError);
+        if (this._versionRetries++ < MAX_LOAD_RETRIES) {
+            var retryTimer:Timer = new Timer(1500, 1);
+            retryTimer.addEventListener(TimerEvent.TIMER_COMPLETE, function(e:TimerEvent):void {
+                retryTimer.removeEventListener(TimerEvent.TIMER_COMPLETE, arguments.callee);
+                loadVersion();
+            });
+            retryTimer.start();
+        }
     }
 
     private function onDataComplete(event:Event):void {
         this.urlLoader.removeEventListener(Event.COMPLETE, this.onDataComplete);
+        this.urlLoader.removeEventListener(IOErrorEvent.IO_ERROR, this.onVersionLoadError);
+        this.urlLoader.removeEventListener(SecurityErrorEvent.SECURITY_ERROR, this.onVersionLoadError);
         this.vars = JSON.parse(event.target.data);
         this.sFile = ((this.vars.sFile + '?ver=') + Math.random());
-        this.loadGame()
+        this._gameSwfRetries = 0;
+        this.loadGame();
     }
 
     private function loadGame():void {
         this.loader = new Loader();
         this.loader.contentLoaderInfo.addEventListener(Event.COMPLETE, this.onComplete);
+        this.loader.contentLoaderInfo.addEventListener(IOErrorEvent.IO_ERROR, this.onGameSwfLoadError);
+        this.loader.contentLoaderInfo.addEventListener(SecurityErrorEvent.SECURITY_ERROR, this.onGameSwfLoadError);
         this.loader.load(new URLRequest(this.sURL + 'gamefiles/' + this.sFile));
+    }
+
+    private function onGameSwfLoadError(event:Event):void {
+        this.loader.contentLoaderInfo.removeEventListener(Event.COMPLETE, this.onComplete);
+        this.loader.contentLoaderInfo.removeEventListener(IOErrorEvent.IO_ERROR, this.onGameSwfLoadError);
+        this.loader.contentLoaderInfo.removeEventListener(SecurityErrorEvent.SECURITY_ERROR, this.onGameSwfLoadError);
+        if (this._gameSwfRetries++ < MAX_LOAD_RETRIES) {
+            var retryTimer:Timer = new Timer(1500, 1);
+            retryTimer.addEventListener(TimerEvent.TIMER_COMPLETE, function(e:TimerEvent):void {
+                retryTimer.removeEventListener(TimerEvent.TIMER_COMPLETE, arguments.callee);
+                loadGame();
+            });
+            retryTimer.start();
+        }
     }
 
     private function onComplete(event:Event):void {
         this.loader.contentLoaderInfo.removeEventListener(Event.COMPLETE, this.onComplete);
+        this.loader.contentLoaderInfo.removeEventListener(IOErrorEvent.IO_ERROR, this.onGameSwfLoadError);
+        this.loader.contentLoaderInfo.removeEventListener(SecurityErrorEvent.SECURITY_ERROR, this.onGameSwfLoadError);
 
         this.stopPacketCapture();
         if (this.game) {
