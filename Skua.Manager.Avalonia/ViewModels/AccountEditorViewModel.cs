@@ -1,8 +1,9 @@
 using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
 using Skua.Core.Interfaces.ViewModels;
-using System;
+using Skua.Manager.Avalonia.Services.Accounts;
+using Skua.Shared.Avalonia.Controls.Icons;
 using System.Collections.Generic;
-using System.Linq;
 
 namespace Skua.Manager.Avalonia.ViewModels;
 
@@ -35,12 +36,15 @@ public partial class AccountEditorViewModel : ObservableObject
     private string _tags = string.Empty;
 
     [ObservableProperty]
-    private bool _showPassword = false;
+    [NotifyPropertyChangedFor(nameof(PasswordChar))]
+    [NotifyPropertyChangedFor(nameof(PasswordToggleIcon))]
+    private bool _showPassword;
 
-    public List<string> ParsedTags => (Tags ?? string.Empty)
-        .Split(',')
-        .Select(t => t.Trim())
-        .Where(t => !string.IsNullOrWhiteSpace(t))
-        .Distinct(StringComparer.OrdinalIgnoreCase)
-        .ToList();
+    public char PasswordChar => ShowPassword ? '\0' : '*';
+    public CodiconKind PasswordToggleIcon => ShowPassword ? CodiconKind.EyeClosed : CodiconKind.Eye;
+
+    [RelayCommand]
+    private void ToggleShowPassword() => ShowPassword = !ShowPassword;
+
+    public List<string> ParsedTags => AccountStore.ParseTags(Tags);
 }

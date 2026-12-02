@@ -4,6 +4,7 @@
              xmlns:conv="clr-namespace:Skua.Manager.Avalonia.Converters"
              xmlns:sharedConv="clr-namespace:Skua.Shared.Avalonia.Converters;assembly=Skua.Shared.Avalonia"
              xmlns:uc="clr-namespace:Skua.Manager.Avalonia.UserControls"
+             xmlns:dialogs="clr-namespace:Skua.Manager.Avalonia.UserControls.Dialogs"
              xmlns:sharedVms="clr-namespace:Skua.Shared.Avalonia.ViewModels;assembly=Skua.Shared.Avalonia"
              xmlns:sharedViews="clr-namespace:Skua.Shared.Avalonia.Views;assembly=Skua.Shared.Avalonia"
              xmlns:scriptRepo="clr-namespace:Skua.Shared.Avalonia.ViewModels.ScriptRepo;assembly=Skua.Shared.Avalonia"
@@ -19,6 +20,11 @@
             <conv:AccountGridItemWidthConverter x:Key="AccountGridItemWidthConverter" />
             <sharedConv:IntGreaterThanZeroConverter x:Key="IntGreaterThanZeroConverter" />
             <conv:ServerMembershipTextConverter x:Key="ServerMembershipTextConverter" />
+            <conv:JobStatusBrushConverter x:Key="JobStatusBrushConverter" />
+            <conv:ExecutionStatusBrushConverter x:Key="ExecutionStatusBrushConverter" />
+            <conv:LogCategoryBrushConverter x:Key="LogCategoryBrushConverter" />
+            <conv:LogCategoryFontWeightConverter x:Key="LogCategoryFontWeightConverter" />
+            <conv:StatusToneBrushConverter x:Key="StatusToneBrushConverter" />
         </ResourceDictionary>
     </Application.Resources>
     <Application.Styles>
@@ -59,6 +65,12 @@
         </DataTemplate>
         <DataTemplate DataType="managerVms:JobEditorDialogViewModel">
             <uc:JobEditorDialog />
+        </DataTemplate>
+        <DataTemplate DataType="managerVms:AccountEditorViewModel">
+            <dialogs:AccountEditorDialogView />
+        </DataTemplate>
+        <DataTemplate DataType="managerVms:ListSelectionDialogViewModel">
+            <dialogs:ListSelectionDialogView />
         </DataTemplate>
         <DataTemplate DataType="managerVms:LauncherViewModel">
             <uc:LauncherUserControl />

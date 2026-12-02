@@ -1,6 +1,5 @@
 using Avalonia.Controls;
 using Avalonia.Input;
-using Avalonia.Interactivity;
 
 namespace Skua.Manager.Avalonia.UserControls;
 
@@ -19,7 +18,4 @@ public partial class AccountGridTile : UserControl
         if (AccountItemInteractionHelper.TryToggleSelection(sender, e.Source, border))
             e.Handled = true;
     }
-
-    private async void CopyUsername_Click(object? sender, RoutedEventArgs e)
-        => await AccountItemInteractionHelper.CopyUsernameAsync(this, DataContext);
 }

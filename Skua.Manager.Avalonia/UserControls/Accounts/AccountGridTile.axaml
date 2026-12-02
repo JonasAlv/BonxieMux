@@ -24,7 +24,7 @@
                 <MenuItem Header="Edit Tags" Command="{Binding AddTagsCommand}" />
                 <MenuItem Header="Edit Account" Command="{Binding EditCommand}" />
                 <Separator />
-                <MenuItem Header="Copy Username" Click="CopyUsername_Click" />
+                <MenuItem Header="Copy Username" Command="{Binding CopyUsernameCommand}" />
                 <Separator />
                 <MenuItem Header="Remove" Command="{Binding RemoveCommand}" />
             </ContextMenu>

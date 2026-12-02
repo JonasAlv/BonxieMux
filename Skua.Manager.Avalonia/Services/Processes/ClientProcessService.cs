@@ -8,6 +8,8 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
+using System.Threading;
 using System.Threading.Tasks;
 using Timer = System.Timers.Timer;
 
@@ -20,6 +22,11 @@ namespace Skua.Manager.Avalonia.Services.Processes;
 /// </summary>
 public sealed class ClientProcessService : IClientProcessService
 {
+    private static readonly TimeSpan CloseTimeout = TimeSpan.FromSeconds(5);
+    private const int SigTerm = 15;
+
+    [DllImport("libc", SetLastError = true)]
+    private static extern int kill(int pid, int sig);
     private readonly ISettingsService _settingsService;
     private readonly Lazy<string> _executablePath;
     private readonly object _lock = new();
@@ -173,7 +180,7 @@ public sealed class ClientProcessService : IClientProcessService
     {
         try
         {
-            await ProcessCloser.CloseAsync(procInfo.Process, ProcessCloser.DefaultTimeout);
+            await CloseProcessAsync(procInfo.Process, CloseTimeout).ConfigureAwait(false);
             UntrackProcess(procInfo);
         }
         catch (Exception ex)
@@ -190,13 +197,13 @@ public sealed class ClientProcessService : IClientProcessService
 
         if (tracked is not null)
         {
-            await StopAsync(tracked);
+            await StopAsync(tracked).ConfigureAwait(false);
             return;
         }
 
         try
         {
-            await ProcessCloser.CloseAsync(process, ProcessCloser.DefaultTimeout);
+            await CloseProcessAsync(process, CloseTimeout).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
@@ -207,23 +214,54 @@ public sealed class ClientProcessService : IClientProcessService
     public async Task StopAllAsync()
     {
         IReadOnlyList<ProcessInfo> snapshot = GetTrackedProcesses();
-        await Task.WhenAll(snapshot.Select(StopAsync));
+        await Task.WhenAll(snapshot.Select(StopAsync)).ConfigureAwait(false);
     }
 
     public async Task TerminateAccountProcessesAsync(string username)
     {
         IReadOnlyList<Process> busyProcs = FindProcessesForAccount(username);
-        foreach (Process proc in busyProcs)
+        if (busyProcs.Count == 0)
+            return;
+
+        await Task.WhenAll(busyProcs.Select(StopAsync)).ConfigureAwait(false);
+    }
+
+    private static bool RequestClose(Process process)
+    {
+        try
         {
+            return kill(process.Id, SigTerm) == 0;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static async Task CloseProcessAsync(Process process, TimeSpan timeout)
+    {
+        if (process.HasExited)
+            return;
+
+        if (RequestClose(process))
+        {
+            using CancellationTokenSource cts = new(timeout);
             try
             {
-                if (!ProcessCloser.RequestClose(proc))
-                    proc.Kill(true);
+                await process.WaitForExitAsync(cts.Token).ConfigureAwait(false);
+                return;
             }
-            catch { }
+            catch (OperationCanceledException)
+            {
+                Trace.WriteLine($"Process {process.Id} did not close within {timeout.TotalSeconds:0.#}s, killing it.");
+            }
         }
 
-        await Task.CompletedTask;
+        if (!process.HasExited)
+        {
+            process.Kill(entireProcessTree: true);
+            await process.WaitForExitAsync().ConfigureAwait(false);
+        }
     }
 
     private void TrackProcess(Process process, string label)

@@ -1,10 +1,7 @@
-using Avalonia.Media;
-using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Skua.Core.Interfaces;
-using Skua.Shared.Avalonia.Theming;
-using Skua.Shared.Avalonia.ViewModels;
+using Skua.Manager.Avalonia.Converters;
 using System;
 using System.Collections.Specialized;
 using System.ComponentModel;
@@ -17,13 +14,14 @@ public partial class ManagerStatusBarViewModel : ObservableObject, IDisposable
     private readonly AppUpdaterViewModel? _appUpdaterViewModel;
     private readonly ScriptUpdaterViewModel? _scriptUpdaterViewModel;
     private readonly IGetScriptsService? _getScriptsService;
+    private readonly IDispatcherService? _dispatcherService;
     private Action<Type>? _selectTab;
 
     [ObservableProperty]
     private string _queueText = "Queue";
 
     [ObservableProperty]
-    private IBrush _queueForeground = Brushes.Transparent;
+    private StatusTone _queueTone = StatusTone.Muted;
 
     [ObservableProperty]
     private string _updatesText = "Updates";
@@ -32,10 +30,10 @@ public partial class ManagerStatusBarViewModel : ObservableObject, IDisposable
     private string _updatesTooltip = "Updater (click to open)";
 
     [ObservableProperty]
-    private IBrush _updatesIconForeground = Brushes.Transparent;
+    private StatusTone _updatesIconTone = StatusTone.Muted;
 
     [ObservableProperty]
-    private IBrush _updatesTextForeground = Brushes.Transparent;
+    private StatusTone _updatesTextTone = StatusTone.Muted;
 
     [ObservableProperty]
     private string _scriptsText = "Scripts";
@@ -44,18 +42,20 @@ public partial class ManagerStatusBarViewModel : ObservableObject, IDisposable
     private string _scriptsTooltip = "Scripts — click to open";
 
     [ObservableProperty]
-    private IBrush _scriptsForeground = Brushes.Transparent;
+    private StatusTone _scriptsTone = StatusTone.Muted;
 
     public ManagerStatusBarViewModel(
         ArmyQueueViewModel? armyQueueViewModel = null,
         AppUpdaterViewModel? appUpdaterViewModel = null,
         ScriptUpdaterViewModel? scriptUpdaterViewModel = null,
-        IGetScriptsService? getScriptsService = null)
+        IGetScriptsService? getScriptsService = null,
+        IDispatcherService? dispatcherService = null)
     {
         _armyQueueViewModel = armyQueueViewModel;
         _appUpdaterViewModel = appUpdaterViewModel;
         _scriptUpdaterViewModel = scriptUpdaterViewModel;
         _getScriptsService = getScriptsService;
+        _dispatcherService = dispatcherService;
 
         if (_armyQueueViewModel != null)
             _armyQueueViewModel.PropertyChanged += OnArmyQueuePropertyChanged;
@@ -85,60 +85,59 @@ public partial class ManagerStatusBarViewModel : ObservableObject, IDisposable
 
     public void Refresh()
     {
-        IBrush textBrush = UiTokens.GetBrush(UiTokens.SkuaTextBrush, Brushes.Transparent);
-        IBrush mutedBrush = UiTokens.GetBrush(UiTokens.SkuaMutedTextBrush, Brushes.Transparent);
-        IBrush warningBrush = UiTokens.GetBrush(UiTokens.SkuaWarningBrush, Brushes.Transparent);
-
         if (_armyQueueViewModel is { IsRunning: true } q)
         {
-            QueueForeground = textBrush;
+            QueueTone = StatusTone.Normal;
             QueueText = q.IsPaused ? "Queue: Paused" : "Queue: Running";
         }
         else
         {
-            QueueForeground = mutedBrush;
+            QueueTone = StatusTone.Muted;
             QueueText = "Queue";
         }
 
         if (_appUpdaterViewModel != null)
         {
-            bool updateAvailable = _appUpdaterViewModel.UpdateAvailable;
+            AppUpdateState state = _appUpdaterViewModel.UpdateState;
             string status = _appUpdaterViewModel.UpdateStatus ?? string.Empty;
-            bool checkFailed = status.Contains("failed", StringComparison.OrdinalIgnoreCase)
-                || status.Contains("error", StringComparison.OrdinalIgnoreCase);
-            bool notCheckedYet = status.StartsWith("Ready", StringComparison.OrdinalIgnoreCase);
 
-            UpdatesIconForeground = checkFailed ? warningBrush : (updateAvailable ? textBrush : mutedBrush);
-            UpdatesTextForeground = updateAvailable || checkFailed ? textBrush : mutedBrush;
-            UpdatesText = _appUpdaterViewModel.IsChecking
-                ? "Checking updates..."
-                : updateAvailable
-                    ? "Update Available"
-                    : checkFailed
-                        ? "Update check failed"
-                        : notCheckedYet
-                            ? "Updates"
-                            : "Up to date";
+            UpdatesIconTone = state switch
+            {
+                AppUpdateState.Failed => StatusTone.Warning,
+                AppUpdateState.UpdateAvailable => StatusTone.Normal,
+                _ => StatusTone.Muted
+            };
+            UpdatesTextTone = state is AppUpdateState.Failed or AppUpdateState.UpdateAvailable
+                ? StatusTone.Normal
+                : StatusTone.Muted;
+            UpdatesText = state switch
+            {
+                AppUpdateState.Checking => "Checking updates...",
+                AppUpdateState.UpdateAvailable => "Update Available",
+                AppUpdateState.Failed => "Update check failed",
+                AppUpdateState.Ready => "Updates",
+                _ => "Up to date"
+            };
             UpdatesTooltip = string.IsNullOrWhiteSpace(status) ? "Updater (click to open)" : status;
         }
         else
         {
-            UpdatesIconForeground = mutedBrush;
-            UpdatesTextForeground = mutedBrush;
+            UpdatesIconTone = StatusTone.Muted;
+            UpdatesTextTone = StatusTone.Muted;
             UpdatesText = "Updates";
             UpdatesTooltip = "Updater (click to open)";
         }
 
         if (_scriptUpdaterViewModel is { IsBusy: true })
         {
-            ScriptsForeground = textBrush;
+            ScriptsTone = StatusTone.Normal;
             ScriptsText = "Updating scripts...";
             ScriptsTooltip = _scriptUpdaterViewModel.ProgressStatus ?? _scriptUpdaterViewModel.Status ?? "Updating scripts...";
         }
         else if (_getScriptsService != null && _getScriptsService.Total > 0)
         {
             int pending = _getScriptsService.Outdated + _getScriptsService.Missing;
-            ScriptsForeground = pending > 0 ? textBrush : mutedBrush;
+            ScriptsTone = pending > 0 ? StatusTone.Normal : StatusTone.Muted;
             ScriptsText = pending > 0
                 ? $"{pending} Script Update{(pending == 1 ? string.Empty : "s")}"
                 : "Scripts";
@@ -148,35 +147,41 @@ public partial class ManagerStatusBarViewModel : ObservableObject, IDisposable
         }
         else
         {
-            ScriptsForeground = mutedBrush;
+            ScriptsTone = StatusTone.Muted;
             ScriptsText = "Scripts";
             ScriptsTooltip = "Scripts — click to open";
         }
     }
 
+    private void PostRefresh()
+    {
+        if (_dispatcherService is not null)
+            _dispatcherService.Invoke(Refresh);
+        else
+            Refresh();
+    }
+
     private void OnArmyQueuePropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (e.PropertyName is nameof(ArmyQueueViewModel.IsRunning) or nameof(ArmyQueueViewModel.IsPaused) or nameof(ArmyQueueViewModel.StatusText))
-            Dispatcher.UIThread.Post(Refresh);
+            PostRefresh();
     }
 
     private void OnAppUpdaterPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (e.PropertyName is nameof(AppUpdaterViewModel.UpdateAvailable) or nameof(AppUpdaterViewModel.IsChecking) or nameof(AppUpdaterViewModel.UpdateStatus))
-            Dispatcher.UIThread.Post(Refresh);
+        if (e.PropertyName is nameof(AppUpdaterViewModel.UpdateAvailable) or nameof(AppUpdaterViewModel.IsChecking) or nameof(AppUpdaterViewModel.UpdateStatus) or nameof(AppUpdaterViewModel.UpdateState))
+            PostRefresh();
     }
 
     private void OnScriptUpdaterPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (e.PropertyName is nameof(ScriptUpdaterViewModel.IsBusy) or nameof(ScriptUpdaterViewModel.Status) or nameof(ScriptUpdaterViewModel.ProgressStatus))
-            Dispatcher.UIThread.Post(Refresh);
+            PostRefresh();
     }
 
-    private void OnGetScriptsPropertyChanged(object? sender, PropertyChangedEventArgs e)
-        => Dispatcher.UIThread.Post(Refresh);
+    private void OnGetScriptsPropertyChanged(object? sender, PropertyChangedEventArgs e) => PostRefresh();
 
-    private void OnScriptsCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
-        => Dispatcher.UIThread.Post(Refresh);
+    private void OnScriptsCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e) => PostRefresh();
 
     public void Dispose()
     {

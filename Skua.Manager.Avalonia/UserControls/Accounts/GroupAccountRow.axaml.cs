@@ -32,11 +32,10 @@ public partial class GroupAccountRow : UserControl
             return;
 
         IGroupItemViewModel? group = ResolveGroup();
-        AccountManagerViewModel? manager = ResolveManager();
-        if (group is null || manager is null)
+        if (group is null)
             return;
 
-        manager.ReplaceAccountInGroupPrompt(group, account);
+        WeakReferenceMessenger.Default.Send(new RequestReplaceAccountInGroupMessage(group, account));
     }
 
     private IGroupItemViewModel? ResolveGroup()
@@ -46,19 +45,6 @@ public partial class GroupAccountRow : UserControl
         {
             if (current is ItemsControl itemsControl && itemsControl.DataContext is IGroupItemViewModel group)
                 return group;
-            current = current.Parent;
-        }
-
-        return null;
-    }
-
-    private AccountManagerViewModel? ResolveManager()
-    {
-        global::Avalonia.StyledElement? current = this;
-        while (current is not null)
-        {
-            if (current is AccountManagerUserControl managerControl && managerControl.DataContext is AccountManagerViewModel manager)
-                return manager;
             current = current.Parent;
         }
 

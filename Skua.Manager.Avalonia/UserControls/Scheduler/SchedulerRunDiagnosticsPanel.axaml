@@ -48,10 +48,10 @@
                                                         </StackPanel>
                                                     </Border>
 
-                                                    <Border Grid.Column="2" Background="{Binding StatusBgColor}" BorderBrush="{Binding StatusBorderColor}" BorderThickness="{DynamicResource UiBorderThin}" CornerRadius="{DynamicResource UiRadiusControl}" Padding="4,1" VerticalAlignment="Center">
+                                                    <Border Grid.Column="2" Background="{Binding StatusKind, Converter={StaticResource ExecutionStatusBrushConverter}, ConverterParameter=bg}" BorderBrush="{Binding StatusKind, Converter={StaticResource ExecutionStatusBrushConverter}, ConverterParameter=border}" BorderThickness="{DynamicResource UiBorderThin}" CornerRadius="{DynamicResource UiRadiusControl}" Padding="4,1" VerticalAlignment="Center">
                                                         <StackPanel Orientation="Horizontal" Spacing="{DynamicResource UiGapXs}">
-                                                            <icons:Codicon Kind="{Binding StatusIcon}" Width="9" Height="9" Foreground="{Binding StatusColor}" VerticalAlignment="Center" />
-                                                            <TextBlock Text="{Binding Status}" FontSize="{DynamicResource UiFontMicro}" FontWeight="Bold" Foreground="{Binding StatusColor}" VerticalAlignment="Center" />
+                                                            <icons:Codicon Kind="{Binding StatusIcon}" Width="9" Height="9" Foreground="{Binding StatusKind, Converter={StaticResource ExecutionStatusBrushConverter}}" VerticalAlignment="Center" />
+                                                            <TextBlock Text="{Binding Status}" FontSize="{DynamicResource UiFontMicro}" FontWeight="Bold" Foreground="{Binding StatusKind, Converter={StaticResource ExecutionStatusBrushConverter}}" VerticalAlignment="Center" />
                                                         </StackPanel>
                                                     </Border>
                                                 </Grid>
@@ -87,8 +87,8 @@
 
                     <StackPanel Orientation="Horizontal" Spacing="{DynamicResource UiGapSm}" IsVisible="{Binding IsViewingHistoricalRun}" VerticalAlignment="Center">
                         <TextBlock Text="{Binding SelectedExecution.FormattedTime, StringFormat='Run Logs · {0}'}" FontWeight="SemiBold" FontSize="{DynamicResource UiFontSmall}" Foreground="{DynamicResource SkuaTextBrush}" VerticalAlignment="Center" />
-                        <Border Background="{Binding SelectedExecution.StatusBgColor}" BorderBrush="{Binding SelectedExecution.StatusBorderColor}" BorderThickness="{DynamicResource UiBorderThin}" CornerRadius="{DynamicResource UiRadiusCard}" Padding="5,1" VerticalAlignment="Center">
-                            <TextBlock Text="{Binding SelectedExecution.Status}" FontSize="{DynamicResource UiFontMicro}" FontWeight="Bold" Foreground="{Binding SelectedExecution.StatusColor}" />
+                        <Border Background="{Binding SelectedExecution.StatusKind, Converter={StaticResource ExecutionStatusBrushConverter}, ConverterParameter=bg}" BorderBrush="{Binding SelectedExecution.StatusKind, Converter={StaticResource ExecutionStatusBrushConverter}, ConverterParameter=border}" BorderThickness="{DynamicResource UiBorderThin}" CornerRadius="{DynamicResource UiRadiusCard}" Padding="5,1" VerticalAlignment="Center">
+                            <TextBlock Text="{Binding SelectedExecution.Status}" FontSize="{DynamicResource UiFontMicro}" FontWeight="Bold" Foreground="{Binding SelectedExecution.StatusKind, Converter={StaticResource ExecutionStatusBrushConverter}}" />
                         </Border>
                         <Border Background="{DynamicResource SkuaSurfaceSubtleBrush}" CornerRadius="{DynamicResource UiRadiusCard}" Padding="5,1" VerticalAlignment="Center">
                             <TextBlock Text="{Binding ActiveLogsCountText, StringFormat='{}{0} lines'}" FontSize="{DynamicResource UiFontMicro}" Foreground="{DynamicResource SkuaMutedTextBrush}" />
@@ -137,15 +137,15 @@
                                                    FontFamily="{DynamicResource UiFontMono}" FontSize="{DynamicResource UiFontMicro}"
                                                    Foreground="{DynamicResource SkuaMutedTextBrush}" VerticalAlignment="Top" />
 
-                                        <Border Grid.Column="1" Background="{Binding BadgeBgColor}"
+                                        <Border Grid.Column="1" Background="{Binding CategoryKind, Converter={StaticResource LogCategoryBrushConverter}, ConverterParameter=bg}"
                                                 CornerRadius="{DynamicResource UiRadiusControl}" Padding="4,0.5" VerticalAlignment="Top">
                                             <TextBlock Text="{Binding Category}" FontSize="{DynamicResource UiFontMicro}" FontWeight="Bold"
-                                                       Foreground="{Binding BadgeTextColor}" FontFamily="{DynamicResource UiFontMono}" />
+                                                       Foreground="{Binding CategoryKind, Converter={StaticResource LogCategoryBrushConverter}, ConverterParameter=badge}" FontFamily="{DynamicResource UiFontMono}" />
                                         </Border>
 
                                         <TextBlock Grid.Column="2" Text="{Binding Message}"
                                                    FontFamily="{DynamicResource UiFontMono}" FontSize="{DynamicResource UiFontMicro}"
-                                                   Foreground="{Binding ForegroundColor}" FontWeight="{Binding FontWeight}"
+                                                   Foreground="{Binding CategoryKind, Converter={StaticResource LogCategoryBrushConverter}, ConverterParameter=fg}" FontWeight="{Binding IsEmphasized, Converter={StaticResource LogCategoryFontWeightConverter}}"
                                                    TextWrapping="Wrap" VerticalAlignment="Top" />
                                     </Grid>
                                 </DataTemplate>

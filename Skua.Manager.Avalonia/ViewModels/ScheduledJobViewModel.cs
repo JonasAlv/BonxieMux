@@ -2,13 +2,10 @@ using System;
 using System.Collections.ObjectModel;
 using System.Linq;
 using System.Threading.Tasks;
-using Avalonia.Media;
-using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Skua.Core.Interfaces;
 using Skua.Core.Models;
-using Skua.Manager.Avalonia.Services;
 using Skua.Manager.Avalonia.Services.Scheduler;
 
 namespace Skua.Manager.Avalonia.ViewModels;
@@ -18,6 +15,7 @@ public partial class ScheduledJobViewModel : ObservableObject
     private readonly ISchedulerService _schedulerService;
     private readonly ISettingsService? _settingsService;
     private readonly IClipboardService? _clipboardService;
+    private readonly IDispatcherService? _dispatcherService;
 
     public ScheduledJob Job { get; }
 
@@ -25,12 +23,14 @@ public partial class ScheduledJobViewModel : ObservableObject
         ScheduledJob job,
         ISchedulerService schedulerService,
         ISettingsService? settingsService = null,
-        IClipboardService? clipboardService = null)
+        IClipboardService? clipboardService = null,
+        IDispatcherService? dispatcherService = null)
     {
         Job = job;
         _schedulerService = schedulerService;
         _settingsService = settingsService;
         _clipboardService = clipboardService;
+        _dispatcherService = dispatcherService;
         _isEnabled = job.IsEnabled;
         _name = job.Name;
         _description = job.Description;
@@ -91,7 +91,7 @@ public partial class ScheduledJobViewModel : ObservableObject
     private string _statusText = "Idle";
 
     [ObservableProperty]
-    private IBrush _statusBrush = ScheduleThemePalette.ResolveJobStatus(JobStatusKind.Disabled);
+    private JobStatusKind _statusKind = JobStatusKind.Disabled;
 
     [ObservableProperty]
     private string _nextRunCountdownText = string.Empty;
@@ -190,7 +190,7 @@ public partial class ScheduledJobViewModel : ObservableObject
         string rawLine = $"[{timeStr}] {message}";
         var entry = CreateLogEntry(timeStr, message);
 
-        Dispatcher.UIThread.Post(() =>
+        DispatchUi(() =>
         {
             LiveLogs.Add(rawLine);
             if (LiveLogs.Count > 150)
@@ -215,18 +215,14 @@ public partial class ScheduledJobViewModel : ObservableObject
     {
         (ScheduleLogCategory category, string badge, string displayMessage, bool isEmphasized) =
             ScheduleDisplayFormatter.ClassifyLogEntry(message);
-        (IBrush fgColor, IBrush badgeBg, IBrush badgeText) =
-            ScheduleThemePalette.ResolveLogCategory(category);
 
         return new ScheduleLogEntry
         {
             Timestamp = timestamp,
             Category = badge,
+            CategoryKind = category,
             Message = displayMessage,
-            ForegroundColor = fgColor,
-            BadgeBgColor = badgeBg,
-            BadgeTextColor = badgeText,
-            FontWeight = isEmphasized ? FontWeight.SemiBold : FontWeight.Normal
+            IsEmphasized = isEmphasized
         };
     }
 
@@ -249,7 +245,7 @@ public partial class ScheduledJobViewModel : ObservableObject
 
         var itemVm = new ScheduleExecutionItemViewModel(record, _settingsService, SelectExecution);
 
-        Dispatcher.UIThread.Post(() =>
+        DispatchUi(() =>
         {
             History.Insert(0, itemVm);
             if (History.Count > 20)
@@ -266,7 +262,7 @@ public partial class ScheduledJobViewModel : ObservableObject
     public void SetStatus(string status, JobStatusKind kind)
     {
         StatusText = status;
-        StatusBrush = ScheduleThemePalette.ResolveJobStatus(kind);
+        StatusKind = kind;
         IsRunning = status.StartsWith("Running", StringComparison.OrdinalIgnoreCase);
     }
 
@@ -355,13 +351,13 @@ public partial class ScheduledJobViewModel : ObservableObject
     [RelayCommand]
     private async Task RunNow()
     {
-        await _schedulerService.RunJobNowAsync(this);
+        await _schedulerService.RunJobNowAsync(Job);
     }
 
     [RelayCommand]
     private void StopJob()
     {
-        _schedulerService.AbortJob(this);
+        _schedulerService.AbortJob(Job);
     }
 
     [RelayCommand]
@@ -415,14 +411,19 @@ public partial class ScheduledJobViewModel : ObservableObject
         {
             _clipboardService.SetText(text);
             CopyLogsButtonText = "Copied!";
-            _ = Task.Delay(2000).ContinueWith(_ =>
-            {
-                Dispatcher.UIThread.Post(() => CopyLogsButtonText = "Copy");
-            });
+            _ = Task.Delay(2000).ContinueWith(_ => DispatchUi(() => CopyLogsButtonText = "Copy"));
         }
         catch
         {
             // Clipboard unavailable in current desktop session; leave button label unchanged.
         }
+    }
+
+    private void DispatchUi(Action action)
+    {
+        if (_dispatcherService is not null)
+            _dispatcherService.Invoke(action);
+        else
+            action();
     }
 }

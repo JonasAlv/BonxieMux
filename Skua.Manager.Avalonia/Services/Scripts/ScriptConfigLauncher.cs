@@ -1,6 +1,4 @@
 using Skua.Core.Interfaces;
-using Skua.Core.Models;
-using Skua.Shared.Avalonia.ViewModels.ScriptRepo;
 using System;
 using System.IO;
 using System.Threading.Tasks;
@@ -8,31 +6,17 @@ using System.Threading.Tasks;
 namespace Skua.Manager.Avalonia.Services.Scripts;
 
 /// <summary>
-/// Single deep helper for compiling &amp; configuring a script's options, opening
-/// the managed Script Repo window, and opening the scripts folder — eliminating
-/// 3x duplicated logic and <c>Ioc.Default</c> lookups across Manager ViewModels.
+/// Single deep helper for compiling and configuring a script's options.
 /// </summary>
 public sealed class ScriptConfigLauncher : IScriptConfigLauncher
 {
     private readonly IScriptManager _scriptManager;
     private readonly IDialogService _dialogService;
-    private readonly IWindowService _windowService;
-    private readonly IProcessService _processService;
-    private readonly Lazy<ScriptRepoViewModel> _scriptRepoVm;
 
-    public ScriptConfigLauncher(
-        IScriptManager scriptManager,
-        IDialogService dialogService,
-        IWindowService windowService,
-        IProcessService processService,
-        IServiceProvider serviceProvider)
+    public ScriptConfigLauncher(IScriptManager scriptManager, IDialogService dialogService)
     {
         _scriptManager = scriptManager;
         _dialogService = dialogService;
-        _windowService = windowService;
-        _processService = processService;
-        _scriptRepoVm = new Lazy<ScriptRepoViewModel>(() =>
-            (ScriptRepoViewModel)serviceProvider.GetService(typeof(ScriptRepoViewModel))!);
     }
 
     public async Task ConfigureScriptAsync(string? scriptPath, string? overrideStorage = null)
@@ -79,16 +63,5 @@ public sealed class ScriptConfigLauncher : IScriptConfigLauncher
         {
             _scriptManager.OverrideStorage = null;
         }
-    }
-
-    public void OpenScriptRepo()
-    {
-        _windowService.RegisterManagedWindow("Script Repo", _scriptRepoVm.Value);
-        _windowService.ShowManagedWindow("Script Repo");
-    }
-
-    public void OpenScriptsFolder()
-    {
-        _processService.OpenFolder(ClientFileSources.SkuaScriptsDIR);
     }
 }

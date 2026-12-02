@@ -357,7 +357,6 @@ public sealed class ScheduledJobExecutor
             case ScheduleConflictPolicy.ForceTerminateAndStart:
                 observer.OnLog($"Force-terminating existing process(es) for '{username}'...");
                 await _clientProcessService.TerminateAccountProcessesAsync(username);
-                await Task.Delay(2500, token);
                 break;
 
             case ScheduleConflictPolicy.WaitUntilFree:

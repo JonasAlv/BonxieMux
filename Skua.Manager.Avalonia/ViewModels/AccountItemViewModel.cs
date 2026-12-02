@@ -1,6 +1,7 @@
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using CommunityToolkit.Mvvm.Messaging;
+using Skua.Core.Interfaces;
 using Skua.Core.Interfaces.ViewModels;
 using Skua.Core.Messaging;
 using System;
@@ -11,10 +12,12 @@ namespace Skua.Manager.Avalonia.ViewModels;
 public partial class AccountItemViewModel : ObservableObject, IAccountItemViewModel
 {
     private readonly Func<bool>? _isAnonymised;
+    private readonly IClipboardService? _clipboardService;
 
-    public AccountItemViewModel(Func<bool>? isAnonymised = null)
+    public AccountItemViewModel(Func<bool>? isAnonymised = null, IClipboardService? clipboardService = null)
     {
         _isAnonymised = isAnonymised;
+        _clipboardService = clipboardService;
         Tags = new ObservableCollection<string>();
     }
 
@@ -118,5 +121,12 @@ public partial class AccountItemViewModel : ObservableObject, IAccountItemViewMo
     public void RefreshDisplayName()
     {
         OnPropertyChanged(nameof(DisplayOrUsername));
+    }
+
+    [RelayCommand]
+    private void CopyUsername()
+    {
+        if (!string.IsNullOrEmpty(Username))
+            _clipboardService?.SetText(Username);
     }
 }

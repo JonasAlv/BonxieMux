@@ -38,6 +38,10 @@ public partial class ArmyQueueViewModel : ObservableRecipient
     private ArmyQueueMemberViewModel? _pendingScriptTargetMember;
     public bool HasPendingScriptTarget => _pendingScriptTargetStep != null || _pendingScriptTargetMember != null;
 
+    private readonly IWindowService _windowService;
+    private readonly IScriptTargetCoordinator _scriptTargetCoordinator;
+    private readonly Func<Skua.Shared.Avalonia.ViewModels.ScriptRepo.ScriptRepoViewModel> _getScriptRepoVm;
+
     public ArmyQueueViewModel(
         AccountManagerViewModel accountManager,
         ISettingsService settingsService,
@@ -46,6 +50,9 @@ public partial class ArmyQueueViewModel : ObservableRecipient
         IScriptConfigLauncher scriptConfigLauncher,
         IArmyQueueStore armyQueueStore,
         IArmyQueueRunner armyQueueRunner,
+        IWindowService windowService,
+        IScriptTargetCoordinator scriptTargetCoordinator,
+        Func<Skua.Shared.Avalonia.ViewModels.ScriptRepo.ScriptRepoViewModel> getScriptRepoVm,
         IProcessService? processService = null)
     {
         _accountManager = accountManager;
@@ -56,6 +63,9 @@ public partial class ArmyQueueViewModel : ObservableRecipient
         _scriptConfigLauncher = scriptConfigLauncher;
         _armyQueueStore = armyQueueStore;
         _armyQueueRunner = armyQueueRunner;
+        _windowService = windowService;
+        _scriptTargetCoordinator = scriptTargetCoordinator;
+        _getScriptRepoVm = getScriptRepoVm;
 
         Steps = new ObservableCollection<ArmyQueueStepViewModel>();
         Presets = new ObservableCollection<string>();
@@ -71,13 +81,18 @@ public partial class ArmyQueueViewModel : ObservableRecipient
         EnsureSelection();
     }
 
-    private void OpenScriptRepo() => _scriptConfigLauncher.OpenScriptRepo();
+    private void OpenScriptRepo()
+    {
+        _windowService.RegisterManagedWindow("Script Repo", _getScriptRepoVm());
+        _windowService.ShowManagedWindow("Script Repo");
+    }
 
     [RelayCommand]
     public void OpenScriptRepoForStep(ArmyQueueStepViewModel? step)
     {
         _pendingScriptTargetStep = step ?? SelectedStep;
         _pendingScriptTargetMember = null;
+        _scriptTargetCoordinator.HasPendingArmyQueueTarget = HasPendingScriptTarget;
         OpenScriptRepo();
     }
 
@@ -87,6 +102,7 @@ public partial class ArmyQueueViewModel : ObservableRecipient
         if (member == null) return;
         _pendingScriptTargetMember = member;
         _pendingScriptTargetStep = null;
+        _scriptTargetCoordinator.HasPendingArmyQueueTarget = true;
         OpenScriptRepo();
     }
 
@@ -99,12 +115,14 @@ public partial class ArmyQueueViewModel : ObservableRecipient
         {
             _pendingScriptTargetMember.ScriptPath = message.Path;
             _pendingScriptTargetMember = null;
+            _scriptTargetCoordinator.HasPendingArmyQueueTarget = false;
             AutoSave();
         }
         else if (_pendingScriptTargetStep != null)
         {
             _pendingScriptTargetStep.StepScriptPath = message.Path;
             _pendingScriptTargetStep = null;
+            _scriptTargetCoordinator.HasPendingArmyQueueTarget = false;
             AutoSave();
         }
     }
@@ -467,11 +485,11 @@ public partial class ArmyQueueViewModel : ObservableRecipient
     [RelayCommand]
     public void ImportGroupAsStep()
     {
-        SelectGroupDialogViewModel dialog = new(_accountManager.Groups);
-        if (_dialogService.ShowDialog(dialog, "Import Group as Squad") == true && dialog.SelectedGroup != null)
+        ListSelectionDialogViewModel<IGroupItemViewModel> dialog = new(_accountManager.Groups, g => g.Name, "Select group");
+        if (_dialogService.ShowDialog(dialog, "Import Group as Squad") == true && dialog.Selected != null)
         {
-            ArmyQueueStepViewModel step = new(_fileService, _processService, dialog.SelectedGroup.Name);
-            foreach (IAccountItemViewModel acc in dialog.SelectedGroup.Accounts)
+            ArmyQueueStepViewModel step = new(_fileService, _processService, dialog.Selected.Name);
+            foreach (IAccountItemViewModel acc in dialog.Selected.Accounts)
             {
                 step.Members.Add(new ArmyQueueMemberViewModel(acc.Username, acc.DisplayOrUsername, _fileService, _processService));
             }

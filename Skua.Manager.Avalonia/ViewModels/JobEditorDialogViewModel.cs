@@ -12,6 +12,7 @@ using Skua.Core.Messaging;
 using Skua.Core.Models;
 using Skua.Manager.Avalonia.Services.Accounts;
 using Skua.Manager.Avalonia.Services.ArmyQueue;
+using Skua.Manager.Avalonia.Services.Scheduler;
 using Skua.Manager.Avalonia.Services.Scripts;
 using Skua.Manager.Avalonia.Services.Servers;
 
@@ -68,6 +69,8 @@ public partial class JobEditorDialogViewModel : ObservableObject
     private readonly IDialogService _dialogService;
     private readonly IScriptConfigLauncher _scriptConfigLauncher;
     private readonly ISettingsService _settingsService;
+    private readonly IWindowService _windowService;
+    private readonly Func<Skua.Shared.Avalonia.ViewModels.ScriptRepo.ScriptRepoViewModel> _getScriptRepoVm;
 
     public Action? CloseAction { get; set; }
     public bool DialogResult { get; private set; }
@@ -80,13 +83,17 @@ public partial class JobEditorDialogViewModel : ObservableObject
         IScriptConfigLauncher scriptConfigLauncher,
         IFileDialogService fileDialogService,
         IDialogService dialogService,
-        ISettingsService settingsService)
+        ISettingsService settingsService,
+        IWindowService windowService,
+        Func<Skua.Shared.Avalonia.ViewModels.ScriptRepo.ScriptRepoViewModel> getScriptRepoVm)
     {
         _originalJob = job;
         _fileDialogService = fileDialogService;
         _dialogService = dialogService;
         _scriptConfigLauncher = scriptConfigLauncher;
         _settingsService = settingsService;
+        _windowService = windowService;
+        _getScriptRepoVm = getScriptRepoVm;
 
         // 1. General
         _name = job.Name;
@@ -372,7 +379,11 @@ public partial class JobEditorDialogViewModel : ObservableObject
     #region Script Commands
 
     [RelayCommand]
-    private void OpenScriptSearch() => _scriptConfigLauncher.OpenScriptRepo();
+    private void OpenScriptSearch()
+    {
+        _windowService.RegisterManagedWindow("Script Repo", _getScriptRepoVm());
+        _windowService.ShowManagedWindow("Script Repo");
+    }
 
     private void HandleQueueScript(QueueScriptMessage message)
     {
@@ -481,121 +492,30 @@ public partial class JobEditorDialogViewModel : ObservableObject
     [RelayCommand]
     private void Save()
     {
-        // 1. Task Name Validation
-        if (string.IsNullOrWhiteSpace(Name))
+        JobValidationResult validation = JobEditorValidator.Validate(new JobValidationInput(
+            Name,
+            SelectedTriggerType,
+            SpecificDate,
+            TimeHours,
+            TimeMinutes,
+            DaysOfWeekOptions.Any(d => d.IsSelected),
+            IntervalMinutes,
+            SelectedTargetType,
+            SelectedAccount,
+            AvailableAccounts,
+            SelectedGroup,
+            AvailableGroups,
+            SelectedArmyPreset,
+            AvailableArmyPresets,
+            SelectableAccounts.Count(a => a.IsSelected),
+            SelectedPipelineMode,
+            Steps.Select(s => (s.Name, (string?)s.ScriptPath)).ToList(),
+            PlaylistPath));
+
+        if (!validation.IsValid)
         {
-            _dialogService.ShowMessageBox("Please enter a name for this scheduled task.", "Task Name Required");
+            _dialogService.ShowMessageBox(validation.ErrorMessage!, validation.ErrorTitle!);
             return;
-        }
-
-        // 2. Trigger Validation
-        if (SelectedTriggerType == ScheduleTriggerType.Once)
-        {
-            if (!SpecificDate.HasValue)
-            {
-                _dialogService.ShowMessageBox("Please select a date for this one-time task.", "Trigger Date Required");
-                return;
-            }
-
-            DateTime date = SpecificDate.Value.Date;
-            DateTime localDateTime = new DateTime(date.Year, date.Month, date.Day, Math.Clamp(TimeHours, 0, 23), Math.Clamp(TimeMinutes, 0, 59), 0);
-            DateTimeOffset fullTriggerDateTime = new DateTimeOffset(localDateTime);
-
-            if (fullTriggerDateTime <= DateTimeOffset.Now)
-            {
-                _dialogService.ShowMessageBox("The one-time execution date and time must be set in the future.", "Invalid Trigger Date & Time");
-                return;
-            }
-        }
-        else if (SelectedTriggerType == ScheduleTriggerType.Weekly)
-        {
-            if (!DaysOfWeekOptions.Any(d => d.IsSelected))
-            {
-                _dialogService.ShowMessageBox("Please select at least one day of the week to run this weekly task.", "Days Required");
-                return;
-            }
-        }
-        else if (SelectedTriggerType == ScheduleTriggerType.Interval)
-        {
-            if (IntervalMinutes < 1)
-            {
-                _dialogService.ShowMessageBox("Repeat interval must be at least 1 minute.", "Invalid Interval");
-                return;
-            }
-        }
-
-        // 3. Target Validation
-        switch (SelectedTargetType)
-        {
-            case ScheduleTargetType.SingleAccount:
-                if (string.IsNullOrWhiteSpace(SelectedAccount) || !AvailableAccounts.Contains(SelectedAccount))
-                {
-                    _dialogService.ShowMessageBox("Please select an account to run this task on.\nIf you don't have any accounts added, please add one in the Account Manager tab first.", "Account Required");
-                    return;
-                }
-                break;
-
-            case ScheduleTargetType.AccountGroup:
-                if (string.IsNullOrWhiteSpace(SelectedGroup) || !AvailableGroups.Contains(SelectedGroup))
-                {
-                    _dialogService.ShowMessageBox("Please select an account group for this task.\nIf you haven't created a group yet, please create one in the Account Manager tab first.", "Account Group Required");
-                    return;
-                }
-                break;
-
-            case ScheduleTargetType.ArmyQueuePreset:
-                if (string.IsNullOrWhiteSpace(SelectedArmyPreset) || !AvailableArmyPresets.Contains(SelectedArmyPreset))
-                {
-                    _dialogService.ShowMessageBox("Please select an Army Queue preset for this task.\nIf you haven't created any presets yet, please create one in the Army Queue tab first.", "Army Preset Required");
-                    return;
-                }
-                break;
-
-            case ScheduleTargetType.MultipleAccounts:
-                int selectedCount = SelectableAccounts.Count(a => a.IsSelected);
-                if (selectedCount == 0)
-                {
-                    _dialogService.ShowMessageBox("Please select at least one account from the list for Multiple Accounts mode.", "Target Accounts Required");
-                    return;
-                }
-                break;
-        }
-
-        // 4. Scripts Validation (Applies when not running an Army Preset)
-        if (SelectedTargetType != ScheduleTargetType.ArmyQueuePreset)
-        {
-            if (SelectedPipelineMode == SchedulePipelineMode.CustomSteps)
-            {
-                if (Steps.Count == 0)
-                {
-                    _dialogService.ShowMessageBox("Please add at least one script to run in the 'Scripts' tab.\nYou can use 'Search Scripts...' to find scripts or click 'Add Script File' to browse a local file.", "No Scripts Configured");
-                    return;
-                }
-
-                for (int i = 0; i < Steps.Count; i++)
-                {
-                    var step = Steps[i];
-                    if (string.IsNullOrWhiteSpace(step.ScriptPath) || !File.Exists(step.ScriptPath))
-                    {
-                        _dialogService.ShowMessageBox($"Script #{i + 1} ('{step.Name}') does not exist on disk:\n{step.ScriptPath}\nPlease remove or re-select this script file.", "Script File Missing");
-                        return;
-                    }
-                }
-            }
-            else if (SelectedPipelineMode == SchedulePipelineMode.PlaylistFile)
-            {
-                if (string.IsNullOrWhiteSpace(PlaylistPath))
-                {
-                    _dialogService.ShowMessageBox("Please select a playlist (.json) file in the 'Scripts' tab.", "Playlist File Required");
-                    return;
-                }
-
-                if (!File.Exists(PlaylistPath))
-                {
-                    _dialogService.ShowMessageBox($"The selected playlist file does not exist on disk:\n{PlaylistPath}\nPlease select a valid playlist file.", "Playlist File Missing");
-                    return;
-                }
-            }
         }
 
         // Apply back to _originalJob

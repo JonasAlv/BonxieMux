@@ -12,16 +12,31 @@ using System.Threading.Tasks;
 
 namespace Skua.Manager.Avalonia.ViewModels;
 
+public enum AppUpdateState
+{
+    Ready,
+    Checking,
+    UpToDate,
+    UpdateAvailable,
+    Downloading,
+    Failed
+}
+
 public partial class AppUpdaterViewModel : ObservableObject
 {
     private readonly IDispatcherService _dispatcherService;
     private readonly IAppUpdateService _updateService;
+    private readonly IAppRestartService _restartService;
     private AppUpdateRelease? _latestRelease;
 
-    public AppUpdaterViewModel(IDispatcherService dispatcherService, IAppUpdateService updateService)
+    public AppUpdaterViewModel(
+        IDispatcherService dispatcherService,
+        IAppUpdateService updateService,
+        IAppRestartService? restartService = null)
     {
         _dispatcherService = dispatcherService;
         _updateService = updateService;
+        _restartService = restartService ?? new AppRestartService();
 
         StrongReferenceMessenger.Default.Register<AppUpdaterViewModel, CheckClientUpdateMessage>(this, async (recipient, _) =>
         {
@@ -33,6 +48,9 @@ public partial class AppUpdaterViewModel : ObservableObject
 
     [ObservableProperty]
     private string _updateStatus = "Ready to check for updates.";
+
+    [ObservableProperty]
+    private AppUpdateState _updateState = AppUpdateState.Ready;
 
     [ObservableProperty]
     private bool _isChecking;
@@ -51,6 +69,7 @@ public partial class AppUpdaterViewModel : ObservableObject
         _dispatcherService.Invoke(() =>
         {
             IsChecking = true;
+            UpdateState = AppUpdateState.Checking;
             UpdateStatus = "Checking for updates...";
             UpdateAvailable = false;
             CanForceUpdate = false;
@@ -68,12 +87,19 @@ public partial class AppUpdaterViewModel : ObservableObject
                 UpdateStatus = result.StatusMessage;
                 UpdateAvailable = result.UpdateAvailable;
                 CanForceUpdate = result.CanForceUpdate;
+                UpdateState = result.UpdateAvailable
+                    ? AppUpdateState.UpdateAvailable
+                    : (result.StatusMessage.Contains("failed", StringComparison.OrdinalIgnoreCase)
+                        || result.StatusMessage.Contains("error", StringComparison.OrdinalIgnoreCase)
+                        ? AppUpdateState.Failed
+                        : AppUpdateState.UpToDate);
             });
         }
         catch (Exception ex)
         {
             _dispatcherService.Invoke(() =>
             {
+                UpdateState = AppUpdateState.Failed;
                 UpdateStatus = $"Error checking updates: {ex.Message}";
                 UpdateAvailable = false;
                 CanForceUpdate = false;
@@ -118,20 +144,7 @@ public partial class AppUpdaterViewModel : ObservableObject
             });
 
             await Task.Delay(1000);
-
-            if (!string.IsNullOrEmpty(restartPath) && File.Exists(restartPath))
-            {
-                Program.ReleaseSingleInstanceLock();
-                ProcessStartInfo psi = new(restartPath)
-                {
-                    UseShellExecute = false,
-                    WorkingDirectory = Path.GetDirectoryName(restartPath) ?? AppContext.BaseDirectory
-                };
-                AppImageUtils.SanitizeAppImageEnvironment(psi);
-                Process.Start(psi);
-            }
-
-            Environment.Exit(0);
+            _restartService.RestartToExecutable(restartPath);
         }
         catch (Exception ex)
         {

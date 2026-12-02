@@ -23,7 +23,9 @@ public static class Services
         services.AddSingleton<IAccountStore>(s => new AccountStore(s.GetRequiredService<ISettingsService>()));
         services.AddSingleton<IServerCatalogService, ServerCatalogService>();
         services.AddSingleton<IScriptConfigLauncher, ScriptConfigLauncher>();
+        services.AddSingleton<IScriptTargetCoordinator, ScriptTargetCoordinator>();
         services.AddSingleton<IAppUpdateService>(s => new GitHubAppImageUpdater(s.GetRequiredService<ISettingsService>()));
+        services.AddSingleton<IAppRestartService, AppRestartService>();
         services.AddSingleton<IArmyQueueStore>(_ => new ArmyQueueStore());
         services.AddSingleton<IArmyQueueRunner, ArmyQueueRunner>();
         services.AddSingleton(_ => new ScheduledJobStore());
@@ -41,11 +43,14 @@ public static class Services
             s.GetRequiredService<IScriptConfigLauncher>(),
             s.GetRequiredService<IFileDialogService>(),
             s.GetRequiredService<IDialogService>(),
-            s.GetRequiredService<ISettingsService>()));
+            s.GetRequiredService<ISettingsService>(),
+            s.GetRequiredService<IWindowService>(),
+            s.GetRequiredService<System.Func<ScriptRepoViewModel>>()));
         services.AddSingleton<SchedulerViewModel>();
         services.AddSingleton<LauncherViewModel>();
         services.AddSingleton<AppUpdaterViewModel>();
         services.AddSingleton<ScriptUpdaterViewModel>();
+        services.AddSingleton<System.Func<ScriptRepoViewModel>>(s => () => s.GetRequiredService<ScriptRepoViewModel>());
         services.AddSingleton<ScriptRepoViewModel>(s =>
         {
             ScriptRepoViewModel vm = new(

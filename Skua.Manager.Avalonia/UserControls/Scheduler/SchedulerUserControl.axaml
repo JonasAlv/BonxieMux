@@ -73,7 +73,7 @@
                             <ToggleSwitch IsChecked="{Binding IsSchedulerActive}" OnContent="" OffContent="" Margin="0"
                                           ToolTip.Tip="Master Scheduler Engine. When active, all enabled tasks are automatically evaluated and triggered according to their schedule. When paused, the background timer stops running tasks." />
                             <TextBlock Text="{Binding EngineStatusText}" 
-                                       Foreground="{Binding EngineStatusBrush}"
+                                       Foreground="{Binding EngineStatusKind, Converter={StaticResource JobStatusBrushConverter}}"
                                        FontSize="{DynamicResource UiFontSmall}" FontWeight="SemiBold" VerticalAlignment="Center" />
                         </StackPanel>
                     </Border>
@@ -145,7 +145,7 @@
                                     <Grid Grid.Row="0" ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="{DynamicResource UiGapBase}" VerticalAlignment="Center">
                                         
                                         <!-- Status Badge -->
-                                        <Border Grid.Column="0" Background="{Binding StatusBrush}" CornerRadius="{DynamicResource UiRadiusControl}" Padding="6,2" VerticalAlignment="Center">
+                                        <Border Grid.Column="0" Background="{Binding StatusKind, Converter={StaticResource JobStatusBrushConverter}}" CornerRadius="{DynamicResource UiRadiusControl}" Padding="6,2" VerticalAlignment="Center">
                                             <TextBlock Text="{Binding StatusText}" Foreground="{DynamicResource SkuaAccentForegroundBrush}" FontWeight="Bold" FontSize="{DynamicResource UiFontMicro}" />
                                         </Border>
 

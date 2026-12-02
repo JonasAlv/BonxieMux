@@ -1,5 +1,4 @@
 using CommunityToolkit.Mvvm.ComponentModel;
-using CommunityToolkit.Mvvm.DependencyInjection;
 using CommunityToolkit.Mvvm.Input;
 using CommunityToolkit.Mvvm.Messaging;
 using Skua.Core.Interfaces;
@@ -22,9 +21,10 @@ using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
 using System.Threading;
-using Avalonia.Threading;
 
 namespace Skua.Manager.Avalonia.ViewModels;
+
+public sealed record RequestReplaceAccountInGroupMessage(IGroupItemViewModel Group, IAccountItemViewModel Account);
 
 public sealed partial class AccountManagerViewModel : BotControlViewModelBase
 {
@@ -35,9 +35,21 @@ public sealed partial class AccountManagerViewModel : BotControlViewModelBase
         IAccountStore accountStore,
         IServerCatalogService serverCatalog,
         IScriptConfigLauncher scriptConfigLauncher,
-        IClientProcessService clientProcessService)
+        IClientProcessService clientProcessService,
+        IProcessService processService,
+        IWindowService windowService,
+        IDispatcherService dispatcherService,
+        IClipboardService clipboardService,
+        IScriptTargetCoordinator scriptTargetCoordinator,
+        Func<Skua.Shared.Avalonia.ViewModels.ScriptRepo.ScriptRepoViewModel> getScriptRepoVm)
         : base("Accounts")
     {
+        _processService = processService;
+        _windowService = windowService;
+        _dispatcherService = dispatcherService;
+        _clipboardService = clipboardService;
+        _scriptTargetCoordinator = scriptTargetCoordinator;
+        _getScriptRepoVm = getScriptRepoVm;
         IMessengerExtensions.Register<AccountManagerViewModel, RemoveAccountMessage>(Messenger, this, (r, m) => r._RemoveAccount(m.Account));
         IMessengerExtensions.Register<AccountManagerViewModel, AccountSelectedMessage>(Messenger, this, AccountSelected);
         IMessengerExtensions.Register<AccountManagerViewModel, StartAccountMessage>(Messenger, this, (r, m) => r._StartAccount(m.Account, m.WithScript));
@@ -45,6 +57,7 @@ public sealed partial class AccountManagerViewModel : BotControlViewModelBase
         IMessengerExtensions.Register<AccountManagerViewModel, RenameGroupMessage>(Messenger, this, (r, m) => r._RenameGroup(m.Group));
         IMessengerExtensions.Register<AccountManagerViewModel, RemoveAccountFromGroupMessage>(Messenger, this, (r, m) => r._RemoveAccountFromGroup(m.Group, m.Account));
         IMessengerExtensions.Register<AccountManagerViewModel, ReplaceAccountInGroupMessage>(Messenger, this, (r, m) => r._ReplaceAccountInGroup(m.Group, m.CurrentAccount, m.ReplacementAccount));
+        IMessengerExtensions.Register<AccountManagerViewModel, RequestReplaceAccountInGroupMessage>(Messenger, this, (r, m) => r.ReplaceAccountInGroupPrompt(m.Group, m.Account));
         IMessengerExtensions.Register<AccountManagerViewModel, RefreshAccountDisplayNamesMessage>(Messenger, this, (r, _) => r.RefreshAccountDisplayNames());
         IMessengerExtensions.Register<AccountManagerViewModel, StartGroupMessage>(Messenger, this, (r, m) => r._StartGroup(m.Group, m.WithScript, m.NewWindow));
         IMessengerExtensions.Register<AccountManagerViewModel, EditAccountMessage>(Messenger, this, (r, m) => r.EditAccountPrompt(m.Account));
@@ -83,6 +96,12 @@ public sealed partial class AccountManagerViewModel : BotControlViewModelBase
     private readonly IServerCatalogService _serverCatalog;
     private readonly IScriptConfigLauncher _scriptConfigLauncher;
     private readonly IClientProcessService _clientProcessService;
+    private readonly IProcessService _processService;
+    private readonly IWindowService _windowService;
+    private readonly IDispatcherService _dispatcherService;
+    private readonly IClipboardService _clipboardService;
+    private readonly IScriptTargetCoordinator _scriptTargetCoordinator;
+    private readonly Func<Skua.Shared.Avalonia.ViewModels.ScriptRepo.ScriptRepoViewModel> _getScriptRepoVm;
 
     public RangedObservableCollection<IAccountItemViewModel> Accounts { get; }
     public RangedObservableCollection<IAccountItemViewModel> FilteredAccounts { get; } = new();
@@ -214,9 +233,10 @@ public sealed partial class AccountManagerViewModel : BotControlViewModelBase
     [RelayCommand]
     public void AddAccount()
     {
-        if (string.IsNullOrWhiteSpace(UsernameInput) || string.IsNullOrWhiteSpace(PasswordInput))
+        AccountValidationResult validation = AccountCollectionCoordinator.ValidateNewAccount(UsernameInput, PasswordInput);
+        if (!validation.IsValid)
         {
-            _dialogService.ShowMessageBox("Username or password must not be empty", "Missing Input");
+            _dialogService.ShowMessageBox(validation.ErrorMessage!, validation.ErrorTitle!);
             return;
         }
 
@@ -233,7 +253,7 @@ public sealed partial class AccountManagerViewModel : BotControlViewModelBase
         }
         else
         {
-            AccountItemViewModel newAccount = new(() => _accountStore.AnonymiseAccounts)
+            AccountItemViewModel newAccount = new(() => _accountStore.AnonymiseAccounts, _clipboardService)
             {
                 Username = username,
                 Password = password,
@@ -249,7 +269,7 @@ public sealed partial class AccountManagerViewModel : BotControlViewModelBase
         DisplayNameInput = string.Empty;
         StrongReferenceMessenger.Default.Send<ClearPasswordBoxMessage>();
 
-        _SaveAccounts();
+        SaveAccounts();
     }
 
 
@@ -273,7 +293,7 @@ public sealed partial class AccountManagerViewModel : BotControlViewModelBase
         foreach (IAccountItemViewModel acc in toRemove)
             _RemoveAccountInternal(acc);
 
-        _SaveAccounts();
+        SaveAccounts();
         _SaveGroups();
     }
 
@@ -302,7 +322,7 @@ public sealed partial class AccountManagerViewModel : BotControlViewModelBase
             return;
 
         Accounts.Move(index, index - 1);
-        _SaveAccounts();
+        SaveAccounts();
         ApplyTagFilter();
     }
 
@@ -321,7 +341,7 @@ public sealed partial class AccountManagerViewModel : BotControlViewModelBase
             return;
 
         Accounts.Move(index, index + 1);
-        _SaveAccounts();
+        SaveAccounts();
         ApplyTagFilter();
     }
 
@@ -347,7 +367,7 @@ public sealed partial class AccountManagerViewModel : BotControlViewModelBase
             return;
 
         _RemoveAccountInternal(account);
-        _SaveAccounts();
+        SaveAccounts();
         _SaveGroups();
     }
 
@@ -378,18 +398,7 @@ public sealed partial class AccountManagerViewModel : BotControlViewModelBase
         HashSet<string> previouslySelected = new(_selectedTagFilters, StringComparer.OrdinalIgnoreCase);
 
         AllTags.Clear();
-        Dictionary<string, int> tagCounts = new(StringComparer.OrdinalIgnoreCase);
-
-        foreach (IAccountItemViewModel account in Accounts)
-        {
-            foreach (string tag in account.Tags)
-            {
-                if (tagCounts.ContainsKey(tag))
-                    tagCounts[tag]++;
-                else
-                    tagCounts[tag] = 1;
-            }
-        }
+        Dictionary<string, int> tagCounts = AccountCollectionCoordinator.CountTags(Accounts);
 
         foreach (KeyValuePair<string, int> kvp in tagCounts.OrderBy(x => x.Key))
         {
@@ -427,9 +436,7 @@ public sealed partial class AccountManagerViewModel : BotControlViewModelBase
 
     public void ApplyTagFilter()
     {
-        List<IAccountItemViewModel> target = _selectedTagFilters.Count == 0
-            ? Accounts.ToList()
-            : Accounts.Where(a => a.Tags.Any(t => _selectedTagFilters.Contains(t))).ToList();
+        List<IAccountItemViewModel> target = AccountCollectionCoordinator.FilterAccounts(Accounts, _selectedTagFilters);
 
         if (FilteredAccounts.SequenceEqual(target))
             return;
@@ -477,7 +484,7 @@ public sealed partial class AccountManagerViewModel : BotControlViewModelBase
         ApplyTagFilter();
     }
 
-    public void SaveAccounts() => _SaveAccounts();
+    public void SaveAccounts() => _accountStore.SaveAccounts(BuildAccountRecords());
 
     [RelayCommand]
     private void AddGroupPrompt()
@@ -497,11 +504,11 @@ public sealed partial class AccountManagerViewModel : BotControlViewModelBase
             return;
         }
 
-        SelectGroupDialogViewModel dialogVm = new(Groups);
-        if (_dialogService.ShowDialog(dialogVm, "Add to Group") == true && dialogVm.SelectedGroup != null)
+        ListSelectionDialogViewModel<IGroupItemViewModel> dialogVm = new(Groups, g => g.Name, "Select group");
+        if (_dialogService.ShowDialog(dialogVm, "Add to Group") == true && dialogVm.Selected != null)
         {
             foreach (IAccountItemViewModel account in selected)
-                AddAccountToGroup(account, dialogVm.SelectedGroup);
+                AddAccountToGroup(account, dialogVm.Selected);
         }
     }
 
@@ -544,9 +551,9 @@ public sealed partial class AccountManagerViewModel : BotControlViewModelBase
             return;
         }
 
-        SelectGroupDialogViewModel dialogVm = new(Groups);
-        if (_dialogService.ShowDialog(dialogVm, "Add to Group") == true && dialogVm.SelectedGroup != null)
-            AddAccountToGroup(account, dialogVm.SelectedGroup);
+        ListSelectionDialogViewModel<IGroupItemViewModel> dialogVm = new(Groups, g => g.Name, "Select group");
+        if (_dialogService.ShowDialog(dialogVm, "Add to Group") == true && dialogVm.Selected != null)
+            AddAccountToGroup(account, dialogVm.Selected);
     }
 
     public void ReplaceAccountInGroupPrompt(IGroupItemViewModel group, IAccountItemViewModel account)
@@ -562,29 +569,27 @@ public sealed partial class AccountManagerViewModel : BotControlViewModelBase
             return;
         }
 
-        SelectAccountDialogViewModel dialogVm = new(available)
-        {
-            SelectedAccount = available[0]
-        };
-        if (_dialogService.ShowDialog(dialogVm, "Replace Account") == true && dialogVm.SelectedAccount is not null)
-            _ReplaceAccountInGroup(group, account, dialogVm.SelectedAccount);
+        ListSelectionDialogViewModel<IAccountItemViewModel> dialogVm = new(
+            available,
+            a => a.DisplayOrUsername,
+            "Select replacement account",
+            allowSearch: true,
+            searchPlaceholder: "Search accounts...",
+            initialSelection: available[0]);
+        if (_dialogService.ShowDialog(dialogVm, "Replace Account") == true && dialogVm.Selected is not null)
+            _ReplaceAccountInGroup(group, account, dialogVm.Selected);
     }
 
     public bool TryUpdateAccount(IAccountItemViewModel account, string newUsername, string displayName, string password, IEnumerable<string> tags)
     {
-        string trimmedUser = newUsername.Trim();
-        if (string.IsNullOrWhiteSpace(trimmedUser) || string.IsNullOrWhiteSpace(password))
+        AccountValidationResult validation = AccountCollectionCoordinator.ValidateUpdatedAccount(account, newUsername, password, Accounts);
+        if (!validation.IsValid)
         {
-            _dialogService.ShowMessageBox("Username and password must not be empty.", "Invalid Input");
+            _dialogService.ShowMessageBox(validation.ErrorMessage!, validation.ErrorTitle!);
             return false;
         }
 
-        if (!string.Equals(account.Username, trimmedUser, StringComparison.OrdinalIgnoreCase) &&
-            Accounts.Any(a => !ReferenceEquals(a, account) && string.Equals(a.Username, trimmedUser, StringComparison.OrdinalIgnoreCase)))
-        {
-            _dialogService.ShowMessageBox($"An account with username '{trimmedUser}' already exists.", "Duplicate Username");
-            return false;
-        }
+        string trimmedUser = newUsername.Trim();
 
         account.Username = trimmedUser;
         account.DisplayName = string.IsNullOrWhiteSpace(displayName) ? string.Empty : displayName.Trim();
@@ -635,7 +640,7 @@ public sealed partial class AccountManagerViewModel : BotControlViewModelBase
     {
         PerformInternalSettingsChange(() =>
         {
-            _SaveAccountsInternal();
+            SaveAccounts();
             _settingsService.Set("AutoStartScriptPath", ScriptPath);
             _settingsService.Set("AutoStartScript", StartWithScript);
         });
@@ -656,7 +661,7 @@ public sealed partial class AccountManagerViewModel : BotControlViewModelBase
             return;
         }
 
-        Dispatcher.UIThread.Post(() =>
+        _dispatcherService.Invoke(() =>
         {
             if (_isLaunching)
             {
@@ -664,7 +669,7 @@ public sealed partial class AccountManagerViewModel : BotControlViewModelBase
                 return;
             }
             ReloadAccountsAndGroups();
-        }, DispatcherPriority.Background);
+        });
     }
 
     [RelayCommand]
@@ -692,10 +697,6 @@ public sealed partial class AccountManagerViewModel : BotControlViewModelBase
         a.DisplayName ?? string.Empty,
         a.UseCheck,
         a.Tags.ToList()));
-
-    private void _SaveAccounts() => _accountStore.SaveAccounts(BuildAccountRecords());
-
-    private void _SaveAccountsInternal() => _accountStore.SaveAccounts(BuildAccountRecords());
 
     private void _GetSavedAccounts()
     {
@@ -729,7 +730,7 @@ public sealed partial class AccountManagerViewModel : BotControlViewModelBase
             }
             else
             {
-                AccountItemViewModel accountVm = new(() => _accountStore.AnonymiseAccounts)
+                AccountItemViewModel accountVm = new(() => _accountStore.AnonymiseAccounts, _clipboardService)
                 {
                     Username = record.Username,
                     DisplayName = record.DisplayName,
@@ -782,18 +783,21 @@ public sealed partial class AccountManagerViewModel : BotControlViewModelBase
     }
 
     [RelayCommand]
-    public void OpenScriptsFolder() => _scriptConfigLauncher.OpenScriptsFolder();
+    public void OpenScriptsFolder() => _processService.OpenFolder(ClientFileSources.SkuaScriptsDIR);
 
     [RelayCommand]
-    public void OpenGetScripts() => _scriptConfigLauncher.OpenScriptRepo();
+    public void OpenGetScripts()
+    {
+        _windowService.RegisterManagedWindow("Script Repo", _getScriptRepoVm());
+        _windowService.ShowManagedWindow("Script Repo");
+    }
 
     private void HandleLoadScript(LoadScriptMessage message)
     {
         if (string.IsNullOrEmpty(message.Path))
             return;
 
-        var armyQueue = Ioc.Default.GetService<ArmyQueueViewModel>();
-        if (armyQueue != null && armyQueue.HasPendingScriptTarget)
+        if (_scriptTargetCoordinator.HasPendingArmyQueueTarget)
             return;
 
         ScriptPath = message.Path;

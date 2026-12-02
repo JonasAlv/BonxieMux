@@ -4,7 +4,10 @@ using Skua.Core.Models.Servers;
 using Skua.Core.Utils;
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Linq;
+using System.Net.Sockets;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -21,8 +24,12 @@ public sealed class ServerCatalogService : IServerCatalogService
         "Twilly", "Artix", "Gravelyn", "Sepulchure", "Yorumi", "Safiria", "Galanoth", "Sir Ver"
     ];
 
+    private static readonly byte[] VersionCheckPacket =
+        Encoding.ASCII.GetBytes("<msg t='sys'><body action='verChk' r='0'><ver v='165' /></body></msg>\0");
+
     private readonly ISettingsService _settingsService;
     private readonly IDispatcherService _dispatcherService;
+    private readonly Func<string, int, Task<long?>> _pingProbe;
     private List<Server> _servers = new();
     private DateTime _lastPingRun = DateTime.MinValue;
     private int _pingRunning;
@@ -31,10 +38,14 @@ public sealed class ServerCatalogService : IServerCatalogService
 
     public event Action<IReadOnlyList<Server>>? ServersLoaded;
 
-    public ServerCatalogService(ISettingsService settingsService, IDispatcherService dispatcherService)
+    public ServerCatalogService(
+        ISettingsService settingsService,
+        IDispatcherService dispatcherService,
+        Func<string, int, Task<long?>>? pingProbe = null)
     {
         _settingsService = settingsService;
         _dispatcherService = dispatcherService;
+        _pingProbe = pingProbe ?? ((host, port) => MeasurePingAsync(host, port));
     }
 
     public async Task<IReadOnlyList<Server>> LoadServersAsync()
@@ -80,7 +91,7 @@ public sealed class ServerCatalogService : IServerCatalogService
                 int nearThresholdPercent = Math.Clamp(_settingsService.Get("ServerLatencyNearThresholdPercent", ServerLatencyClassifier.DefaultNearThresholdPercent), 50, 95);
                 await Task.WhenAll(snapshot.Where(s => s.Online).Select(async server =>
                 {
-                    long? ms = await ServerPing.MeasureAsync(server.IP, server.Port);
+                    long? ms = await _pingProbe(server.IP, server.Port);
                     long ping = ms ?? Server.NoAnswer;
                     ServerLatencyStatus status = ServerLatencyClassifier.Classify(ping, thresholdMs, nearThresholdPercent);
                     _dispatcherService.Invoke(() =>
@@ -104,5 +115,68 @@ public sealed class ServerCatalogService : IServerCatalogService
             return _servers.Select(s => s.Name).ToList();
 
         return s_defaultServerNames;
+    }
+
+    public static async Task<long?> MeasurePingAsync(
+        string host,
+        int port,
+        int samples = 3,
+        int timeoutMs = 2500,
+        CancellationToken token = default)
+    {
+        if (string.IsNullOrWhiteSpace(host) || port <= 0)
+            return null;
+
+        List<long> times = new();
+        for (int i = 0; i < samples && !token.IsCancellationRequested; i++)
+        {
+            try
+            {
+                using CancellationTokenSource limit = CancellationTokenSource.CreateLinkedTokenSource(token);
+                limit.CancelAfter(timeoutMs);
+                using TcpClient client = new() { NoDelay = true };
+                await client.ConnectAsync(host, port, limit.Token).ConfigureAwait(false);
+                NetworkStream stream = client.GetStream();
+                byte[] reply = new byte[256];
+                Stopwatch watch = Stopwatch.StartNew();
+                await stream.WriteAsync(VersionCheckPacket, limit.Token).ConfigureAwait(false);
+                StringBuilder message = new();
+                bool answered = false, refused = false;
+                while (!answered && !refused)
+                {
+                    int read = await stream.ReadAsync(reply, limit.Token).ConfigureAwait(false);
+                    if (read == 0)
+                        break;
+                    for (int b = 0; b < read && !answered && !refused; b++)
+                    {
+                        if (reply[b] != 0)
+                        {
+                            message.Append((char)reply[b]);
+                            continue;
+                        }
+                        string text = message.ToString();
+                        message.Clear();
+                        if (text.Contains("action='apiOK'", StringComparison.OrdinalIgnoreCase)
+                            || text.Contains("action=\"apiOK\"", StringComparison.OrdinalIgnoreCase))
+                        {
+                            times.Add(watch.ElapsedMilliseconds);
+                            answered = true;
+                        }
+                        else if (text.Contains("apiKO", StringComparison.OrdinalIgnoreCase))
+                        {
+                            refused = true;
+                        }
+                    }
+                }
+            }
+            catch
+            {
+            }
+        }
+
+        if (times.Count == 0)
+            return null;
+        times.Sort();
+        return times[times.Count / 2];
     }
 }

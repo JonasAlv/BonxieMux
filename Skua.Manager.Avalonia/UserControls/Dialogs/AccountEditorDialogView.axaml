@@ -1,0 +1,37 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="clr-namespace:Skua.Manager.Avalonia.ViewModels"
+             xmlns:icons="clr-namespace:Skua.Shared.Avalonia.Controls.Icons;assembly=Skua.Shared.Avalonia"
+             x:Class="Skua.Manager.Avalonia.UserControls.Dialogs.AccountEditorDialogView"
+             x:DataType="vm:AccountEditorViewModel">
+    <StackPanel Spacing="{DynamicResource UiGapXs}">
+        <TextBlock Text="Username" Classes="field-label" />
+        <TextBox Text="{Binding Username}" PlaceholderText="Username" Margin="0,0,0,6" />
+
+        <TextBlock Text="Display Name" Classes="field-label" />
+        <TextBox Text="{Binding DisplayName}" PlaceholderText="Display Name (optional)" Margin="0,0,0,6" />
+
+        <TextBlock Text="Password" Classes="field-label" />
+        <Grid Margin="0,0,0,6">
+            <TextBox Text="{Binding Password}"
+                     PlaceholderText="Password"
+                     PasswordChar="{Binding PasswordChar}"
+                     Padding="8,6,34,6" />
+            <Button Classes="icon"
+                    Width="{DynamicResource UiControlHeight}"
+                    Height="{DynamicResource UiControlHeight}"
+                    HorizontalAlignment="Right"
+                    VerticalAlignment="Center"
+                    Margin="0,0,2,0"
+                    Command="{Binding ToggleShowPasswordCommand}"
+                    ToolTip.Tip="Show/Hide Password">
+                <icons:Codicon Kind="{Binding PasswordToggleIcon}"
+                               Width="{DynamicResource UiIconMd}"
+                               Height="{DynamicResource UiIconMd}" />
+            </Button>
+        </Grid>
+
+        <TextBlock Text="Tags" Classes="field-label" />
+        <TextBox Text="{Binding Tags}" PlaceholderText="Tags (comma-separated, e.g. farm, daily)" />
+    </StackPanel>
+</UserControl>

@@ -49,7 +49,9 @@ public partial class App : Application
         services.AddTransient<IOptionContainer, OptionContainer>();
         services.AddSingleton<ISettingsService>(_ => new Skua.Shared.Avalonia.Services.SettingsService(Skua.Core.Models.AppRole.Manager));
         services.AddSingleton<IDispatcherService, Skua.Shared.Avalonia.Services.DispatcherService>();
-        services.AddSingleton<IDialogService, DialogService>();
+        services.AddSingleton<IDialogService>(s => new DialogService(
+            s.GetRequiredService<IDispatcherService>(),
+            () => (Current?.ApplicationLifetime as IClassicDesktopStyleApplicationLifetime)?.MainWindow is { IsVisible: true, WindowState: not global::Avalonia.Controls.WindowState.Minimized }));
         services.AddSingleton<IFileDialogService, Skua.Shared.Avalonia.Services.FileDialogService>();
         services.AddSingleton<IWindowService, Skua.Shared.Avalonia.Services.WindowServiceBase>();
         services.AddSingleton<IClientFilesService, ClientFilesService>();
@@ -91,7 +93,10 @@ public partial class App : Application
                     await ScriptStartupUpdater.DownloadMissingAndOutdatedAsync(getScripts, _serviceProvider!.GetRequiredService<IDialogService>());
                 }
             }
-            catch { }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Trace.WriteLine($"Startup script update failed: {ex.Message}");
+            }
         });
 
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
@@ -119,7 +124,7 @@ public partial class App : Application
             _ = appUpdater.CheckForUpdateAsync();
 
         if (settings.Get("SchedulerAutoStart", true))
-            _serviceProvider.GetService<Services.ISchedulerService>()?.Start();
+            _serviceProvider.GetService<Services.Scheduler.ISchedulerService>()?.Start();
     }
 
     private async void OnDesktopExit(object? sender, ControlledApplicationLifetimeExitEventArgs e)

@@ -1,8 +1,6 @@
 using Avalonia;
 using Avalonia.Controls;
-using Avalonia.Input.Platform;
 using Skua.Core.Interfaces.ViewModels;
-using System.Threading.Tasks;
 
 namespace Skua.Manager.Avalonia.UserControls;
 
@@ -18,16 +16,6 @@ internal static class AccountItemInteractionHelper
 
         account.ToggleSelectionCommand.Execute(null);
         return true;
-    }
-
-    public static async Task CopyUsernameAsync(Control control, object? dataContext)
-    {
-        if (dataContext is IAccountItemViewModel account && !string.IsNullOrEmpty(account.Username))
-        {
-            TopLevel? topLevel = TopLevel.GetTopLevel(control);
-            if (topLevel?.Clipboard != null)
-                await topLevel.Clipboard.SetTextAsync(account.Username);
-        }
     }
 
     private static bool IsFromInteractiveControl(object? source, Border boundary)
