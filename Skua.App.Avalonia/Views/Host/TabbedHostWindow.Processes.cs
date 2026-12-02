@@ -441,7 +441,7 @@ public partial class TabbedHostWindow
 
         _tabs[newTab] = info;
         InstancesTabControl.Items.Add(newTab);
-        if (InstancesTabControl.SelectedItem == null)
+        if (!_isGridViewEnabled && InstancesTabControl.SelectedItem == null)
         {
             InstancesTabControl.SelectedItem = newTab;
         }

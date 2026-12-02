@@ -605,6 +605,7 @@ public partial class TabbedHostWindow
                 if (x == _lastX && y == _lastY && w == _lastW && h == _lastH &&
                     _lastGridViewState && n == _lastTabCount)
                 {
+                    PublishChildVisibility(selectedTab, activeWindows);
                     return;
                 }
 
