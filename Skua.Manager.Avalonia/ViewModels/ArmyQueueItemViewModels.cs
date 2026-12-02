@@ -1,8 +1,8 @@
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Skua.Core.Interfaces;
-using Skua.Core.Interfaces.ViewModels;
 using Skua.Core.Models;
+using Skua.Manager.Avalonia.Services.Scripts;
 using System.Collections.ObjectModel;
 using System.IO;
 
@@ -10,14 +10,12 @@ namespace Skua.Manager.Avalonia.ViewModels;
 
 public partial class AccountPickerItemViewModel : ObservableObject
 {
-    public AccountPickerItemViewModel(IAccountItemViewModel account)
+    public AccountPickerItemViewModel(string username, string displayName)
     {
-        Account = account;
-        Username = account.Username;
-        DisplayName = account.DisplayOrUsername;
+        Username = username;
+        DisplayName = displayName;
     }
 
-    public IAccountItemViewModel Account { get; }
     public string Username { get; }
     public string DisplayName { get; }
 
@@ -72,11 +70,7 @@ public partial class ArmyQueueMemberViewModel : ObservableObject
     [RelayCommand]
     private void BrowseScript()
     {
-        string initialDir = !string.IsNullOrWhiteSpace(ScriptPath) && File.Exists(ScriptPath)
-            ? Path.GetDirectoryName(ScriptPath) ?? ClientFileSources.SkuaScriptsDIR
-            : ClientFileSources.SkuaScriptsDIR;
-        string? script = _fileDialogService.OpenFile(initialDir, "Script Files (*.cs)|*.cs|All Files (*.*)|*.*");
-        if (!string.IsNullOrWhiteSpace(script))
+        if (ScriptConfigLauncher.PickScriptFile(_fileDialogService, ScriptPath) is { } script)
             ScriptPath = script;
     }
 
@@ -131,11 +125,7 @@ public partial class ArmyQueueStepViewModel : ObservableObject
     [RelayCommand]
     private void BrowseStepScript()
     {
-        string initialDir = !string.IsNullOrWhiteSpace(StepScriptPath) && File.Exists(StepScriptPath)
-            ? Path.GetDirectoryName(StepScriptPath) ?? ClientFileSources.SkuaScriptsDIR
-            : ClientFileSources.SkuaScriptsDIR;
-        string? script = _fileDialogService.OpenFile(initialDir, "Script Files (*.cs)|*.cs|All Files (*.*)|*.*");
-        if (!string.IsNullOrWhiteSpace(script))
+        if (ScriptConfigLauncher.PickScriptFile(_fileDialogService, StepScriptPath) is { } script)
             StepScriptPath = script;
     }
 

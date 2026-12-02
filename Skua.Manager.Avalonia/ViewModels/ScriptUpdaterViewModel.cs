@@ -52,13 +52,20 @@ public partial class ScriptUpdaterViewModel : BotControlViewModelBase
 
     private async void ReceiveUpdateScriptsMessage(ScriptUpdaterViewModel recipient, UpdateScriptsMessage message)
     {
-        if (message.Reset)
+        try
         {
-            await recipient.ResetScripts(default);
-            return;
-        }
+            if (message.Reset)
+            {
+                await recipient.ResetScripts(default);
+                return;
+            }
 
-        await recipient.UpdateScripts(default);
+            await recipient.UpdateScripts(default);
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Trace.WriteLine($"[ScriptUpdaterViewModel] ReceiveUpdateScriptsMessage failed: {ex}");
+        }
     }
 
     [RelayCommand]
@@ -71,31 +78,32 @@ public partial class ScriptUpdaterViewModel : BotControlViewModelBase
         {
             string skuaPath = ClientFileSources.SkuaScriptsDIR;
             
-            int retries = 5;
-            while (retries > 0)
+            await Task.Run(async () =>
             {
-                try
+                int retries = 5;
+                while (retries > 0)
                 {
-                    if (Directory.Exists(skuaPath))
-                        Directory.Move(skuaPath, $"{skuaPath}-old-{DateTime.Now:yyyyMMdd-HHmmss}");
-                    break;
-                }
-                catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
-                {
-                    retries--;
-                    if (retries == 0) throw;
-                    
-                    GC.Collect();
-                    GC.WaitForPendingFinalizers();
-                    await Task.Delay(300, token);
-                }
-            }
+                    try
+                    {
+                        if (Directory.Exists(skuaPath))
+                            Directory.Move(skuaPath, $"{skuaPath}-old-{DateTime.Now:yyyyMMdd-HHmmss}");
+                        break;
+                    }
+                    catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+                    {
+                        retries--;
+                        if (retries == 0) throw;
 
-            if (!Directory.Exists(skuaPath))
-                Directory.CreateDirectory(skuaPath);
+                        await Task.Delay(300, token);
+                    }
+                }
 
-            if (File.Exists(ClientFileSources.SkuaScriptsCommitFile))
-                File.Delete(ClientFileSources.SkuaScriptsCommitFile);
+                if (!Directory.Exists(skuaPath))
+                    Directory.CreateDirectory(skuaPath);
+
+                if (File.Exists(ClientFileSources.SkuaScriptsCommitFile))
+                    File.Delete(ClientFileSources.SkuaScriptsCommitFile);
+            }, token);
 
             await UpdateScriptsCore(token);
         }

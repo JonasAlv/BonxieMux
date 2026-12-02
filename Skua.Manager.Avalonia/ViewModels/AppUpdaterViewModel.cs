@@ -40,9 +40,16 @@ public partial class AppUpdaterViewModel : ObservableObject
 
         StrongReferenceMessenger.Default.Register<AppUpdaterViewModel, CheckClientUpdateMessage>(this, async (recipient, _) =>
         {
-            await recipient.CheckForUpdateAsync();
-            if (recipient.UpdateAvailable)
-                StrongReferenceMessenger.Default.Send<ShowMainWindowMessage>();
+            try
+            {
+                await recipient.CheckForUpdateAsync();
+                if (recipient.UpdateAvailable)
+                    StrongReferenceMessenger.Default.Send<ShowMainWindowMessage>();
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Trace.WriteLine($"[AppUpdaterViewModel] Background update check failed: {ex}");
+            }
         });
     }
 
@@ -122,6 +129,7 @@ public partial class AppUpdaterViewModel : ObservableObject
         _dispatcherService.Invoke(() =>
         {
             IsChecking = true;
+            UpdateState = AppUpdateState.Downloading;
             UpdateStatus = "Starting download...";
             ProgressValue = 0;
         });
@@ -150,6 +158,7 @@ public partial class AppUpdaterViewModel : ObservableObject
         {
             _dispatcherService.Invoke(() =>
             {
+                UpdateState = AppUpdateState.Failed;
                 UpdateStatus = $"Error updating: {ex.Message}";
                 UpdateAvailable = true;
             });

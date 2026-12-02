@@ -175,10 +175,10 @@ public partial class SchedulerViewModel : BotControlViewModelBase, IDisposable
         _dispatcherService.Invoke(() => FindJobVm(jobId)?.SetStatus(status, kind));
 
     private void OnJobLogged(Guid jobId, string message) =>
-        FindJobVm(jobId)?.AddLog(message);
+        _dispatcherService.Invoke(() => FindJobVm(jobId)?.AddLog(message));
 
     private void OnJobExecutionRecorded(Guid jobId, DateTime startTime, DateTime endTime, string status, string? message) =>
-        FindJobVm(jobId)?.RecordExecution(startTime, endTime, status, message);
+        _dispatcherService.Invoke(() => FindJobVm(jobId)?.RecordExecution(startTime, endTime, status, message));
 
     private void OnJobCompleted(Guid jobId, bool disableOnce) => _dispatcherService.Invoke(() =>
     {

@@ -127,31 +127,41 @@ public sealed class ArmyQueueRunner : IArmyQueueRunner
             DateTime startTime = DateTime.UtcNow;
             HashSet<int> reportedFinished = new();
 
-            while (activeProcesses.Any(p => !p.HasExited))
+            try
             {
-                ct.ThrowIfCancellationRequested();
+                while (activeProcesses.Any(p => !p.HasExited))
+                {
+                    ct.ThrowIfCancellationRequested();
 
-                int completedCount = activeProcesses.Count(p => p.HasExited);
-                int totalCount = activeProcesses.Count;
-                TimeSpan elapsed = DateTime.UtcNow - startTime;
+                    int completedCount = activeProcesses.Count(p => p.HasExited);
+                    int totalCount = activeProcesses.Count;
+                    TimeSpan elapsed = DateTime.UtcNow - startTime;
 
+                    foreach (Process p in activeProcesses)
+                    {
+                        if (p.HasExited && pidToMemberIndex.TryGetValue(p.Id, out int mIdx) && reportedFinished.Add(p.Id))
+                            observer?.OnMemberStatusChanged(i, mIdx, "Finished", p.Id);
+                    }
+
+                    string elapsedStr = elapsed.TotalHours >= 1
+                        ? $"{(int)elapsed.TotalHours}h {elapsed.Minutes:D2}m"
+                        : $"{elapsed.Minutes}m {elapsed.Seconds:D2}s";
+
+                    double pct = ((i * 100.0) / totalSteps) + ((completedCount * 100.0) / (totalSteps * Math.Max(1, totalCount)));
+                    observer?.OnProgressChanged(
+                        stepOneBased,
+                        $"Squad {stepOneBased}/{totalSteps} '{currentStep.Name}': {completedCount}/{totalCount} accounts finished (Runtime: {elapsedStr})",
+                        pct);
+
+                    await Task.Delay(1000, ct);
+                }
+            }
+            finally
+            {
                 foreach (Process p in activeProcesses)
                 {
-                    if (p.HasExited && pidToMemberIndex.TryGetValue(p.Id, out int mIdx) && reportedFinished.Add(p.Id))
-                        observer?.OnMemberStatusChanged(i, mIdx, "Finished", p.Id);
+                    try { p.Dispose(); } catch { }
                 }
-
-                string elapsedStr = elapsed.TotalHours >= 1
-                    ? $"{(int)elapsed.TotalHours}h {elapsed.Minutes:D2}m"
-                    : $"{elapsed.Minutes}m {elapsed.Seconds:D2}s";
-
-                double pct = ((i * 100.0) / totalSteps) + ((completedCount * 100.0) / (totalSteps * Math.Max(1, totalCount)));
-                observer?.OnProgressChanged(
-                    stepOneBased,
-                    $"Squad {stepOneBased}/{totalSteps} '{currentStep.Name}': {completedCount}/{totalCount} accounts finished (Runtime: {elapsedStr})",
-                    pct);
-
-                await Task.Delay(1000, ct);
             }
 
             observer?.OnStepStatusChanged(i, "Completed");

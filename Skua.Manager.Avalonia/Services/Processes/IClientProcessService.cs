@@ -31,7 +31,7 @@ public interface IClientProcessService : IDisposable
     IReadOnlyList<ProcessInfo> GetTrackedProcesses();
     ProcessStartInfo BuildStartInfo(ClientLaunchRequest request);
     Process? Launch(ClientLaunchRequest request);
-    IReadOnlyList<Process> FindProcessesForAccount(string username);
+    bool HasRunningProcessForAccount(string username);
     Task StopAsync(ProcessInfo procInfo);
     Task StopAsync(Process process);
     Task StopAllAsync();

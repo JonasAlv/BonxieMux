@@ -18,6 +18,7 @@ using Skua.Manager.Avalonia.ViewModels;
 using Skua.Shared.Avalonia.Services;
 using Skua.Shared.Avalonia.Controls.Theming;
 using System;
+using System.Threading;
 
 namespace Skua.Manager.Avalonia;
 
@@ -79,23 +80,33 @@ public partial class App : Application
                 Skua.Shared.Avalonia.Services.AppIdentity.Manager);
         });
 
+        ServiceProvider? startupProvider = _serviceProvider;
+        CancellationToken shutdownToken = _shutdownCts.Token;
         System.Threading.Tasks.Task.Run(async () =>
         {
             try
             {
-                IGetScriptsService? getScripts = _serviceProvider?.GetService<IGetScriptsService>();
+                if (startupProvider is null || shutdownToken.IsCancellationRequested)
+                    return;
+
+                IGetScriptsService? getScripts = startupProvider.GetService<IGetScriptsService>();
                 if (getScripts is null)
                     return;
 
-                await getScripts.RefreshScriptsAsync(null, default);
+                await getScripts.RefreshScriptsAsync(null, shutdownToken);
 
-                ISettingsService settings = _serviceProvider!.GetRequiredService<ISettingsService>();
+                if (shutdownToken.IsCancellationRequested)
+                    return;
+
+                ISettingsService settings = startupProvider.GetRequiredService<ISettingsService>();
                 if (settings.Get<bool>("CheckBotScriptsUpdates") && settings.Get<bool>("AutoUpdateBotScripts")
                     && (getScripts.Missing > 0 || getScripts.Outdated > 0))
                 {
-                    await ScriptStartupUpdater.DownloadMissingAndOutdatedAsync(getScripts, _serviceProvider!.GetRequiredService<IDialogService>());
+                    await ScriptStartupUpdater.DownloadMissingAndOutdatedAsync(getScripts, startupProvider.GetRequiredService<IDialogService>());
                 }
             }
+            catch (OperationCanceledException) { }
+            catch (ObjectDisposedException) { }
             catch (Exception ex)
             {
                 System.Diagnostics.Trace.WriteLine($"Startup script update failed: {ex.Message}");
@@ -130,20 +141,35 @@ public partial class App : Application
             _serviceProvider.GetService<Services.Scheduler.ISchedulerService>()?.Start();
     }
 
-    private async void OnDesktopExit(object? sender, ControlledApplicationLifetimeExitEventArgs e)
+    private readonly System.Threading.CancellationTokenSource _shutdownCts = new();
+
+    private void OnDesktopExit(object? sender, ControlledApplicationLifetimeExitEventArgs e)
     {
+        try { _shutdownCts.Cancel(); } catch { }
+
+        ServiceProvider? provider = System.Threading.Interlocked.Exchange(ref _serviceProvider, null);
+        if (provider is null)
+            return;
+
         try
         {
-            if (_serviceProvider?.GetService<IThemeService>() is AvaloniaThemeService ats)
+            if (provider.GetService<IThemeService>() is AvaloniaThemeService ats)
                 ats.FlushPendingSave();
         }
         catch { }
 
-        if (_serviceProvider != null)
+        try
         {
-            await _serviceProvider.GetRequiredService<IDiagnosticsService>().DisposeAsync();
-            await _serviceProvider.DisposeAsync();
-            _serviceProvider = null;
+            System.Threading.Tasks.Task.Run(async () =>
+            {
+                try { await provider.GetRequiredService<IDiagnosticsService>().DisposeAsync(); } catch { }
+                try { await provider.DisposeAsync(); } catch { }
+            }).Wait(TimeSpan.FromMilliseconds(1500));
+        }
+        catch { }
+        finally
+        {
+            try { _shutdownCts.Dispose(); } catch { }
         }
     }
 

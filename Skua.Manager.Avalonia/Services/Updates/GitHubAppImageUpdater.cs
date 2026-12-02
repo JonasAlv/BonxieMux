@@ -308,7 +308,7 @@ public sealed class GitHubAppImageUpdater : IAppUpdateService
         return null;
     }
 
-    private static void InstallDownloadedAppImages(string tempDir, string targetDir)
+    internal static void InstallDownloadedAppImages(string tempDir, string targetDir)
     {
         UnixFileMode execMode =
             UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute |
@@ -319,11 +319,36 @@ public sealed class GitHubAppImageUpdater : IAppUpdateService
         {
             string fileName = Path.GetFileName(downloaded);
             bool isManager = fileName.StartsWith(AppImageUtils.ManagerPrefix, StringComparison.OrdinalIgnoreCase);
+            string destination = Path.Combine(targetDir, fileName);
+            string stagedPath = Path.Combine(targetDir, $".{fileName}.{Guid.NewGuid():N}.tmp");
 
-            try { File.SetUnixFileMode(downloaded, execMode); } catch { }
+            try
+            {
+                try
+                {
+                    File.Move(downloaded, stagedPath, overwrite: true);
+                }
+                catch
+                {
+                    File.Copy(downloaded, stagedPath, overwrite: true);
+                    try { File.Delete(downloaded); } catch { }
+                }
+
+                try { File.SetUnixFileMode(stagedPath, execMode); } catch { }
+                File.Move(stagedPath, destination, overwrite: true);
+                try { File.SetUnixFileMode(destination, execMode); } catch { }
+            }
+            catch
+            {
+                try { if (File.Exists(stagedPath)) File.Delete(stagedPath); } catch { }
+                throw;
+            }
 
             foreach (string existing in Directory.GetFiles(targetDir, "*.AppImage"))
             {
+                if (string.Equals(existing, destination, StringComparison.OrdinalIgnoreCase))
+                    continue;
+
                 string existingName = Path.GetFileName(existing);
                 bool existingIsManager = existingName.StartsWith(AppImageUtils.ManagerPrefix, StringComparison.OrdinalIgnoreCase);
                 bool existingIsClient = existingName.StartsWith(AppImageUtils.ClientPrefix, StringComparison.OrdinalIgnoreCase) && !existingIsManager;
@@ -333,22 +358,6 @@ public sealed class GitHubAppImageUpdater : IAppUpdateService
                     try { File.Delete(existing); } catch { }
                 }
             }
-
-            string destination = Path.Combine(targetDir, fileName);
-            try { if (File.Exists(destination)) File.Delete(destination); } catch { }
-
-            try
-            {
-                File.Move(downloaded, destination, overwrite: true);
-            }
-            catch
-            {
-                try { if (File.Exists(destination)) File.Delete(destination); } catch { }
-                File.Copy(downloaded, destination, overwrite: true);
-                try { File.Delete(downloaded); } catch { }
-            }
-
-            try { File.SetUnixFileMode(destination, execMode); } catch { }
         }
     }
 

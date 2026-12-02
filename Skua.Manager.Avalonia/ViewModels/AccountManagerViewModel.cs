@@ -26,7 +26,7 @@ namespace Skua.Manager.Avalonia.ViewModels;
 
 public sealed record RequestReplaceAccountInGroupMessage(IGroupItemViewModel Group, IAccountItemViewModel Account);
 
-public sealed partial class AccountManagerViewModel : BotControlViewModelBase
+public sealed partial class AccountManagerViewModel : BotControlViewModelBase, IAccountItemHost, IGroupItemHost
 {
     public AccountManagerViewModel(
         ISettingsService settingsService,
@@ -40,7 +40,6 @@ public sealed partial class AccountManagerViewModel : BotControlViewModelBase
         IWindowService windowService,
         IDispatcherService dispatcherService,
         IClipboardService clipboardService,
-        IScriptTargetCoordinator scriptTargetCoordinator,
         Func<Skua.Shared.Avalonia.ViewModels.ScriptRepo.ScriptRepoViewModel> getScriptRepoVm)
         : base("Accounts")
     {
@@ -48,21 +47,16 @@ public sealed partial class AccountManagerViewModel : BotControlViewModelBase
         _windowService = windowService;
         _dispatcherService = dispatcherService;
         _clipboardService = clipboardService;
-        _scriptTargetCoordinator = scriptTargetCoordinator;
         _getScriptRepoVm = getScriptRepoVm;
-        IMessengerExtensions.Register<AccountManagerViewModel, RemoveAccountMessage>(Messenger, this, (r, m) => r._RemoveAccount(m.Account));
-        IMessengerExtensions.Register<AccountManagerViewModel, AccountSelectedMessage>(Messenger, this, AccountSelected);
-        IMessengerExtensions.Register<AccountManagerViewModel, StartAccountMessage>(Messenger, this, (r, m) => r._StartAccount(m.Account, m.WithScript));
-        IMessengerExtensions.Register<AccountManagerViewModel, RemoveGroupMessage>(Messenger, this, (r, m) => r._RemoveGroup(m.Group));
-        IMessengerExtensions.Register<AccountManagerViewModel, RenameGroupMessage>(Messenger, this, (r, m) => r._RenameGroup(m.Group));
         IMessengerExtensions.Register<AccountManagerViewModel, RemoveAccountFromGroupMessage>(Messenger, this, (r, m) => r._RemoveAccountFromGroup(m.Group, m.Account));
         IMessengerExtensions.Register<AccountManagerViewModel, ReplaceAccountInGroupMessage>(Messenger, this, (r, m) => r._ReplaceAccountInGroup(m.Group, m.CurrentAccount, m.ReplacementAccount));
         IMessengerExtensions.Register<AccountManagerViewModel, RequestReplaceAccountInGroupMessage>(Messenger, this, (r, m) => r.ReplaceAccountInGroupPrompt(m.Group, m.Account));
         IMessengerExtensions.Register<AccountManagerViewModel, RefreshAccountDisplayNamesMessage>(Messenger, this, (r, _) => r.RefreshAccountDisplayNames());
-        IMessengerExtensions.Register<AccountManagerViewModel, StartGroupMessage>(Messenger, this, (r, m) => r._StartGroup(m.Group, m.WithScript, m.NewWindow));
-        IMessengerExtensions.Register<AccountManagerViewModel, EditAccountMessage>(Messenger, this, (r, m) => r.EditAccountPrompt(m.Account));
-        IMessengerExtensions.Register<AccountManagerViewModel, AddAccountToGroupMessage>(Messenger, this, (r, m) => r.AddAccountToGroupPrompt(m.Account));
-        IMessengerExtensions.Register<AccountManagerViewModel, AddTagsMessage>(Messenger, this, (r, m) => r.EditAccountTagsPrompt(m.Account));
+        WeakReferenceMessenger.Default.Register<AccountManagerViewModel, ScriptRepoTargetClaimedMessage>(this, (r, m) =>
+        {
+            if (m.ForArmyQueue)
+                r._expectingScriptFromRepo = false;
+        });
         StrongReferenceMessenger.Default.Register<AccountManagerViewModel, LoadScriptMessage, int>(this,
             (int)MessageChannels.ScriptStatus, (r, m) => r.HandleLoadScript(m));
 
@@ -100,7 +94,7 @@ public sealed partial class AccountManagerViewModel : BotControlViewModelBase
     private readonly IWindowService _windowService;
     private readonly IDispatcherService _dispatcherService;
     private readonly IClipboardService _clipboardService;
-    private readonly IScriptTargetCoordinator _scriptTargetCoordinator;
+    private bool _expectingScriptFromRepo;
     private readonly Func<Skua.Shared.Avalonia.ViewModels.ScriptRepo.ScriptRepoViewModel> _getScriptRepoVm;
 
     public RangedObservableCollection<IAccountItemViewModel> Accounts { get; }
@@ -253,7 +247,7 @@ public sealed partial class AccountManagerViewModel : BotControlViewModelBase
         }
         else
         {
-            AccountItemViewModel newAccount = new(() => _accountStore.AnonymiseAccounts, _clipboardService)
+            AccountItemViewModel newAccount = new(() => _accountStore.AnonymiseAccounts, _clipboardService, this)
             {
                 Username = username,
                 Password = password,
@@ -384,13 +378,20 @@ public sealed partial class AccountManagerViewModel : BotControlViewModelBase
         ReindexAccounts();
     }
 
-    private void AccountSelected(AccountManagerViewModel recipient, AccountSelectedMessage message)
+    public void OnAccountSelectionChanged()
     {
-        if (message.Add)
-            recipient.SelectedAccountQuant++;
-        else
-            recipient.SelectedAccountQuant--;
+        SelectedAccountQuant = Accounts.Count(a => a.UseCheck);
     }
+
+    public void EditAccount(IAccountItemViewModel account) => EditAccountPrompt(account);
+    public void RemoveAccount(IAccountItemViewModel account) => _RemoveAccount(account);
+    public void EditAccountTags(IAccountItemViewModel account) => EditAccountTagsPrompt(account);
+    public void StartAccount(IAccountItemViewModel account, bool withScript) => _StartAccount(account, withScript);
+    public void AddAccountToGroup(IAccountItemViewModel account) => AddAccountToGroupPrompt(account);
+    public void RemoveGroup(IGroupItemViewModel group) => _RemoveGroup(group);
+    public void RenameGroup(IGroupItemViewModel group) => _RenameGroup(group);
+    public Task StartGroupAsync(IGroupItemViewModel group, bool withScript, bool newWindow = false) =>
+        _StartGroupAsync(group, withScript, newWindow);
 
 
     public void RefreshTagFilters()
@@ -688,7 +689,10 @@ public sealed partial class AccountManagerViewModel : BotControlViewModelBase
             RefreshTagFilters();
             ApplyTagFilter();
         }
-        catch { }
+        catch (Exception ex)
+        {
+            Trace.WriteLine($"[AccountManagerViewModel] ReloadAccountsAndGroups failed: {ex}");
+        }
     }
 
     private IEnumerable<AccountRecord> BuildAccountRecords() => Accounts.Select(a => new AccountRecord(
@@ -730,7 +734,7 @@ public sealed partial class AccountManagerViewModel : BotControlViewModelBase
             }
             else
             {
-                AccountItemViewModel accountVm = new(() => _accountStore.AnonymiseAccounts, _clipboardService)
+                AccountItemViewModel accountVm = new(() => _accountStore.AnonymiseAccounts, _clipboardService, this)
                 {
                     Username = record.Username,
                     DisplayName = record.DisplayName,
@@ -773,10 +777,7 @@ public sealed partial class AccountManagerViewModel : BotControlViewModelBase
     [RelayCommand]
     public void ChangeScriptPath()
     {
-        string initialDir = !string.IsNullOrWhiteSpace(ScriptPath) && File.Exists(ScriptPath)
-            ? Path.GetDirectoryName(ScriptPath) ?? ClientFileSources.SkuaScriptsDIR
-            : ClientFileSources.SkuaScriptsDIR;
-        string? folderPath = _fileService.OpenFile(initialDir, "Skua Scripts (*.cs)|*.cs|All Files (*.*)|*.*");
+        string? folderPath = _scriptConfigLauncher.PickScriptFile(ScriptPath);
 
         if (!string.IsNullOrEmpty(folderPath))
             ScriptPath = folderPath;
@@ -788,18 +789,18 @@ public sealed partial class AccountManagerViewModel : BotControlViewModelBase
     [RelayCommand]
     public void OpenGetScripts()
     {
+        _expectingScriptFromRepo = true;
+        WeakReferenceMessenger.Default.Send(new ScriptRepoTargetClaimedMessage(false));
         _windowService.RegisterManagedWindow("Script Repo", _getScriptRepoVm());
         _windowService.ShowManagedWindow("Script Repo");
     }
 
     private void HandleLoadScript(LoadScriptMessage message)
     {
-        if (string.IsNullOrEmpty(message.Path))
+        if (string.IsNullOrEmpty(message.Path) || !_expectingScriptFromRepo)
             return;
 
-        if (_scriptTargetCoordinator.HasPendingArmyQueueTarget)
-            return;
-
+        _expectingScriptFromRepo = false;
         ScriptPath = message.Path;
 
         _dialogService.ShowMessageBox($"Script loaded: {Path.GetFileName(message.Path)}", "Script Loaded");

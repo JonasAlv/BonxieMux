@@ -202,7 +202,7 @@ public sealed class ScheduledJobExecutor
         {
             foreach (AccountRecord acc in accounts)
             {
-                if (_clientProcessService.FindProcessesForAccount(acc.Username).Count > 0)
+                if (_clientProcessService.HasRunningProcessForAccount(acc.Username))
                 {
                     observer.OnLog($"Account '{acc.Username}' is currently busy in an active session.");
                     throw new OperationCanceledException($"Account '{acc.Username}' is busy; trigger skipped as per conflict policy.");
@@ -211,14 +211,15 @@ public sealed class ScheduledJobExecutor
         }
 
         List<Task> tasks = new(accounts.Count);
+        using CancellationTokenSource runCts = CancellationTokenSource.CreateLinkedTokenSource(token);
         bool allAwaited = false;
         try
         {
             for (int i = 0; i < accounts.Count; i++)
             {
-                token.ThrowIfCancellationRequested();
+                runCts.Token.ThrowIfCancellationRequested();
                 AccountRecord acc = accounts[i];
-                await HandleConcurrencyPolicyAsync(conflictPolicy, acc.Username, observer, token);
+                await HandleConcurrencyPolicyAsync(conflictPolicy, acc.Username, observer, runCts.Token);
 
                 tasks.Add(ExecuteWithLoginRetryAsync(
                     acc,
@@ -229,10 +230,10 @@ public sealed class ScheduledJobExecutor
                     exitOnFinish,
                     stepLabel,
                     observer,
-                    token));
+                    runCts.Token));
 
                 if (i < accounts.Count - 1)
-                    await Task.Delay(3000, token);
+                    await Task.Delay(3000, runCts.Token);
             }
 
             await Task.WhenAll(tasks);
@@ -242,6 +243,7 @@ public sealed class ScheduledJobExecutor
         {
             if (!allAwaited && tasks.Count > 0)
             {
+                try { runCts.Cancel(); } catch { }
                 try { await Task.WhenAll(tasks); } catch { }
             }
         }
@@ -270,16 +272,12 @@ public sealed class ScheduledJobExecutor
                 : $"Launching client for '{acc.DisplayOrUsername}' on server '{server ?? "Twilly"}'{attemptStr}...";
             observer.OnLog(launchDesc);
 
-            Process? proc = LaunchAccount(acc, scriptPath, optionsStorage, playlistPath, server, exitOnFinish);
+            using Process? proc = LaunchAccount(acc, scriptPath, optionsStorage, playlistPath, server, exitOnFinish);
             if (proc is null)
                 throw new InvalidOperationException($"Failed to launch client process for account '{acc.Username}'.");
 
             observer.OnLog($"Client process started (PID: {proc.Id}). Waiting for completion...");
-            while (!proc.HasExited)
-            {
-                token.ThrowIfCancellationRequested();
-                await Task.Delay(1000, token);
-            }
+            await proc.WaitForExitAsync(token).ConfigureAwait(false);
 
             observer.OnLog($"Client process (PID: {proc.Id}) exited with code {proc.ExitCode}.");
 
@@ -342,7 +340,7 @@ public sealed class ScheduledJobExecutor
         IScheduledJobObserver observer,
         CancellationToken token)
     {
-        bool IsAccountBusy() => _clientProcessService.FindProcessesForAccount(username).Count > 0;
+        bool IsAccountBusy() => _clientProcessService.HasRunningProcessForAccount(username);
 
         if (!IsAccountBusy())
             return;

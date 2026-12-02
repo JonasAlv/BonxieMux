@@ -6,11 +6,13 @@ using Skua.Core.Interfaces;
 using Skua.Core.Interfaces.ViewModels;
 using Skua.Core.Messaging;
 using Skua.Core.Models;
+using Skua.Manager.Avalonia.Services.Accounts;
 using Skua.Manager.Avalonia.Services.ArmyQueue;
 using Skua.Manager.Avalonia.Services.Scripts;
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
+using System.Collections.Specialized;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
@@ -20,9 +22,11 @@ using System.Threading.Tasks;
 
 namespace Skua.Manager.Avalonia.ViewModels;
 
+internal sealed record ScriptRepoTargetClaimedMessage(bool ForArmyQueue);
+
 public partial class ArmyQueueViewModel : ObservableRecipient
 {
-    private readonly AccountManagerViewModel _accountManager;
+    private readonly IAccountStore _accountStore;
     private readonly ISettingsService _settingsService;
     private readonly IDialogService _dialogService;
     private readonly IFileDialogService _fileService;
@@ -36,14 +40,12 @@ public partial class ArmyQueueViewModel : ObservableRecipient
 
     private ArmyQueueStepViewModel? _pendingScriptTargetStep;
     private ArmyQueueMemberViewModel? _pendingScriptTargetMember;
-    public bool HasPendingScriptTarget => _pendingScriptTargetStep != null || _pendingScriptTargetMember != null;
 
     private readonly IWindowService _windowService;
-    private readonly IScriptTargetCoordinator _scriptTargetCoordinator;
     private readonly Func<Skua.Shared.Avalonia.ViewModels.ScriptRepo.ScriptRepoViewModel> _getScriptRepoVm;
 
     public ArmyQueueViewModel(
-        AccountManagerViewModel accountManager,
+        IAccountStore accountStore,
         ISettingsService settingsService,
         IDialogService dialogService,
         IFileDialogService fileService,
@@ -51,11 +53,10 @@ public partial class ArmyQueueViewModel : ObservableRecipient
         IArmyQueueStore armyQueueStore,
         IArmyQueueRunner armyQueueRunner,
         IWindowService windowService,
-        IScriptTargetCoordinator scriptTargetCoordinator,
         Func<Skua.Shared.Avalonia.ViewModels.ScriptRepo.ScriptRepoViewModel> getScriptRepoVm,
         IProcessService? processService = null)
     {
-        _accountManager = accountManager;
+        _accountStore = accountStore;
         _settingsService = settingsService;
         _dialogService = dialogService;
         _fileService = fileService;
@@ -64,7 +65,6 @@ public partial class ArmyQueueViewModel : ObservableRecipient
         _armyQueueStore = armyQueueStore;
         _armyQueueRunner = armyQueueRunner;
         _windowService = windowService;
-        _scriptTargetCoordinator = scriptTargetCoordinator;
         _getScriptRepoVm = getScriptRepoVm;
 
         Steps = new ObservableCollection<ArmyQueueStepViewModel>();
@@ -75,6 +75,14 @@ public partial class ArmyQueueViewModel : ObservableRecipient
 
         StrongReferenceMessenger.Default.Register<ArmyQueueViewModel, LoadScriptMessage, int>(this,
             (int)MessageChannels.ScriptStatus, (r, m) => r.HandleLoadScript(m));
+        WeakReferenceMessenger.Default.Register<ArmyQueueViewModel, ScriptRepoTargetClaimedMessage>(this, (r, m) =>
+        {
+            if (!m.ForArmyQueue)
+            {
+                r._pendingScriptTargetStep = null;
+                r._pendingScriptTargetMember = null;
+            }
+        });
 
         LoadPresetsList();
         LoadActiveQueueOrDefaults();
@@ -83,6 +91,7 @@ public partial class ArmyQueueViewModel : ObservableRecipient
 
     private void OpenScriptRepo()
     {
+        WeakReferenceMessenger.Default.Send(new ScriptRepoTargetClaimedMessage(ForArmyQueue: true));
         _windowService.RegisterManagedWindow("Script Repo", _getScriptRepoVm());
         _windowService.ShowManagedWindow("Script Repo");
     }
@@ -92,7 +101,6 @@ public partial class ArmyQueueViewModel : ObservableRecipient
     {
         _pendingScriptTargetStep = step ?? SelectedStep;
         _pendingScriptTargetMember = null;
-        _scriptTargetCoordinator.HasPendingArmyQueueTarget = HasPendingScriptTarget;
         OpenScriptRepo();
     }
 
@@ -102,7 +110,6 @@ public partial class ArmyQueueViewModel : ObservableRecipient
         if (member == null) return;
         _pendingScriptTargetMember = member;
         _pendingScriptTargetStep = null;
-        _scriptTargetCoordinator.HasPendingArmyQueueTarget = true;
         OpenScriptRepo();
     }
 
@@ -115,14 +122,12 @@ public partial class ArmyQueueViewModel : ObservableRecipient
         {
             _pendingScriptTargetMember.ScriptPath = message.Path;
             _pendingScriptTargetMember = null;
-            _scriptTargetCoordinator.HasPendingArmyQueueTarget = false;
             AutoSave();
         }
         else if (_pendingScriptTargetStep != null)
         {
             _pendingScriptTargetStep.StepScriptPath = message.Path;
             _pendingScriptTargetStep = null;
-            _scriptTargetCoordinator.HasPendingArmyQueueTarget = false;
             AutoSave();
         }
     }
@@ -308,6 +313,8 @@ public partial class ArmyQueueViewModel : ObservableRecipient
         {
             step.Name = "Squad 1";
             step.StepScriptPath = null;
+            foreach (ArmyQueueMemberViewModel member in step.Members)
+                member.PropertyChanged -= OnMemberPropertyChanged;
             step.Members.Clear();
             SelectedStep = step;
             AutoSave();
@@ -315,6 +322,7 @@ public partial class ArmyQueueViewModel : ObservableRecipient
         }
 
         int index = Steps.IndexOf(step);
+        DetachStepEvents(step);
         Steps.Remove(step);
         if (SelectedStep == step)
         {
@@ -376,7 +384,8 @@ public partial class ArmyQueueViewModel : ObservableRecipient
             return;
 
         IsPaused = true;
-        _pauseTcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        TaskCompletionSource<bool> tcs = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        Interlocked.Exchange(ref _pauseTcs, tcs);
         StatusText = "Queue PAUSED. Current squad will finish, but won't start next squad until resumed.";
     }
 
@@ -387,7 +396,7 @@ public partial class ArmyQueueViewModel : ObservableRecipient
             return;
 
         IsPaused = false;
-        _pauseTcs?.TrySetResult(true);
+        Interlocked.Exchange(ref _pauseTcs, null)?.TrySetResult(true);
         StatusText = "Queue resumed. Proceeding...";
     }
 
@@ -407,9 +416,11 @@ public partial class ArmyQueueViewModel : ObservableRecipient
         AccountPickerSearchText = string.Empty;
         _allPickerAccounts.Clear();
 
-        foreach (IAccountItemViewModel acc in _accountManager.Accounts)
+        foreach (AccountRecord acc in _accountStore.LoadAccounts())
         {
-            _allPickerAccounts.Add(new AccountPickerItemViewModel(acc)
+            _allPickerAccounts.Add(new AccountPickerItemViewModel(
+                acc.Username,
+                _accountStore.AnonymiseAccounts ? "Anon" : acc.DisplayOrUsername)
             {
                 IsSelected = currentMembers.Contains(acc.Username)
             });
@@ -434,7 +445,10 @@ public partial class ArmyQueueViewModel : ObservableRecipient
         for (int i = SelectedStep.Members.Count - 1; i >= 0; i--)
         {
             if (!selectedUsernames.Contains(SelectedStep.Members[i].Username))
+            {
+                SelectedStep.Members[i].PropertyChanged -= OnMemberPropertyChanged;
                 SelectedStep.Members.RemoveAt(i);
+            }
         }
 
         foreach (var item in selected)
@@ -485,13 +499,15 @@ public partial class ArmyQueueViewModel : ObservableRecipient
     [RelayCommand]
     public void ImportGroupAsStep()
     {
-        ListSelectionDialogViewModel<IGroupItemViewModel> dialog = new(_accountManager.Groups, g => g.Name, "Select group");
+        IReadOnlyList<AccountGroupRecord> groups = _accountStore.LoadGroups();
+        ListSelectionDialogViewModel<AccountGroupRecord> dialog = new(groups, g => g.Name, "Select group");
         if (_dialogService.ShowDialog(dialog, "Import Group as Squad") == true && dialog.Selected != null)
         {
             ArmyQueueStepViewModel step = new(_fileService, _processService, dialog.Selected.Name);
-            foreach (IAccountItemViewModel acc in dialog.Selected.Accounts)
+            foreach (AccountRecord acc in _accountStore.GetGroupAccounts(dialog.Selected.Name))
             {
-                step.Members.Add(new ArmyQueueMemberViewModel(acc.Username, acc.DisplayOrUsername, _fileService, _processService));
+                string display = _accountStore.AnonymiseAccounts ? "Anon" : acc.DisplayOrUsername;
+                step.Members.Add(new ArmyQueueMemberViewModel(acc.Username, display, _fileService, _processService));
             }
             AttachStepEvents(step);
             Steps.Add(step);
@@ -609,6 +625,8 @@ public partial class ArmyQueueViewModel : ObservableRecipient
 
     private void ApplyStepsFromConfig(ArmyQueueConfig config)
     {
+        foreach (ArmyQueueStepViewModel existing in Steps)
+            DetachStepEvents(existing);
         Steps.Clear();
         foreach (ArmyQueueStep s in config.Steps)
         {
@@ -631,11 +649,19 @@ public partial class ArmyQueueViewModel : ObservableRecipient
         step.PropertyChanged += OnStepPropertyChanged;
         step.Members.CollectionChanged -= OnMembersCollectionChanged;
         step.Members.CollectionChanged += OnMembersCollectionChanged;
-        foreach (var m in step.Members)
+        foreach (ArmyQueueMemberViewModel m in step.Members)
         {
             m.PropertyChanged -= OnMemberPropertyChanged;
             m.PropertyChanged += OnMemberPropertyChanged;
         }
+    }
+
+    private void DetachStepEvents(ArmyQueueStepViewModel step)
+    {
+        step.PropertyChanged -= OnStepPropertyChanged;
+        step.Members.CollectionChanged -= OnMembersCollectionChanged;
+        foreach (ArmyQueueMemberViewModel m in step.Members)
+            m.PropertyChanged -= OnMemberPropertyChanged;
     }
 
     private void OnStepPropertyChanged(object? sender, PropertyChangedEventArgs e)
@@ -643,8 +669,13 @@ public partial class ArmyQueueViewModel : ObservableRecipient
         AutoSave();
     }
 
-    private void OnMembersCollectionChanged(object? sender, System.Collections.Specialized.NotifyCollectionChangedEventArgs e)
+    private void OnMembersCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {
+        if (e.OldItems != null)
+        {
+            foreach (ArmyQueueMemberViewModel m in e.OldItems)
+                m.PropertyChanged -= OnMemberPropertyChanged;
+        }
         if (e.NewItems != null)
         {
             foreach (ArmyQueueMemberViewModel m in e.NewItems)

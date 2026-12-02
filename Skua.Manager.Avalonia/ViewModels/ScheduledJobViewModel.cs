@@ -244,19 +244,15 @@ public partial class ScheduledJobViewModel : ObservableObject
         Job.LastResult = status;
 
         var itemVm = new ScheduleExecutionItemViewModel(record, _settingsService, SelectExecution);
+        History.Insert(0, itemVm);
+        if (History.Count > 20)
+            History.RemoveAt(History.Count - 1);
 
-        DispatchUi(() =>
-        {
-            History.Insert(0, itemVm);
-            if (History.Count > 20)
-                History.RemoveAt(History.Count - 1);
-
-            Job.History = History.Select(h => h.Record).ToList();
-            OnPropertyChanged(nameof(HasHistory));
-            OnPropertyChanged(nameof(HistoryCountText));
-            RefreshDisplayStrings(true);
-            _schedulerService.SaveJobs();
-        });
+        Job.History = History.Select(h => h.Record).ToList();
+        OnPropertyChanged(nameof(HasHistory));
+        OnPropertyChanged(nameof(HistoryCountText));
+        RefreshDisplayStrings(true);
+        _schedulerService.SaveJobs();
     }
 
     public void SetStatus(string status, JobStatusKind kind)

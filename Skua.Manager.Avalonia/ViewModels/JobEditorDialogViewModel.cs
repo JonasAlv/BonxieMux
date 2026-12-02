@@ -416,10 +416,7 @@ public partial class JobEditorDialogViewModel : ObservableObject
     [RelayCommand]
     private void AddScriptStep()
     {
-        string? file = _fileDialogService.OpenFile(
-            ClientFileSources.SkuaScriptsDIR,
-            "Script Files (*.cs)|*.cs|All Files (*.*)|*.*");
-
+        string? file = _scriptConfigLauncher.PickScriptFile();
         if (!string.IsNullOrWhiteSpace(file))
         {
             var step = new ScheduleScriptStepViewModel

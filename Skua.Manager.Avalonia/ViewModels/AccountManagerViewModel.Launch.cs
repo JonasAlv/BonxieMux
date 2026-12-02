@@ -120,7 +120,7 @@ public sealed partial class AccountManagerViewModel
         _LaunchAcc(account.Username, account.Password, account.DisplayName, runScript);
     }
 
-    private async void _StartGroup(IGroupItemViewModel group, bool withScript, bool newWindow = false)
+    private async Task _StartGroupAsync(IGroupItemViewModel group, bool withScript, bool newWindow = false)
     {
         if (_isLaunching)
             return;

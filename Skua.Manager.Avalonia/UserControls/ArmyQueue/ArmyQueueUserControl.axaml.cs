@@ -18,7 +18,19 @@ public partial class ArmyQueueUserControl : UserControl
     {
         InitializeComponent();
         DataContextChanged += OnDataContextChanged;
-        Loaded += (s, e) => (DataContext as ArmyQueueViewModel)?.EnsureSelection();
+        Loaded += (_, _) => (DataContext as ArmyQueueViewModel)?.EnsureSelection();
+        Unloaded += OnUnloaded;
+    }
+
+    private void OnUnloaded(object? sender, EventArgs e)
+    {
+        if (_currentVm != null)
+        {
+            _currentVm.PropertyChanged -= OnViewModelPropertyChanged;
+            _currentVm = null;
+        }
+        _draggedStep = null;
+        _dragPressedArgs = null;
     }
 
     private void OnDataContextChanged(object? sender, EventArgs e)
@@ -64,10 +76,16 @@ public partial class ArmyQueueUserControl : UserControl
         ArmyQueueStepViewModel step = _draggedStep;
         PointerPressedEventArgs pressedArgs = _dragPressedArgs;
         _dragPressedArgs = null;
-        DataTransfer data = new();
-        data.Add(DataTransferItem.Create(StepDragFormat, step));
-        await DragDrop.DoDragDropAsync(pressedArgs, data, DragDropEffects.Move);
-        _draggedStep = null;
+        try
+        {
+            DataTransfer data = new();
+            data.Add(DataTransferItem.Create(StepDragFormat, step));
+            await DragDrop.DoDragDropAsync(pressedArgs, data, DragDropEffects.Move);
+        }
+        finally
+        {
+            _draggedStep = null;
+        }
     }
 
     private static readonly DataFormat<ArmyQueueStepViewModel> StepDragFormat =

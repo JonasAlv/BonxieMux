@@ -30,11 +30,12 @@ public sealed class ServerCatalogService : IServerCatalogService
     private readonly ISettingsService _settingsService;
     private readonly IDispatcherService _dispatcherService;
     private readonly Func<string, int, Task<long?>> _pingProbe;
-    private List<Server> _servers = new();
-    private DateTime _lastPingRun = DateTime.MinValue;
+    private readonly SemaphoreSlim _loadGate = new(1, 1);
+    private IReadOnlyList<Server> _servers = Array.Empty<Server>();
+    private long _lastPingTicks;
     private int _pingRunning;
 
-    public IReadOnlyList<Server> Servers => _servers;
+    public IReadOnlyList<Server> Servers => Volatile.Read(ref _servers);
 
     public event Action<IReadOnlyList<Server>>? ServersLoaded;
 
@@ -50,39 +51,60 @@ public sealed class ServerCatalogService : IServerCatalogService
 
     public async Task<IReadOnlyList<Server>> LoadServersAsync()
     {
-        if (_servers.Count > 0)
-            return _servers;
+        IReadOnlyList<Server> current = Volatile.Read(ref _servers);
+        if (current.Count > 0)
+            return current;
 
+        await _loadGate.WaitAsync().ConfigureAwait(false);
         try
         {
+            current = Volatile.Read(ref _servers);
+            if (current.Count > 0)
+                return current;
+
             string response = await ValidatedHttpExtensions.GetStringAsync(
                 HttpClients.GetAQContent,
-                "https://content.aq.com/game/api/data/servers");
+                "https://content.aq.com/game/api/data/servers").ConfigureAwait(false);
 
             List<Server>? servers = JsonConvert.DeserializeObject<List<Server>>(response);
             if (servers is null || servers.Count == 0)
-                return _servers;
+                return Volatile.Read(ref _servers);
 
-            _servers = servers;
-            ServersLoaded?.Invoke(_servers);
+            IReadOnlyList<Server> snapshot = servers.AsReadOnly();
+            Volatile.Write(ref _servers, snapshot);
+            ServersLoaded?.Invoke(snapshot);
             _ = RefreshPingsAsync(force: true);
+            return snapshot;
         }
-        catch { }
-
-        return _servers;
+        catch
+        {
+            return Volatile.Read(ref _servers);
+        }
+        finally
+        {
+            _loadGate.Release();
+        }
     }
 
     public Task RefreshPingsAsync(bool force = false)
     {
-        if (_servers.Count == 0)
+        IReadOnlyList<Server> current = Volatile.Read(ref _servers);
+        if (current.Count == 0)
             return Task.CompletedTask;
-        if (!force && DateTime.UtcNow - _lastPingRun < TimeSpan.FromSeconds(30))
-            return Task.CompletedTask;
+
         if (Interlocked.Exchange(ref _pingRunning, 1) == 1)
             return Task.CompletedTask;
 
-        _lastPingRun = DateTime.UtcNow;
-        List<Server> snapshot = _servers.ToList();
+        long nowTicks = DateTime.UtcNow.Ticks;
+        long lastTicks = Volatile.Read(ref _lastPingTicks);
+        if (!force && nowTicks - lastTicks < TimeSpan.FromSeconds(30).Ticks)
+        {
+            Interlocked.Exchange(ref _pingRunning, 0);
+            return Task.CompletedTask;
+        }
+
+        Volatile.Write(ref _lastPingTicks, nowTicks);
+        List<Server> snapshot = current.ToList();
         return Task.Run(async () =>
         {
             try
@@ -111,8 +133,9 @@ public sealed class ServerCatalogService : IServerCatalogService
 
     public IReadOnlyList<string> GetServerNames()
     {
-        if (_servers.Count > 0)
-            return _servers.Select(s => s.Name).ToList();
+        IReadOnlyList<Server> current = Volatile.Read(ref _servers);
+        if (current.Count > 0)
+            return current.Select(s => s.Name).ToList();
 
         return s_defaultServerNames;
     }

@@ -23,7 +23,6 @@ public static class Services
         services.AddSingleton<IAccountStore>(s => new AccountStore(s.GetRequiredService<ISettingsService>()));
         services.AddSingleton<IServerCatalogService, ServerCatalogService>();
         services.AddSingleton<IScriptConfigLauncher, ScriptConfigLauncher>();
-        services.AddSingleton<IScriptTargetCoordinator, ScriptTargetCoordinator>();
         services.AddSingleton<IAppUpdateService>(s => new GitHubAppImageUpdater(s.GetRequiredService<ISettingsService>()));
         services.AddSingleton<IAppRestartService, AppRestartService>();
         services.AddSingleton<IArmyQueueStore>(_ => new ArmyQueueStore());

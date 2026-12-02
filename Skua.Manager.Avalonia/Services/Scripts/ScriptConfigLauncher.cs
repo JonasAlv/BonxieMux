@@ -1,4 +1,5 @@
 using Skua.Core.Interfaces;
+using Skua.Core.Models;
 using System;
 using System.IO;
 using System.Threading.Tasks;
@@ -6,17 +7,34 @@ using System.Threading.Tasks;
 namespace Skua.Manager.Avalonia.Services.Scripts;
 
 /// <summary>
-/// Single deep helper for compiling and configuring a script's options.
+/// Single deep helper for picking, compiling, and configuring a script's options.
 /// </summary>
 public sealed class ScriptConfigLauncher : IScriptConfigLauncher
 {
     private readonly IScriptManager _scriptManager;
     private readonly IDialogService _dialogService;
+    private readonly IFileDialogService _fileDialogService;
 
-    public ScriptConfigLauncher(IScriptManager scriptManager, IDialogService dialogService)
+    public ScriptConfigLauncher(
+        IScriptManager scriptManager,
+        IDialogService dialogService,
+        IFileDialogService fileDialogService)
     {
         _scriptManager = scriptManager;
         _dialogService = dialogService;
+        _fileDialogService = fileDialogService;
+    }
+
+    public string? PickScriptFile(string? currentPath = null) =>
+        PickScriptFile(_fileDialogService, currentPath);
+
+    public static string? PickScriptFile(IFileDialogService fileDialogService, string? currentPath = null)
+    {
+        string initialDir = !string.IsNullOrWhiteSpace(currentPath) && File.Exists(currentPath)
+            ? Path.GetDirectoryName(currentPath) ?? ClientFileSources.SkuaScriptsDIR
+            : ClientFileSources.SkuaScriptsDIR;
+        string? file = fileDialogService.OpenFile(initialDir, "Script Files (*.cs)|*.cs|All Files (*.*)|*.*");
+        return string.IsNullOrWhiteSpace(file) ? null : file;
     }
 
     public async Task ConfigureScriptAsync(string? scriptPath, string? overrideStorage = null)

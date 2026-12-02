@@ -46,12 +46,6 @@ public sealed class ClientProcessService : IClientProcessService
         _pruneTimer = new Timer(1000) { AutoReset = true };
         _pruneTimer.Elapsed += (_, _) => PruneExitedProcesses();
         _pruneTimer.Start();
-
-        StrongReferenceMessenger.Default.Register<ClientProcessService, UpdateStartedMessage>(this, async (r, m) =>
-        {
-            await r.StopAllAsync();
-            m.Reply(r.GetTrackedProcesses().Count == 0);
-        });
     }
 
     public IReadOnlyList<ProcessInfo> GetTrackedProcesses()
@@ -145,7 +139,37 @@ public sealed class ClientProcessService : IClientProcessService
         return process;
     }
 
-    public IReadOnlyList<Process> FindProcessesForAccount(string username)
+    public bool HasRunningProcessForAccount(string username)
+    {
+        if (string.IsNullOrWhiteSpace(username))
+            return false;
+
+        foreach (ProcessInfo pInfo in GetTrackedProcesses())
+        {
+            try
+            {
+                if (pInfo.AccountName.Equals(username, StringComparison.OrdinalIgnoreCase) && !pInfo.Process.HasExited)
+                    return true;
+            }
+            catch { }
+        }
+
+        try
+        {
+            int? externalPid = ConnectedAccounts.FindTab(username);
+            if (externalPid is int pid)
+            {
+                using Process proc = Process.GetProcessById(pid);
+                if (!proc.HasExited)
+                    return true;
+            }
+        }
+        catch { }
+
+        return false;
+    }
+
+    private List<Process> FindProcessesForAccount(string username)
     {
         List<Process> result = new();
         if (string.IsNullOrWhiteSpace(username))
@@ -169,6 +193,8 @@ public sealed class ClientProcessService : IClientProcessService
                 Process proc = Process.GetProcessById(pid);
                 if (!proc.HasExited)
                     result.Add(proc);
+                else
+                    proc.Dispose();
             }
         }
         catch { }
@@ -182,6 +208,7 @@ public sealed class ClientProcessService : IClientProcessService
         {
             await CloseProcessAsync(procInfo.Process, CloseTimeout).ConfigureAwait(false);
             UntrackProcess(procInfo);
+            procInfo.Process.Dispose();
         }
         catch (Exception ex)
         {
@@ -219,11 +246,23 @@ public sealed class ClientProcessService : IClientProcessService
 
     public async Task TerminateAccountProcessesAsync(string username)
     {
-        IReadOnlyList<Process> busyProcs = FindProcessesForAccount(username);
+        List<Process> busyProcs = FindProcessesForAccount(username);
         if (busyProcs.Count == 0)
             return;
 
-        await Task.WhenAll(busyProcs.Select(StopAsync)).ConfigureAwait(false);
+        HashSet<Process> trackedSet = GetTrackedProcesses().Select(p => p.Process).ToHashSet();
+        try
+        {
+            await Task.WhenAll(busyProcs.Select(StopAsync)).ConfigureAwait(false);
+        }
+        finally
+        {
+            foreach (Process proc in busyProcs)
+            {
+                if (!trackedSet.Contains(proc))
+                    proc.Dispose();
+            }
+        }
     }
 
     private static bool RequestClose(Process process)
@@ -297,7 +336,10 @@ public sealed class ClientProcessService : IClientProcessService
         }
 
         foreach (ProcessInfo info in exited)
+        {
             ProcessRemoved?.Invoke(info);
+            info.Process.Dispose();
+        }
     }
 
     public void Dispose()
@@ -308,9 +350,16 @@ public sealed class ClientProcessService : IClientProcessService
         _disposed = true;
         _pruneTimer.Stop();
         _pruneTimer.Dispose();
-        StrongReferenceMessenger.Default.Unregister<UpdateStartedMessage>(this);
+        List<ProcessInfo> remaining;
         lock (_lock)
+        {
+            remaining = _tracked.ToList();
             _tracked.Clear();
+        }
+        foreach (ProcessInfo info in remaining)
+        {
+            try { info.Process.Dispose(); } catch { }
+        }
     }
 
     private static string ResolveExecutablePath()

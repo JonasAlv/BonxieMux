@@ -10,8 +10,6 @@ namespace Skua.Manager.Avalonia;
 
 internal static class Program
 {
-    public static void ReleaseSingleInstanceLock() => SingleInstanceSocketGuard.Release();
-
     static Program()
     {
         AvaloniaAppBootstrap.InitializeAssemblyResolvers();

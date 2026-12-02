@@ -105,28 +105,38 @@ public sealed class SchedulerService : ISchedulerService, IDisposable
 
     public async Task RunJobNowAsync(ScheduledJob job)
     {
+        CancellationTokenSource cts = new();
         lock (_lock)
         {
             if (_runningJobTokens.ContainsKey(job.Id))
+            {
+                cts.Dispose();
                 return;
+            }
+            _runningJobTokens[job.Id] = cts;
         }
 
-        await Task.Run(() => ExecuteJobAsync(job, isManualTrigger: true)).ConfigureAwait(false);
+        await Task.Run(() => ExecuteJobAsync(job, isManualTrigger: true, cts)).ConfigureAwait(false);
     }
 
     public void AbortJob(ScheduledJob job)
     {
+        bool cancelled = false;
         lock (_lock)
         {
             if (_runningJobTokens.TryGetValue(job.Id, out CancellationTokenSource? cts))
             {
                 try { cts.Cancel(); } catch { }
                 _runningJobTokens.Remove(job.Id);
+                cancelled = true;
             }
         }
 
-        JobStatusChanged?.Invoke(job.Id, "Stopped", JobStatusKind.Stopped);
-        JobLogged?.Invoke(job.Id, "Job manually stopped by user.");
+        if (cancelled)
+        {
+            JobStatusChanged?.Invoke(job.Id, "Stopped", JobStatusKind.Stopped);
+            JobLogged?.Invoke(job.Id, "Job manually stopped by user.");
+        }
     }
 
     public void SaveJobs()
@@ -140,9 +150,6 @@ public sealed class SchedulerService : ISchedulerService, IDisposable
     public void LoadJobs()
     {
         List<ScheduledJob> list = _jobStore.LoadJobs();
-        if (list.Count == 0)
-            return;
-
         DateTime now = DateTime.Now;
         lock (_lock)
         {
@@ -169,21 +176,27 @@ public sealed class SchedulerService : ISchedulerService, IDisposable
             List<ScheduledJob> snapshot = Jobs.ToList();
             foreach (ScheduledJob job in snapshot)
             {
-                bool isRunning;
+                CancellationTokenSource? launchCts = null;
                 lock (_lock)
-                    isRunning = _runningJobTokens.ContainsKey(job.Id);
-
-                if (!job.IsEnabled || isRunning)
-                    continue;
-
-                if (!job.NextRunTime.HasValue)
                 {
-                    job.NextRunTime = ScheduleTriggerCalculator.CalculateNextRun(job.Trigger, now);
-                    continue;
+                    if (!job.IsEnabled || _runningJobTokens.ContainsKey(job.Id))
+                        continue;
+
+                    if (!job.NextRunTime.HasValue)
+                    {
+                        job.NextRunTime = ScheduleTriggerCalculator.CalculateNextRun(job.Trigger, now);
+                        continue;
+                    }
+
+                    if (now >= job.NextRunTime.Value)
+                    {
+                        launchCts = new CancellationTokenSource();
+                        _runningJobTokens[job.Id] = launchCts;
+                    }
                 }
 
-                if (now >= job.NextRunTime.Value)
-                    _ = Task.Run(() => ExecuteJobAsync(job, isManualTrigger: false));
+                if (launchCts is not null)
+                    _ = Task.Run(() => ExecuteJobAsync(job, isManualTrigger: false, launchCts));
             }
 
             Tick?.Invoke();
@@ -198,19 +211,9 @@ public sealed class SchedulerService : ISchedulerService, IDisposable
         }
     }
 
-    private async Task ExecuteJobAsync(ScheduledJob job, bool isManualTrigger)
+    private async Task ExecuteJobAsync(ScheduledJob job, bool isManualTrigger, CancellationTokenSource cts)
     {
         Guid jobId = job.Id;
-        CancellationTokenSource cts = new();
-        lock (_lock)
-        {
-            if (_runningJobTokens.ContainsKey(jobId))
-            {
-                cts.Dispose();
-                return;
-            }
-            _runningJobTokens[jobId] = cts;
-        }
 
         CancellationToken token = cts.Token;
         DateTime startTime = DateTime.Now;
@@ -243,25 +246,26 @@ public sealed class SchedulerService : ISchedulerService, IDisposable
         }
         finally
         {
+            bool disableOnce = job.Trigger.TriggerType == ScheduleTriggerType.Once;
             lock (_lock)
             {
-                _runningJobTokens.Remove(jobId);
+                if (_runningJobTokens.TryGetValue(jobId, out CancellationTokenSource? current) && ReferenceEquals(current, cts))
+                    _runningJobTokens.Remove(jobId);
                 cts.Dispose();
+
+                if (disableOnce)
+                {
+                    job.IsEnabled = false;
+                    job.NextRunTime = null;
+                }
+                else
+                {
+                    job.NextRunTime = ScheduleTriggerCalculator.CalculateNextRun(job.Trigger, DateTime.Now);
+                }
             }
 
             DateTime endTime = DateTime.Now;
             JobExecutionRecorded?.Invoke(jobId, startTime, endTime, finalStatus, finalMessage);
-
-            bool disableOnce = job.Trigger.TriggerType == ScheduleTriggerType.Once;
-            if (disableOnce)
-            {
-                job.IsEnabled = false;
-                job.NextRunTime = null;
-            }
-            else
-            {
-                job.NextRunTime = ScheduleTriggerCalculator.CalculateNextRun(job.Trigger, DateTime.Now);
-            }
 
             SaveJobs();
             JobCompleted?.Invoke(jobId, disableOnce);

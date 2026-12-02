@@ -61,7 +61,7 @@ public partial class ArmyQueueViewModel
             IsPaused = false;
             _queueCts?.Dispose();
             _queueCts = null;
-            _pauseTcs = null;
+            Interlocked.Exchange(ref _pauseTcs, null)?.TrySetCanceled();
         }
     }
 
@@ -80,7 +80,7 @@ public partial class ArmyQueueViewModel
         if (!IsRunning || _queueCts == null)
             return;
 
-        _pauseTcs?.TrySetCanceled();
+        Interlocked.Exchange(ref _pauseTcs, null)?.TrySetCanceled();
         _queueCts?.Cancel();
         IsPaused = false;
         StatusText = "Stopping Army Queue...";
@@ -88,15 +88,16 @@ public partial class ArmyQueueViewModel
 
     private async Task WaitIfPausedAsync(string completedSquad, string nextSquad, CancellationToken token)
     {
-        if (!IsPaused || _pauseTcs == null)
+        TaskCompletionSource<bool>? pauseTcs = Volatile.Read(ref _pauseTcs);
+        if (!IsPaused || pauseTcs == null)
             return;
 
         Dispatcher.UIThread.Post(() =>
             StatusText = $"Squad '{completedSquad}' completed. Queue is PAUSED. Click 'Resume Queue' to start {nextSquad}.");
-        using CancellationTokenRegistration reg = token.Register(() => _pauseTcs.TrySetCanceled());
+        using CancellationTokenRegistration reg = token.Register(() => pauseTcs.TrySetCanceled());
         try
         {
-            await _pauseTcs.Task;
+            await pauseTcs.Task;
         }
         catch (TaskCanceledException)
         {

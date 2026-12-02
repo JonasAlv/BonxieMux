@@ -40,7 +40,7 @@ public sealed partial class AccountManagerViewModel
             return;
         }
 
-        GroupItemViewModel newGroup = new(groupName);
+        GroupItemViewModel newGroup = new(groupName, this);
         Groups.Add(newGroup);
         _SaveGroups();
     }
@@ -136,7 +136,7 @@ public sealed partial class AccountManagerViewModel
         List<GroupItemViewModel> loadedGroups = new();
         foreach (Services.Accounts.AccountGroupRecord groupData in groupsData)
         {
-            GroupItemViewModel group = new(groupData.Name);
+            GroupItemViewModel group = new(groupData.Name, this);
             foreach (string username in groupData.AccountUsernames)
             {
                 IAccountItemViewModel? account = Accounts.FirstOrDefault(a => a.Username.Equals(username, StringComparison.OrdinalIgnoreCase));

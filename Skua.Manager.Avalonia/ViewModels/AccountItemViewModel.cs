@@ -9,15 +9,37 @@ using System.Collections.ObjectModel;
 
 namespace Skua.Manager.Avalonia.ViewModels;
 
+internal interface IAccountItemHost
+{
+    void OnAccountSelectionChanged();
+    void EditAccount(IAccountItemViewModel account);
+    void RemoveAccount(IAccountItemViewModel account);
+    void EditAccountTags(IAccountItemViewModel account);
+    void StartAccount(IAccountItemViewModel account, bool withScript);
+    void AddAccountToGroup(IAccountItemViewModel account);
+}
+
 public partial class AccountItemViewModel : ObservableObject, IAccountItemViewModel
 {
     private readonly Func<bool>? _isAnonymised;
     private readonly IClipboardService? _clipboardService;
+    private readonly IAccountItemHost? _host;
 
-    public AccountItemViewModel(Func<bool>? isAnonymised = null, IClipboardService? clipboardService = null)
+    public AccountItemViewModel(
+        Func<bool>? isAnonymised = null,
+        IClipboardService? clipboardService = null)
+        : this(isAnonymised, clipboardService, null)
+    {
+    }
+
+    internal AccountItemViewModel(
+        Func<bool>? isAnonymised,
+        IClipboardService? clipboardService,
+        IAccountItemHost? host)
     {
         _isAnonymised = isAnonymised;
         _clipboardService = clipboardService;
+        _host = host;
         Tags = new ObservableCollection<string>();
     }
 
@@ -57,38 +79,58 @@ public partial class AccountItemViewModel : ObservableObject, IAccountItemViewMo
         set
         {
             if (SetProperty(ref _useCheck, value))
-                WeakReferenceMessenger.Default.Send<AccountSelectedMessage>(new(_useCheck));
+            {
+                if (_host is not null)
+                    _host.OnAccountSelectionChanged();
+                else
+                    WeakReferenceMessenger.Default.Send<AccountSelectedMessage>(new(_useCheck));
+            }
         }
     }
 
     [RelayCommand]
     private void Edit()
     {
-        WeakReferenceMessenger.Default.Send<EditAccountMessage>(new(this));
+        if (_host is not null)
+            _host.EditAccount(this);
+        else
+            WeakReferenceMessenger.Default.Send<EditAccountMessage>(new(this));
     }
 
     [RelayCommand]
     private void Remove()
     {
-        WeakReferenceMessenger.Default.Send<RemoveAccountMessage>(new(this));
+        if (_host is not null)
+            _host.RemoveAccount(this);
+        else
+            WeakReferenceMessenger.Default.Send<RemoveAccountMessage>(new(this));
     }
 
     [RelayCommand]
     private void AddTags()
     {
-        WeakReferenceMessenger.Default.Send<AddTagsMessage>(new(this));
+        if (_host is not null)
+            _host.EditAccountTags(this);
+        else
+            WeakReferenceMessenger.Default.Send<AddTagsMessage>(new(this));
     }
 
     [RelayCommand]
     private void Start()
     {
-        WeakReferenceMessenger.Default.Send<StartAccountMessage>(new(this, false));
+        if (_host is not null)
+            _host.StartAccount(this, false);
+        else
+            WeakReferenceMessenger.Default.Send<StartAccountMessage>(new(this, false));
     }
 
     [RelayCommand]
     private void StartWithScript()
     {
-        WeakReferenceMessenger.Default.Send<StartAccountMessage>(new(this, true));
+        if (_host is not null)
+            _host.StartAccount(this, true);
+        else
+            WeakReferenceMessenger.Default.Send<StartAccountMessage>(new(this, true));
     }
 
     [RelayCommand]
@@ -100,7 +142,10 @@ public partial class AccountItemViewModel : ObservableObject, IAccountItemViewMo
     [RelayCommand]
     private void AddToGroup()
     {
-        WeakReferenceMessenger.Default.Send<AddAccountToGroupMessage>(new(this));
+        if (_host is not null)
+            _host.AddAccountToGroup(this);
+        else
+            WeakReferenceMessenger.Default.Send<AddAccountToGroupMessage>(new(this));
     }
 
     partial void OnDisplayNameChanged(string value)
