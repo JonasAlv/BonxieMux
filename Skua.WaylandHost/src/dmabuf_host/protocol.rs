@@ -436,13 +436,16 @@ impl Dispatch<XdgWmBase, ()> for DmabufState {
         resource: &XdgWmBase,
         request: xdg_wm_base::Request,
         _data: &(),
-        _dh: &DisplayHandle,
+        dh: &DisplayHandle,
         data_init: &mut DataInit<'_, Self>,
     ) {
         match request {
             xdg_wm_base::Request::GetXdgSurface { id, surface } => {
+                state.prune_stale_resources();
                 for out in &state.outputs {
-                    surface.enter(out);
+                    if super::same_client(dh, &surface, out) {
+                        surface.enter(out);
+                    }
                 }
                 state.main_surface = Some(surface);
                 state.pointer_entered = false;
@@ -521,23 +524,27 @@ impl Dispatch<WlSeat, ()> for DmabufState {
         _resource: &WlSeat,
         request: wl_seat::Request,
         _data: &(),
-        _dh: &DisplayHandle,
+        dh: &DisplayHandle,
         data_init: &mut DataInit<'_, Self>,
     ) {
         match request {
             wl_seat::Request::GetPointer { id } => {
+                state.prune_stale_resources();
                 let ptr = data_init.init(id, ());
                 state.pointers.push(ptr);
                 state.pointer_entered = false;
             }
             wl_seat::Request::GetKeyboard { id } => {
+                state.prune_stale_resources();
                 let kb = data_init.init(id, ());
                 send_keymap(&kb);
                 if let Some(surface) = state.main_surface.clone() {
-                    let serial = state.next_serial();
-                    kb.enter(serial, &surface, vec![]);
-                    kb.modifiers(serial, state.keyboard_mods, 0, 0, 0);
-                    state.keyboard_entered = true;
+                    if super::same_client(dh, &kb, &surface) {
+                        let serial = state.next_serial();
+                        kb.enter(serial, &surface, vec![]);
+                        kb.modifiers(serial, state.keyboard_mods, 0, 0, 0);
+                        state.keyboard_entered = true;
+                    }
                 }
                 state.keyboards.push(kb);
             }
@@ -821,7 +828,7 @@ impl Dispatch<WlKeyboard, ()> for DmabufState {
 impl GlobalDispatch<WlOutput, ()> for DmabufState {
     fn bind(
         state: &mut Self,
-        _dh: &DisplayHandle,
+        dh: &DisplayHandle,
         _client: &Client,
         resource: New<WlOutput>,
         _global_data: &(),
@@ -846,8 +853,11 @@ impl GlobalDispatch<WlOutput, ()> for DmabufState {
         );
         out.scale(1);
         out.done();
+        state.prune_stale_resources();
         if let Some(surface) = &state.main_surface {
-            surface.enter(&out);
+            if super::same_client(dh, surface, &out) {
+                surface.enter(&out);
+            }
         }
         state.outputs.push(out);
     }

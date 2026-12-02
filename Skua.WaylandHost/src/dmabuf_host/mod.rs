@@ -330,7 +330,43 @@ const MIN_SURFACE_W: i32 = 160;
 const MIN_SURFACE_H: i32 = 92;
 const HIDDEN_SHRINK_DELAY: Duration = Duration::from_secs(3);
 
+pub(super) fn same_client<A: Resource, B: Resource>(dh: &DisplayHandle, a: &A, b: &B) -> bool {
+    let Ok(ca) = dh.get_client(a.id()) else {
+        return false;
+    };
+    let Ok(cb) = dh.get_client(b.id()) else {
+        return false;
+    };
+    ca.id() == cb.id()
+}
+
 impl DmabufState {
+    pub(super) fn prune_stale_resources(&mut self) {
+        self.pointers.retain(|p| p.is_alive());
+        self.keyboards.retain(|k| k.is_alive());
+        self.data_devices.retain(|d| d.is_alive());
+        self.outputs.retain(|o| o.is_alive());
+        self.pending_frame_callbacks.retain(|cb| cb.is_alive());
+
+        if self.main_surface.as_ref().is_some_and(|s| !s.is_alive()) {
+            self.main_surface = None;
+            self.pointer_entered = false;
+            self.keyboard_entered = false;
+        }
+        if self.toplevel.as_ref().is_some_and(|t| !t.is_alive()) {
+            self.toplevel = None;
+        }
+        if self.xdg_surface.as_ref().is_some_and(|x| !x.is_alive()) {
+            self.xdg_surface = None;
+        }
+        if self.displayed_buffer.as_ref().is_some_and(|b| !b.is_alive()) {
+            self.displayed_buffer = None;
+        }
+        if self.staged_buffer.as_ref().is_some_and(|(_, b)| !b.is_alive()) {
+            self.staged_buffer = None;
+        }
+    }
+
     fn next_serial(&mut self) -> u32 {
         self.serial_counter = self.serial_counter.wrapping_add(1);
         self.serial_counter
@@ -373,14 +409,17 @@ impl DmabufState {
         if w != self.configured_width || h != self.configured_height {
             self.configured_width = w;
             self.configured_height = h;
+            self.outputs.retain(|o| o.is_alive());
             for out in &self.outputs {
                 out.mode(Mode::Current | Mode::Preferred, w, h, self.refresh_mhz as i32);
                 out.done();
             }
             if let (Some(tl), Some(xs)) = (self.toplevel.clone(), self.xdg_surface.clone()) {
-                let serial = self.next_serial();
-                tl.configure(w, h, vec![4, 0, 0, 0]);
-                xs.configure(serial);
+                if tl.is_alive() && xs.is_alive() {
+                    let serial = self.next_serial();
+                    tl.configure(w, h, vec![4, 0, 0, 0]);
+                    xs.configure(serial);
+                }
             }
         }
     }
@@ -533,6 +572,7 @@ fn run_dmabuf_loop(
         }
 
         let _ = display.dispatch_clients(&mut state);
+        state.prune_stale_resources();
         state.promote_acquired_buffer(acquired_serial.swap(0, Ordering::AcqRel));
         if state.last_uncapped_check.elapsed() >= Duration::from_secs(2) {
             state.last_uncapped_check = Instant::now();
@@ -622,6 +662,7 @@ fn run_dmabuf_loop(
 }
 
 fn handle_input(state: &mut DmabufState, dh: &DisplayHandle, ev: DmabufInput) {
+    state.prune_stale_resources();
     let time = state.time_ms();
     match ev {
         DmabufInput::PointerMotion { x, y } => {
@@ -629,8 +670,10 @@ fn handle_input(state: &mut DmabufState, dh: &DisplayHandle, ev: DmabufInput) {
                 if !state.pointer_entered {
                     let serial = state.next_serial();
                     for ptr in &state.pointers {
-                        ptr.enter(serial, &surface, x, y);
-                        ptr.frame();
+                        if same_client(dh, ptr, &surface) {
+                            ptr.enter(serial, &surface, x, y);
+                            ptr.frame();
+                        }
                     }
                     state.pointer_entered = true;
                 }
@@ -645,7 +688,9 @@ fn handle_input(state: &mut DmabufState, dh: &DisplayHandle, ev: DmabufInput) {
             if pressed {
                 if let Some(surface) = state.main_surface.clone() {
                     for kb in &state.keyboards {
-                        kb.enter(serial, &surface, vec![]);
+                        if same_client(dh, kb, &surface) {
+                            kb.enter(serial, &surface, vec![]);
+                        }
                     }
                 }
             }
@@ -664,8 +709,10 @@ fn handle_input(state: &mut DmabufState, dh: &DisplayHandle, ev: DmabufInput) {
                 if let Some(surface) = state.main_surface.clone() {
                     let serial = state.next_serial();
                     for ptr in &state.pointers {
-                        ptr.enter(serial, &surface, 0.0, 0.0);
-                        ptr.frame();
+                        if same_client(dh, ptr, &surface) {
+                            ptr.enter(serial, &surface, 0.0, 0.0);
+                            ptr.frame();
+                        }
                     }
                     state.pointer_entered = true;
                 }
@@ -710,7 +757,9 @@ fn handle_input(state: &mut DmabufState, dh: &DisplayHandle, ev: DmabufInput) {
                 if let Some(surface) = state.main_surface.clone() {
                     let enter_serial = state.next_serial();
                     for kb in &state.keyboards {
-                        kb.enter(enter_serial, &surface, vec![]);
+                        if same_client(dh, kb, &surface) {
+                            kb.enter(enter_serial, &surface, vec![]);
+                        }
                     }
                     state.keyboard_entered = true;
                 }
