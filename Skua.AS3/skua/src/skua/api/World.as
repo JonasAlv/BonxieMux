@@ -71,7 +71,8 @@ public class World {
                 selectedPad = validPads[0];
 
             stopJumpCorrection();
-            currentWorld.moveToCell(cell, selectedPad, clientOnly);
+            if (selectedPad !== pad)
+                currentWorld.moveToCell(cell, selectedPad, clientOnly);
         }
     }
 

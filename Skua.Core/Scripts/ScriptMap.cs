@@ -158,7 +158,11 @@ public partial class ScriptMap : IScriptMap
             }
             else
             {
-                Jump(cell, pad, autoCorrect);
+                if (!string.Equals(Player.Cell, cell, StringComparison.OrdinalIgnoreCase)
+                    || !string.Equals(Player.Pad, pad, StringComparison.OrdinalIgnoreCase))
+                {
+                    Jump(cell, pad, autoCorrect);
+                }
                 if (hasExplicitRoom)
                     break;
             }
