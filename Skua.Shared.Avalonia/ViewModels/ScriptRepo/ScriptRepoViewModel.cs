@@ -256,7 +256,6 @@ public partial class ScriptRepoViewModel : BotControlViewModelBase
         CancellationTokenSource nextCts = new();
         CancellationTokenSource? previous = Interlocked.Exchange(ref _searchCts, nextCts);
         try { previous?.Cancel(); } catch { }
-        try { previous?.Dispose(); } catch { }
         CancellationToken token = nextCts.Token;
         ScriptInfoViewModel[] snapshot = _scripts.ToArray();
         string scope = SearchScope;
@@ -282,7 +281,11 @@ public partial class ScriptRepoViewModel : BotControlViewModelBase
                 });
             }
             catch (OperationCanceledException) { }
-            catch (ObjectDisposedException) { }
+            finally
+            {
+                Interlocked.CompareExchange(ref _searchCts, null, nextCts);
+                nextCts.Dispose();
+            }
         });
     }
 
@@ -549,8 +552,8 @@ public partial class ScriptRepoViewModel : BotControlViewModelBase
         }, TaskScheduler.Default);
     }
 
-    [RelayCommand]
-    private async Task Delete(ScriptInfoViewModel? script = null)
+    [RelayCommand(IncludeCancelCommand = true)]
+    private async Task Delete(ScriptInfoViewModel? script = null, CancellationToken token = default)
     {
         ScriptInfoViewModel? target = script ?? SelectedItem;
         if (target is null)
@@ -571,7 +574,10 @@ public partial class ScriptRepoViewModel : BotControlViewModelBase
                         return;
 
                     if (result.Text == "Delete File")
+                    {
+                        token.ThrowIfCancellationRequested();
                         await _getScriptsService.DeleteScriptAsync(target.Info);
+                    }
 
                     _catalogIndex.RemoveCustomScriptFile(target.Info.FilePath);
                 }
@@ -582,7 +588,10 @@ public partial class ScriptRepoViewModel : BotControlViewModelBase
                         "Delete Local Script", "No", "Yes");
 
                     if (result != null && result.Text == "Yes")
+                    {
+                        token.ThrowIfCancellationRequested();
                         await _getScriptsService.DeleteScriptAsync(target.Info);
+                    }
                     else
                         return;
                 }
@@ -599,6 +608,7 @@ public partial class ScriptRepoViewModel : BotControlViewModelBase
             if (repoResult == null || repoResult.Text != "Yes")
                 return;
 
+            token.ThrowIfCancellationRequested();
             ProgressReportMessage = $"Deleting {target.FileName}.";
             await _getScriptsService.DeleteScriptAsync(target.Info);
             ProgressReportMessage = $"Deleted {target.FileName}.";
@@ -608,6 +618,15 @@ public partial class ScriptRepoViewModel : BotControlViewModelBase
             target.Info.CachedLocalSize = 0;
             OnPropertyChanged(nameof(ScriptQuantity));
             await UpdateCountsAsync();
+        }
+        catch (OperationCanceledException)
+        {
+            ProgressReportMessage = "Delete cancelled.";
+        }
+        catch (Exception ex)
+        {
+            ProgressReportMessage = $"Error deleting {target.FileName}: {ex.Message}";
+            System.Diagnostics.Trace.WriteLine($"[ScriptRepoViewModel] Delete failed: {ex}");
         }
         finally
         {

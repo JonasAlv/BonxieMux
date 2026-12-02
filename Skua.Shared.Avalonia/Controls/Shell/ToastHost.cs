@@ -86,10 +86,10 @@ public sealed class ToastHost : Panel
         var bar = new Border
         {
             Width = 3,
-            CornerRadius = new CornerRadius(2),
             VerticalAlignment = VerticalAlignment.Center,
             Margin = new Thickness(0, 0, UiTokens.GetDouble(UiTokens.UiGapMd, 8), 0)
         };
+        UiTokens.Bind(bar, Border.CornerRadiusProperty, UiTokens.UiRadiusControl);
         UiTokens.Bind(bar, Layoutable.HeightProperty, UiTokens.UiIconMd);
         bar.Bind(Border.BackgroundProperty, this.GetResourceObservable(failure ? UiTokens.SkuaDangerBrush : UiTokens.SkuaAccentBrush));
 
@@ -106,12 +106,12 @@ public sealed class ToastHost : Panel
         var card = new Border
         {
             Child = new StackPanel { Orientation = Orientation.Horizontal, Children = { bar, label } },
-            Padding = new Thickness(12, 8),
             HorizontalAlignment = HorizontalAlignment.Right,
             VerticalAlignment = VerticalAlignment.Bottom,
             RenderTransform = shift,
             Opacity = 0
         };
+        UiTokens.Bind(card, Border.PaddingProperty, UiTokens.UiPaddingLg);
         UiTokens.Bind(card, Border.CornerRadiusProperty, UiTokens.UiRadiusCard);
         UiTokens.Bind(card, Border.BorderThicknessProperty, UiTokens.UiBorderThin);
         card.Bind(Border.BackgroundProperty, this.GetResourceObservable(UiTokens.SkuaSurfaceBrush));

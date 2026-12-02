@@ -86,14 +86,21 @@ public class FileDialogService : IFileDialogService
 
         return RunOnUIThread(async provider =>
         {
-            IStorageFile? file = await provider.SaveFilePickerAsync(new FilePickerSaveOptions
+            try
             {
-                SuggestedStartLocation = await GetStartLocation(provider, initialDirectory),
-                FileTypeChoices = types,
-                DefaultExtension = extension,
-                ShowOverwritePrompt = true
-            });
-            return file?.TryGetLocalPath();
+                IStorageFile? file = await provider.SaveFilePickerAsync(new FilePickerSaveOptions
+                {
+                    SuggestedStartLocation = await GetStartLocation(provider, initialDirectory),
+                    FileTypeChoices = types,
+                    DefaultExtension = extension,
+                    ShowOverwritePrompt = true
+                });
+                return file?.TryGetLocalPath();
+            }
+            catch
+            {
+                return null;
+            }
         });
     }
 
@@ -138,29 +145,13 @@ public class FileDialogService : IFileDialogService
 
     private static string? RunOnUIThread(Func<IStorageProvider, Task<string?>> pick)
     {
-        if (!Dispatcher.UIThread.CheckAccess())
-            return Dispatcher.UIThread.InvokeAsync(() => RunOnUIThread(pick)).GetAwaiter().GetResult();
-
-        if (GetStorageProvider() is not { } provider)
-            return null;
-
-        Task<string?> task = pick(provider);
-        if (!task.IsCompleted)
-        {
-            DispatcherFrame frame = new();
-            task.ContinueWith(_ => Dispatcher.UIThread.Post(() => frame.Continue = false), TaskScheduler.Default);
-            Dispatcher.UIThread.PushFrame(frame);
-        }
-        return task.GetAwaiter().GetResult();
+        return DesktopLifetimeHelper.RunOnUIThread(() =>
+            GetStorageProvider() is { } provider ? pick(provider) : Task.FromResult<string?>(null));
     }
 
     private static IStorageProvider? GetStorageProvider()
     {
-        if (global::Avalonia.Application.Current?.ApplicationLifetime is not IClassicDesktopStyleApplicationLifetime desktop)
-            return null;
-
-        Window? owner = desktop.Windows.FirstOrDefault(w => w.IsActive) ?? desktop.MainWindow;
-        return owner?.StorageProvider;
+        return DesktopLifetimeHelper.GetActiveWindow()?.StorageProvider;
     }
 
     private static async Task<IStorageFolder?> GetStartLocation(IStorageProvider provider, string initialDirectory)

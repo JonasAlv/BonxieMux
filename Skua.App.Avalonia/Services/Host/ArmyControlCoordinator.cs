@@ -79,7 +79,7 @@ public sealed class ArmyControlCoordinator
             }
 
             var data = message.Queue
-                .Select(x => new ScriptSchedulerViewModel.SavedScriptItem { Path = x.Path, Id = x.Id, Name = x.Name })
+                .Select(x => new Skua.Shared.Avalonia.Services.Scripts.ScriptPlaylistEntry { Path = x.Path, Id = x.Id, Name = x.Name })
                 .ToList();
             BroadcastBus(new ArmyPlaylistMessage(JsonSerializer.Serialize(data)));
 

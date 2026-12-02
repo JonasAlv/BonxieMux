@@ -26,17 +26,13 @@ public static class WindowPlacementHelper
             catch { }
         }
 
-        if (Application.Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
+        if (DesktopLifetimeHelper.GetActiveWindow(exclude: window) is { } activeWin)
         {
             try
             {
-                var activeWin = desktop.Windows.FirstOrDefault(w => w.IsActive && w.IsVisible && w != window);
-                if (activeWin != null)
-                {
-                    var activeScreen = screens.ScreenFromWindow(activeWin);
-                    if (activeScreen != null)
-                        return activeScreen;
-                }
+                var activeScreen = screens.ScreenFromWindow(activeWin);
+                if (activeScreen != null)
+                    return activeScreen;
             }
             catch { }
         }
@@ -105,8 +101,10 @@ public static class WindowPlacementHelper
 
         window.Position = CalculatePosition(screen, targetW, targetH);
 
-        window.Opened += (s, e) =>
+        void OnOpened(object? s, EventArgs e)
         {
+            window.Opened -= OnOpened;
+
             if (window.WindowState == WindowState.Maximized || window.WindowState == WindowState.FullScreen)
                 return;
 
@@ -117,6 +115,8 @@ public static class WindowPlacementHelper
                 var activeScreen = GetFocusedScreen(window) ?? screen;
                 window.Position = CalculatePosition(activeScreen, actualW, actualH);
             }
-        };
+        }
+
+        window.Opened += OnOpened;
     }
 }

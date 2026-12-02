@@ -89,8 +89,8 @@ public sealed class ScheduledJobStore
                 throw new FileNotFoundException($"Playlist file not found: {pipeline.PlaylistPath}");
 
             string json = await File.ReadAllTextAsync(pipeline.PlaylistPath, token);
-            List<ScriptSchedulerViewModel.SavedScriptItem>? items =
-                JsonSerializer.Deserialize<List<ScriptSchedulerViewModel.SavedScriptItem>>(json);
+            List<Skua.Shared.Avalonia.Services.Scripts.ScriptPlaylistEntry>? items =
+                JsonSerializer.Deserialize<List<Skua.Shared.Avalonia.Services.Scripts.ScriptPlaylistEntry>>(json);
             if (items is null || items.Count == 0)
                 return new List<ScheduleScriptStep>();
 
@@ -126,7 +126,7 @@ public sealed class ScheduledJobStore
         ClientFileSources.RestrictDirectoryPermissions(_tempPlaylistsDir);
         string tempFile = Path.Combine(_tempPlaylistsDir, $"playlist_{job.Id:N}_{DateTime.Now.Ticks}.json");
 
-        List<ScriptSchedulerViewModel.SavedScriptItem> playlistItems = pipeline.Steps.Select(s => new ScriptSchedulerViewModel.SavedScriptItem
+        List<Skua.Shared.Avalonia.Services.Scripts.ScriptPlaylistEntry> playlistItems = pipeline.Steps.Select(s => new Skua.Shared.Avalonia.Services.Scripts.ScriptPlaylistEntry
         {
             Id = s.Id,
             Name = !string.IsNullOrWhiteSpace(s.Name) ? s.Name : Path.GetFileNameWithoutExtension(s.ScriptPath),

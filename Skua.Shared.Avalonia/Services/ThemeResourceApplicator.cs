@@ -52,7 +52,8 @@ public static class ThemeResourceApplicator
         Color primaryForeground,
         bool? isDarkTheme = null,
         Color? accentHover = null,
-        Color? accentPressed = null)
+        Color? accentPressed = null,
+        bool setSelectionBrush = true)
     {
         SetOrUpdateColor(app.Resources, UiTokens.SkuaAccentColor, primary);
         SetOrUpdateColor(app.Resources, UiTokens.SkuaAccentForegroundColor, primaryForeground);
@@ -65,8 +66,15 @@ public static class ThemeResourceApplicator
 
         Color selectionLight = Color.FromArgb(0x33, primary.R, primary.G, primary.B);
         Color selectionDark = Color.FromArgb(0x66, primary.R, primary.G, primary.B);
-        bool useDarkSelection = isDarkTheme ?? false;
-        SetOrUpdateBrush(app.Resources, UiTokens.SkuaSelectionBrush, useDarkSelection ? selectionDark : selectionLight);
+        if (setSelectionBrush)
+        {
+            bool useDarkSelection = isDarkTheme ?? false;
+            SetOrUpdateBrush(app.Resources, UiTokens.SkuaSelectionBrush, useDarkSelection ? selectionDark : selectionLight);
+        }
+        else
+        {
+            app.Resources.Remove(UiTokens.SkuaSelectionBrush);
+        }
 
         SetOrUpdateBrush(app.Resources, UiTokens.SkuaAccentTintBrush, Color.FromArgb(0x24, primary.R, primary.G, primary.B));
         SetOrUpdateBrush(app.Resources, UiTokens.SkuaAccentTintStrongBrush, Color.FromArgb(0x38, primary.R, primary.G, primary.B));
@@ -85,7 +93,8 @@ public static class ThemeResourceApplicator
 
         if (app.Resources.ThemeDictionaries.TryGetValue(ThemeVariant.Light, out IThemeVariantProvider? selLightProvider) && selLightProvider is IResourceDictionary selLightDict)
         {
-            SetOrUpdateBrush(selLightDict, UiTokens.SkuaSelectionBrush, selectionLight);
+            if (setSelectionBrush)
+                SetOrUpdateBrush(selLightDict, UiTokens.SkuaSelectionBrush, selectionLight);
             SetOrUpdateBrush(selLightDict, UiTokens.SkuaTagBackgroundBrush, Color.FromArgb(0x1F, primary.R, primary.G, primary.B));
             SetOrUpdateBrush(selLightDict, UiTokens.SkuaTagBackgroundHoverBrush, Color.FromArgb(0x35, primary.R, primary.G, primary.B));
             SetOrUpdateBrush(selLightDict, UiTokens.SkuaTagBorderBrush, Color.FromArgb(0x45, primary.R, primary.G, primary.B));
@@ -94,7 +103,8 @@ public static class ThemeResourceApplicator
         }
         if (app.Resources.ThemeDictionaries.TryGetValue(ThemeVariant.Dark, out IThemeVariantProvider? selDarkProvider) && selDarkProvider is IResourceDictionary selDarkDict)
         {
-            SetOrUpdateBrush(selDarkDict, UiTokens.SkuaSelectionBrush, selectionDark);
+            if (setSelectionBrush)
+                SetOrUpdateBrush(selDarkDict, UiTokens.SkuaSelectionBrush, selectionDark);
             SetOrUpdateBrush(selDarkDict, UiTokens.SkuaTagBackgroundBrush, Color.FromArgb(0x22, primary.R, primary.G, primary.B));
             SetOrUpdateBrush(selDarkDict, UiTokens.SkuaTagBackgroundHoverBrush, Color.FromArgb(0x3B, primary.R, primary.G, primary.B));
             SetOrUpdateBrush(selDarkDict, UiTokens.SkuaTagBorderBrush, Color.FromArgb(0x4D, primary.R, primary.G, primary.B));
@@ -233,7 +243,8 @@ public static class ThemeResourceApplicator
                 ats.PrimaryForegroundColor,
                 isDarkTheme: isDark,
                 accentHover: ats.UseThemeAccentColor ? ats.ActivePalette.AccentHover : null,
-                accentPressed: ats.UseThemeAccentColor ? ats.ActivePalette.AccentPressed : null);
+                accentPressed: ats.UseThemeAccentColor ? ats.ActivePalette.AccentPressed : null,
+                setSelectionBrush: !ats.UseThemeAccentColor);
             onApplied?.Invoke(ats);
         }
 

@@ -1,11 +1,10 @@
-using Avalonia;
 using Avalonia.Controls;
-using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Input.Platform;
 using Avalonia.Threading;
 using Skua.Core.Interfaces;
+using System;
 using System.Collections.Concurrent;
-using System.Linq;
+using System.Diagnostics;
 using System.Threading.Tasks;
 
 namespace Skua.Shared.Avalonia.Services;
@@ -18,11 +17,24 @@ public class ClipboardService : IClipboardService
     {
         if (Dispatcher.UIThread.CheckAccess())
         {
-            _ = GetClipboard()?.SetTextAsync(text);
+            _ = SetTextCoreAsync(text);
             return;
         }
 
-        Dispatcher.UIThread.Post(() => _ = GetClipboard()?.SetTextAsync(text));
+        Dispatcher.UIThread.Post(() => _ = SetTextCoreAsync(text));
+    }
+
+    private static async Task SetTextCoreAsync(string text)
+    {
+        try
+        {
+            if (GetClipboard() is { } clipboard)
+                await clipboard.SetTextAsync(text);
+        }
+        catch (Exception ex)
+        {
+            Trace.WriteLine($"[ClipboardService] SetText failed: {ex.Message}");
+        }
     }
 
     public void SetData(string format, object data)
@@ -37,39 +49,26 @@ public class ClipboardService : IClipboardService
 
     public string GetText()
     {
-        if (!Dispatcher.UIThread.CheckAccess())
-            return Dispatcher.UIThread.InvokeAsync(GetTextAsync).GetAwaiter().GetResult() ?? string.Empty;
-
-        // Pump a nested DispatcherFrame so Avalonia's async clipboard continuation can run without deadlocking the UI thread.
-        DispatcherFrame frame = new();
-        string? result = null;
-        Task<string?> task = GetTextAsync();
-        task.ContinueWith(
-            t =>
-            {
-                if (t.IsCompletedSuccessfully)
-                    result = t.Result;
-                frame.Continue = false;
-            },
-            TaskScheduler.Default);
-        Dispatcher.UIThread.PushFrame(frame);
-        return result ?? string.Empty;
+        return DesktopLifetimeHelper.RunOnUIThread(GetTextAsync) ?? string.Empty;
     }
 
     private static async Task<string?> GetTextAsync()
     {
-        global::Avalonia.Input.Platform.IClipboard? clipboard = GetClipboard();
-        return clipboard is null ? null : await clipboard.TryGetTextAsync();
+        try
+        {
+            IClipboard? clipboard = GetClipboard();
+            return clipboard is null ? null : await clipboard.TryGetTextAsync();
+        }
+        catch (Exception ex)
+        {
+            Trace.WriteLine($"[ClipboardService] GetText failed: {ex.Message}");
+            return null;
+        }
     }
 
-    private static global::Avalonia.Input.Platform.IClipboard? GetClipboard()
+    private static IClipboard? GetClipboard()
     {
-        if (Application.Current?.ApplicationLifetime is not IClassicDesktopStyleApplicationLifetime desktop)
-            return null;
-
-        Window? target = desktop.Windows.FirstOrDefault(w => w.IsActive && w.IsVisible)
-            ?? desktop.Windows.FirstOrDefault(w => w.IsVisible)
-            ?? desktop.MainWindow;
+        Window? target = DesktopLifetimeHelper.GetActiveWindow();
         return target is null ? null : TopLevel.GetTopLevel(target)?.Clipboard;
     }
 }

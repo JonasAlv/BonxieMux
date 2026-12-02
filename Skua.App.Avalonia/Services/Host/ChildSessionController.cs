@@ -465,7 +465,7 @@ internal sealed class ChildSessionController
             case ArmyPlaylistMessage playlist:
                 try
                 {
-                    var data = JsonSerializer.Deserialize<List<ScriptSchedulerViewModel.SavedScriptItem>>(playlist.PlaylistJson);
+                    var data = JsonSerializer.Deserialize<List<Skua.Shared.Avalonia.Services.Scripts.ScriptPlaylistEntry>>(playlist.PlaylistJson);
                     var scheduler = _schedulerVm();
                     scheduler.ScriptQueue.Clear();
                     if (data != null)

@@ -149,10 +149,14 @@ public partial class QuickPickWindow : Window
         {
             case Key.Down when ItemsList.ItemCount > 0:
                 ItemsList.SelectedIndex = Math.Min(ItemsList.SelectedIndex + 1, ItemsList.ItemCount - 1);
+                if (ItemsList.SelectedItem is not null)
+                    ItemsList.ScrollIntoView(ItemsList.SelectedItem);
                 e.Handled = true;
                 break;
             case Key.Up when ItemsList.ItemCount > 0:
                 ItemsList.SelectedIndex = Math.Max(ItemsList.SelectedIndex - 1, 0);
+                if (ItemsList.SelectedItem is not null)
+                    ItemsList.ScrollIntoView(ItemsList.SelectedItem);
                 e.Handled = true;
                 break;
             case Key.Enter:

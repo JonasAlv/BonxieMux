@@ -255,7 +255,7 @@ public partial class ScriptSchedulerViewModel : BotControlViewModelBase, IScript
             return;
 
         ArmySchedulerMessage msg = new(ScriptQueue);
-        StrongReferenceMessenger.Default.Send(msg);
+        _messenger.Send(msg);
         if (msg.Handled)
             return;
 
@@ -329,13 +329,6 @@ public partial class ScriptSchedulerViewModel : BotControlViewModelBase, IScript
         {
             Trace.WriteLine($"Failed to stop the current scheduler script: {ex}");
         }
-    }
-
-    public class SavedScriptItem
-    {
-        public string Path { get; set; } = string.Empty;
-        public Guid Id { get; set; }
-        public string Name { get; set; } = string.Empty;
     }
 
     [RelayCommand]

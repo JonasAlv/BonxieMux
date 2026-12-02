@@ -233,10 +233,17 @@ public abstract class DialogServiceBase : IDialogService
         Button copyButton = new() { Content = "Copy", Classes = { "skua-button", "w84" } };
         copyButton.Click += async (_, _) =>
         {
-            if (dialog.Clipboard != null)
+            try
             {
-                await dialog.Clipboard.SetTextAsync(message);
-                copyButton.Content = "Copied!";
+                if (dialog.Clipboard != null)
+                {
+                    await dialog.Clipboard.SetTextAsync(message);
+                    copyButton.Content = "Copied!";
+                }
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Trace.WriteLine($"[DialogServiceBase] Copy failed: {ex.Message}");
             }
         };
         dialog.SetLeftFooter(copyButton);
@@ -265,21 +272,7 @@ public abstract class DialogServiceBase : IDialogService
         ShowAndBlock(dialog, GetOwner());
     }
 
-    private static Window? GetOwner()
-    {
-        if (Application.Current?.ApplicationLifetime is not IClassicDesktopStyleApplicationLifetime desktop)
-            return null;
-
-        Window? activeVisible = desktop.Windows.FirstOrDefault(w => w.IsVisible && w.IsActive && w.Position.X > -10000);
-        if (activeVisible != null)
-            return activeVisible;
-
-        Window? visible = desktop.Windows.LastOrDefault(w => w.IsVisible && w.Position.X > -10000);
-        if (visible != null)
-            return visible;
-
-        return (desktop.MainWindow?.IsVisible == true && desktop.MainWindow.Position.X > -10000) ? desktop.MainWindow : null;
-    }
+    private static Window? GetOwner() => DesktopLifetimeHelper.GetActiveWindow(requireOnScreen: true);
 
     private static void ShowAndBlock(Window dialog, Window? owner)
     {

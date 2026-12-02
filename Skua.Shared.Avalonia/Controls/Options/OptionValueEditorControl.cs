@@ -123,7 +123,12 @@ public class OptionValueEditorControl : ContentControl
             System.ComponentModel.PropertyChangedEventHandler vmHandler = (_, e) =>
             {
                 if (string.IsNullOrEmpty(e.PropertyName) || e.PropertyName == nameof(DisplayOptionItemViewModelBase.Value))
-                    SyncIntFromVm();
+                {
+                    if (global::Avalonia.Threading.Dispatcher.UIThread.CheckAccess())
+                        SyncIntFromVm();
+                    else
+                        global::Avalonia.Threading.Dispatcher.UIThread.Post(SyncIntFromVm);
+                }
             };
             input.AttachedToVisualTree += (_, _) =>
             {

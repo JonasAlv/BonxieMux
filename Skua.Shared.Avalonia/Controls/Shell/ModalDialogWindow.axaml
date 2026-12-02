@@ -9,7 +9,7 @@
         SizeToContent="Height"
         WindowDecorations="None"
         ExtendClientAreaToDecorationsHint="True"
-        ExtendClientAreaTitleBarHeightHint="30"
+        ExtendClientAreaTitleBarHeightHint="{DynamicResource UiTitleBarHeight}"
         WindowStartupLocation="Manual"
         CanResize="True"
         ShowActivated="True">
@@ -23,7 +23,7 @@
 
             <Border Grid.Row="2"
                     x:Name="FooterBorder"
-                    Padding="12,0,12,12"
+                    Padding="{DynamicResource UiPaddingLg}"
                     IsVisible="False">
                 <Grid ColumnDefinitions="Auto,*">
                     <ContentPresenter Grid.Column="0"

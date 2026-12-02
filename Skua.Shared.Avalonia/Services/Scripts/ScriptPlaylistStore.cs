@@ -7,6 +7,13 @@ using System.Text.Json;
 
 namespace Skua.Shared.Avalonia.Services.Scripts;
 
+public sealed class ScriptPlaylistEntry
+{
+    public string Path { get; set; } = string.Empty;
+    public Guid Id { get; set; }
+    public string Name { get; set; } = string.Empty;
+}
+
 /// <summary>
 /// Persistence helper for script scheduler JSON playlists.
 /// </summary>
@@ -16,8 +23,8 @@ public static class ScriptPlaylistStore
 
     public static void Save(string path, IEnumerable<ScriptItemViewModel> items)
     {
-        List<ScriptSchedulerViewModel.SavedScriptItem> data = items
-            .Select(x => new ScriptSchedulerViewModel.SavedScriptItem
+        List<ScriptPlaylistEntry> data = items
+            .Select(x => new ScriptPlaylistEntry
             {
                 Path = x.Path,
                 Id = x.Id,
@@ -25,7 +32,24 @@ public static class ScriptPlaylistStore
             })
             .ToList();
 
-        File.WriteAllText(path, JsonSerializer.Serialize(data, s_jsonOptions));
+        string? dir = Path.GetDirectoryName(path);
+        if (!string.IsNullOrEmpty(dir))
+            Directory.CreateDirectory(dir);
+
+        string tempPath = Path.Combine(
+            string.IsNullOrEmpty(dir) ? Path.GetTempPath() : dir,
+            $".{Path.GetFileName(path)}.{Guid.NewGuid():N}.tmp");
+
+        try
+        {
+            File.WriteAllText(tempPath, JsonSerializer.Serialize(data, s_jsonOptions));
+            File.Move(tempPath, path, overwrite: true);
+        }
+        catch
+        {
+            try { if (File.Exists(tempPath)) File.Delete(tempPath); } catch { }
+            throw;
+        }
     }
 
     public static List<ScriptItemViewModel> Load(string path)
@@ -34,12 +58,12 @@ public static class ScriptPlaylistStore
         if (!File.Exists(path))
             return loaded;
 
-        List<ScriptSchedulerViewModel.SavedScriptItem>? data =
-            JsonSerializer.Deserialize<List<ScriptSchedulerViewModel.SavedScriptItem>>(File.ReadAllText(path));
+        List<ScriptPlaylistEntry>? data =
+            JsonSerializer.Deserialize<List<ScriptPlaylistEntry>>(File.ReadAllText(path));
         if (data is null)
             return loaded;
 
-        foreach (ScriptSchedulerViewModel.SavedScriptItem item in data)
+        foreach (ScriptPlaylistEntry item in data)
         {
             if (!File.Exists(item.Path))
                 continue;

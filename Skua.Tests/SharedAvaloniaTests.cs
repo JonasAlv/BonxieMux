@@ -1,6 +1,8 @@
 using Skua.Core.Interfaces;
 using Skua.Core.Models;
+using Skua.Shared.Avalonia.Services.Scripts;
 using Skua.Shared.Avalonia.Services.Theming;
+using Skua.Shared.Avalonia.ViewModels;
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -66,6 +68,44 @@ public sealed class SharedAvaloniaTests
         {
             if (File.Exists(tempFile))
                 File.Delete(tempFile);
+        }
+    }
+
+    [Fact]
+    public void ScriptPlaylistStore_SaveAndLoad_RoundTripsAtomicallyWithoutTempLeftovers()
+    {
+        string root = Path.Combine(Path.GetTempPath(), $"skua-playlist-test-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(root);
+        try
+        {
+            string scriptA = Path.Combine(root, "Alpha.cs");
+            string scriptB = Path.Combine(root, "Beta.cs");
+            File.WriteAllText(scriptA, "// alpha");
+            File.WriteAllText(scriptB, "// beta");
+
+            string playlistPath = Path.Combine(root, "nested", "playlist.json");
+            Guid idA = Guid.NewGuid();
+            Guid idB = Guid.NewGuid();
+            List<ScriptItemViewModel> items =
+            [
+                new ScriptItemViewModel(scriptA) { Id = idA, Name = "Alpha Script" },
+                new ScriptItemViewModel(scriptB) { Id = idB, Name = "Beta Script" }
+            ];
+
+            ScriptPlaylistStore.Save(playlistPath, items);
+
+            Assert.True(File.Exists(playlistPath));
+            Assert.Empty(Directory.GetFiles(Path.GetDirectoryName(playlistPath)!, "*.tmp"));
+
+            List<ScriptItemViewModel> loaded = ScriptPlaylistStore.Load(playlistPath);
+            Assert.Equal(2, loaded.Count);
+            Assert.Equal(idA, loaded[0].Id);
+            Assert.Equal("Alpha Script", loaded[0].Name);
+            Assert.Equal(scriptB, loaded[1].Path);
+        }
+        finally
+        {
+            try { Directory.Delete(root, recursive: true); } catch { }
         }
     }
 

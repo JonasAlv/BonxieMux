@@ -140,8 +140,13 @@ public partial class OptionItemControl : UserControl
         }
         void OnVmPropertyChanged(object? _, PropertyChangedEventArgs e)
         {
-            if (e.PropertyName == nameof(DisplayOptionItemViewModelBase.Value))
+            if (e.PropertyName != nameof(DisplayOptionItemViewModelBase.Value))
+                return;
+
+            if (global::Avalonia.Threading.Dispatcher.UIThread.CheckAccess())
                 SyncChoice();
+            else
+                global::Avalonia.Threading.Dispatcher.UIThread.Post(SyncChoice);
         }
         SyncChoice();
         firstButton.Click += (_, _) => { vm.Value = true; SyncChoice(); };
@@ -256,7 +261,12 @@ public partial class OptionItemControl : UserControl
         System.ComponentModel.PropertyChangedEventHandler vmHandler = (_, e) =>
         {
             if (string.IsNullOrEmpty(e.PropertyName) || e.PropertyName == nameof(DisplayOptionItemViewModelBase.Value))
-                SyncFromVm();
+            {
+                if (global::Avalonia.Threading.Dispatcher.UIThread.CheckAccess())
+                    SyncFromVm();
+                else
+                    global::Avalonia.Threading.Dispatcher.UIThread.Post(SyncFromVm);
+            }
         };
 
         toggle.AttachedToVisualTree += (_, _) =>
@@ -367,7 +377,7 @@ public partial class OptionItemControl : UserControl
             }
 
             vm.Value = value;
-            if (vm is CommandOptionItemViewModel commandVm)
+            if (vm is CommandOptionItemViewModel commandVm && commandVm.Command.CanExecute(text))
                 commandVm.Command.Execute(text);
             textBox.SetCurrentValue(TextBox.TextProperty, Current());
             ShowState(applied: true);

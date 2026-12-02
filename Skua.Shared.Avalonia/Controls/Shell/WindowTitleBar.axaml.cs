@@ -62,9 +62,12 @@ public partial class WindowTitleBar : UserControl
         }
     }
 
+    private string? _instanceArtworkPath;
+
     public void SetInstanceArtworkPath(string? path)
     {
         _usesInstanceArtwork = true;
+        _instanceArtworkPath = path;
         LoadArtworkPath(path);
     }
 
@@ -132,7 +135,7 @@ public partial class WindowTitleBar : UserControl
         {
             ArtworkPathChanged -= ApplyArtworkPath;
             ArtworkPathChanged += ApplyArtworkPath;
-            ApplyArtworkPath(_artworkPath);
+            LoadArtworkPath(_usesInstanceArtwork ? _instanceArtworkPath : _artworkPath);
         };
         Unloaded += (_, _) =>
         {
