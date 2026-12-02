@@ -30,9 +30,10 @@ For any multi-project UI or architecture change, work **bottom-up by dependency 
 
 *(For backend/core refactors, follow the same bottom-up order: `Skua.Core.*` → `Skua.Backend` → `Skua.App.Avalonia` / `Skua.Manager.Avalonia` / `Skua.Plugin.*`.)*
 
-## 3. Runtime & Performance Invariants
+## 3. Runtime, Security & Performance Invariants
 
 - **Flash bridge:** Pure `AF_UNIX` + Linux `SO_PEERCRED` verification (`Skua.Backend/Flash/FlashUtil.cs`) — do not reintroduce TCP/procfs fallbacks.
+- **Credentials & IPC:** Never pass plaintext passwords via CLI flags (`-p` / `--password` in `ArgumentList`, visible in `/proc/<pid>/cmdline`) — pass via `BONXIEMUX_USERNAME`/`BONXIEMUX_PASSWORD` environment variables (scrubbed on read) or secured `0600` pipes/files (`ClientFileSources.RestrictFilePermissions`), and never bind wildcard `0.0.0.0`/`IPAddress.Any` listeners or bypass TLS certificate validation.
 - **Hidden & Headless tabs:** Must never significantly slow down or stall scripts or game actions. Mugetsu suspends GPU rendering via `SkuaVisible(false)` (`self.occluded = true`), `Skua.WaylandHost` releases `wl_buffer`s immediately on hidden tabs, and `ScriptOption.cs` keeps native 24 FPS AVM2 ticks (`Math.Min(normalFps, 24)`).
 - **`skua-mugetsu` patches:** Permanent changes belong in `skua-mugetsu/source/patches/skua.patch`, never only in temporary `source/build/` folders.
 
@@ -40,6 +41,7 @@ For any multi-project UI or architecture change, work **bottom-up by dependency 
 
 ```bash
 python3 scripts/lint-ui.py
+python3 scripts/lint-security.py
 cargo clippy --locked --manifest-path Skua.WaylandHost/Cargo.toml --all-targets -- -D warnings
 cargo test --locked --manifest-path Skua.WaylandHost/Cargo.toml
 dotnet build Skua.sln -c Release --no-restore -m:1
