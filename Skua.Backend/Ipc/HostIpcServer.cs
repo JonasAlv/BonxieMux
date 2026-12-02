@@ -56,9 +56,14 @@ public sealed class HostIpcServer : IDisposable
                         using (pipeServer)
                         using (StreamReader sr = new(pipeServer))
                         {
-                            string? line = await sr.ReadLineAsync(_cts.Token);
-                            if (!string.IsNullOrWhiteSpace(line))
-                                _onMessage(line);
+                            while (!_cts.Token.IsCancellationRequested)
+                            {
+                                string? line = await sr.ReadLineAsync(_cts.Token);
+                                if (line is null)
+                                    break;
+                                if (!string.IsNullOrWhiteSpace(line))
+                                    _onMessage(line);
+                            }
                         }
                     }
                     catch (OperationCanceledException)

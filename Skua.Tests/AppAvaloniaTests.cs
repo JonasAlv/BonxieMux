@@ -1,10 +1,14 @@
+using Skua.App.Avalonia.AppStartup;
 using Skua.App.Avalonia.ViewModels.CoreBotsOptions;
+using Skua.Backend.Ipc;
 using Skua.Core.Interfaces;
 using Skua.Core.Models.Skills;
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Reflection;
 using System.Text;
+using System.Threading.Tasks;
 using Xunit;
 
 namespace Skua.Tests;
@@ -55,6 +59,40 @@ public sealed class AppAvaloniaTests
         Assert.Equal("Legion Revenant", reader.Boss.SelectedClass);
         Assert.True(reader.Boss.UseEquipment);
         Assert.Equal(ClassUseMode.Def, reader.Boss.SelectedUseMode);
+    }
+
+    [Fact]
+    public async Task SingleInstanceGate_TryAcquireOrForward_WaitsForDelayedPipeAndForwards()
+    {
+        string tabsDir = Path.Combine(Path.GetTempPath(), $"skua-gate-test-{Guid.NewGuid():N}");
+        using SingleInstanceGate hostGate = new(tabsDir);
+        using SingleInstanceGate clientGate = new(tabsDir);
+        TaskCompletionSource<string> forwarded = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        using HostIpcServer server = new(hostGate.HostPipeName, msg => forwarded.TrySetResult(msg));
+
+        try
+        {
+            Assert.False(hostGate.TryAcquireOrForward(["--host-first"]));
+
+            // Simulate host Avalonia startup delay before StartPipeServer() runs.
+            _ = Task.Run(async () =>
+            {
+                await Task.Delay(250);
+                server.Start();
+            });
+
+            bool didForward = await Task.Run(() =>
+                clientGate.TryAcquireOrForward(["-s", "Artix"], maxAttempts: 20, connectTimeoutMs: 500, retryDelayMs: 100));
+
+            Assert.True(didForward);
+            string payload = await forwarded.Task.WaitAsync(TimeSpan.FromSeconds(3));
+            Assert.Contains("Artix", payload);
+        }
+        finally
+        {
+            hostGate.Release();
+            try { if (Directory.Exists(tabsDir)) Directory.Delete(tabsDir, recursive: true); } catch { }
+        }
     }
 
     private static IAdvancedSkillContainer CreateStubAdvancedSkills()

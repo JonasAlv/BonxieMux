@@ -14,6 +14,7 @@
     </PropertyGroup>
 
     <ItemGroup>
+        <InternalsVisibleTo Include="Skua.Tests" />
         <RuntimeHostConfigurationOption Include="System.GC.ConserveMemory" Value="5" />
     </ItemGroup>
 

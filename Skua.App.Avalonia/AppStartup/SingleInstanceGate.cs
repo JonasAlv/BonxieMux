@@ -39,6 +39,8 @@ internal sealed class SingleInstanceGate : IDisposable
         string lockPath = Path.Combine(_tabsDir, lockName);
         try
         {
+            Directory.CreateDirectory(_tabsDir);
+            ClientFileSources.RestrictDirectoryPermissions(_tabsDir);
             _lockStream?.Dispose();
             _lockStream = new FileStream(
                 lockPath,
@@ -56,43 +58,64 @@ internal sealed class SingleInstanceGate : IDisposable
 
     /// <summary>
     /// Attempts to acquire the single-instance host lock. If another host already holds it,
-    /// forwards <paramref name="clientArgs"/> over <see cref="HostPipeName"/> and returns
-    /// <c>true</c> so the caller can exit cleanly.
+    /// waits for the host pipe to become ready, forwards <paramref name="clientArgs"/> over
+    /// <see cref="HostPipeName"/>, and returns <c>true</c> so the caller can exit cleanly.
     /// </summary>
-    public bool TryAcquireOrForward(string[] clientArgs)
+    public bool TryAcquireOrForward(
+        string[] clientArgs,
+        int maxAttempts = 40,
+        int connectTimeoutMs = 1000,
+        int retryDelayMs = 250)
     {
         if (TryAcquireLock(HostInstanceId))
             return false;
 
         string payload = JsonSerializer.Serialize(clientArgs);
-        if (TryForwardPayload(HostPipeName, payload))
-            return true;
+        for (int attempt = 0; attempt < maxAttempts; attempt++)
+        {
+            if (TryForwardOnce(HostPipeName, payload, connectTimeoutMs))
+                return true;
 
-        // Existing instance may have just exited; best-effort re-acquire.
-        try { TryAcquireLock(HostInstanceId); } catch { }
-        return false;
+            if (TryAcquireLock(HostInstanceId))
+                return false;
+
+            if (attempt + 1 < maxAttempts)
+                Thread.Sleep(retryDelayMs);
+        }
+
+        System.Diagnostics.Trace.WriteLine($"[SingleInstanceGate] Timed out waiting to forward args to {HostPipeName}; exiting to avoid split-brain host.");
+        return true;
     }
 
     public static bool TryForwardPayload(string pipeName, string payload, int maxAttempts = 5, int connectTimeoutMs = 1000, int retryDelayMs = 150)
     {
         for (int attempt = 0; attempt < maxAttempts; attempt++)
         {
-            try
-            {
-                using NamedPipeClientStream pipeClient = new(".", pipeName, PipeDirection.Out, PipeOptions.None);
-                pipeClient.Connect(connectTimeoutMs);
-                using StreamWriter sw = new(pipeClient);
-                sw.WriteLine(payload);
-                sw.Flush();
+            if (TryForwardOnce(pipeName, payload, connectTimeoutMs))
                 return true;
-            }
-            catch
-            {
+
+            if (attempt + 1 < maxAttempts)
                 Thread.Sleep(retryDelayMs);
-            }
         }
 
         return false;
+    }
+
+    private static bool TryForwardOnce(string pipeName, string payload, int connectTimeoutMs)
+    {
+        try
+        {
+            using NamedPipeClientStream pipeClient = new(".", pipeName, PipeDirection.Out, PipeOptions.None);
+            pipeClient.Connect(connectTimeoutMs);
+            using StreamWriter sw = new(pipeClient);
+            sw.WriteLine(payload);
+            sw.Flush();
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
     }
 
     public void SendHostCommandFireAndForget(string command)
