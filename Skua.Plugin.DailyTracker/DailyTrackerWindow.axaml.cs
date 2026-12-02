@@ -111,7 +111,10 @@ public partial class DailyTrackerWindow : Window
             }
         }
 
-        CancellationToken ct = _cts?.Token ?? CancellationToken.None;
+        CancellationToken ct = GetSafeWindowToken();
+        if (ct.IsCancellationRequested)
+            return;
+
         _ = Task.Run(async () =>
         {
             try
@@ -121,13 +124,19 @@ public partial class DailyTrackerWindow : Window
                     await RefreshQuestStatesAsync(ct);
             }
             catch (OperationCanceledException) { }
-            catch { }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Trace.WriteLine($"DailyTracker OnQuestTurnIn refresh failed: {ex.Message}");
+            }
         }, ct);
     }
 
     private void OnScriptStopped(ScriptStoppedMessage message)
     {
-        CancellationToken ct = _cts?.Token ?? CancellationToken.None;
+        CancellationToken ct = GetSafeWindowToken();
+        if (ct.IsCancellationRequested)
+            return;
+
         _ = Task.Run(async () =>
         {
             try
@@ -137,8 +146,30 @@ public partial class DailyTrackerWindow : Window
                     await RefreshQuestStatesAsync(ct);
             }
             catch (OperationCanceledException) { }
-            catch { }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Trace.WriteLine($"DailyTracker OnScriptStopped refresh failed: {ex.Message}");
+            }
         }, ct);
+    }
+
+    private CancellationToken GetSafeWindowToken()
+    {
+        if (_isClosed)
+            return new CancellationToken(canceled: true);
+
+        CancellationTokenSource? cts = Volatile.Read(ref _cts);
+        if (cts is null)
+            return new CancellationToken(canceled: true);
+
+        try
+        {
+            return cts.Token;
+        }
+        catch (ObjectDisposedException)
+        {
+            return new CancellationToken(canceled: true);
+        }
     }
 
     private async Task RefreshQuestStatesAsync(CancellationToken ct = default)
@@ -225,7 +256,7 @@ public partial class DailyTrackerWindow : Window
             _ = _service?.StartScriptAsync(scriptName);
     }
 
-    private bool _isClosed;
+    private volatile bool _isClosed;
 
     private void OnClosed(object? sender, EventArgs e)
     {
@@ -235,9 +266,10 @@ public partial class DailyTrackerWindow : Window
             StrongReferenceMessenger.Default.UnregisterAll(this);
         }
         catch { }
-        _cts?.Cancel();
-        _cts?.Dispose();
-        _cts = null;
+
+        CancellationTokenSource? cts = Interlocked.Exchange(ref _cts, null);
+        try { cts?.Cancel(); } catch { }
+        try { cts?.Dispose(); } catch { }
         _refreshTimer?.Dispose();
         _refreshTimer = null;
     }

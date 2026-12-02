@@ -106,12 +106,17 @@ public sealed class DailyTrackerService
         return list;
     }
 
+    private readonly HashSet<int> _loadedIdsScratch = new();
+
     private bool AreAllTrackedQuestsLoaded()
     {
-        HashSet<int> loadedIds = _bot!.Quests.Tree.Select(q => q.ID).ToHashSet();
+        _loadedIdsScratch.Clear();
+        foreach (Skua.Core.Models.Quests.Quest q in _bot!.Quests.Tree)
+            _loadedIdsScratch.Add(q.ID);
+
         foreach (int id in TrackedQuestIds)
         {
-            if (!loadedIds.Contains(id))
+            if (!_loadedIdsScratch.Contains(id))
                 return false;
         }
         return true;
@@ -141,18 +146,27 @@ public sealed class DailyTrackerService
         }
     }
 
-    private bool CheckQuestDone(int questId, Skua.Core.Models.Quests.Quest? quest)
+    private bool CheckQuestDone(int questId, Skua.Core.Models.Quests.Quest? quest, ref int? quest327Value)
     {
         bool done = quest != null && _bot!.Quests.IsDailyComplete(quest);
         if (!done && questId >= 7156 && questId <= 7165)
         {
-            try
+            if (quest327Value is null)
             {
-                int targetVal = questId - 7156 + 1;
-                if (_bot!.Flash.CallGameFunction<int>("world.getQuestValue", 327) >= targetVal)
-                    done = true;
+                try
+                {
+                    quest327Value = _bot!.Flash.CallGameFunction<int>("world.getQuestValue", 327);
+                }
+                catch (Exception ex)
+                {
+                    Trace.WriteLine($"Lord of Order quest 327 lookup failed: {ex.Message}");
+                    quest327Value = -1;
+                }
             }
-            catch { }
+
+            int targetVal = questId - 7156 + 1;
+            if (quest327Value >= targetVal)
+                done = true;
         }
         return done;
     }
@@ -177,6 +191,7 @@ public sealed class DailyTrackerService
                 foreach (Skua.Core.Models.Quests.Quest q in _bot.Quests.Tree)
                     treeById[q.ID] = q;
 
+                int? quest327Value = null;
                 Dictionary<int, bool> results = new(TrackedQuestIds.Length);
                 foreach (int questId in TrackedQuestIds)
                 {
@@ -185,7 +200,7 @@ public sealed class DailyTrackerService
                     try
                     {
                         treeById.TryGetValue(questId, out Skua.Core.Models.Quests.Quest? quest);
-                        results[questId] = CheckQuestDone(questId, quest);
+                        results[questId] = CheckQuestDone(questId, quest, ref quest327Value);
                     }
                     catch (Exception ex)
                     {
