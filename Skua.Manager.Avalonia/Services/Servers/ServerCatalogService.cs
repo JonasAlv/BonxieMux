@@ -30,10 +30,12 @@ public sealed class ServerCatalogService : IServerCatalogService
     private readonly ISettingsService _settingsService;
     private readonly IDispatcherService _dispatcherService;
     private readonly Func<string, int, Task<long?>> _pingProbe;
+    private readonly Func<Task<string>> _fetchServers;
     private readonly SemaphoreSlim _loadGate = new(1, 1);
+    private readonly object _pingGate = new();
+    private Task? _activePingTask;
     private IReadOnlyList<Server> _servers = Array.Empty<Server>();
     private long _lastPingTicks;
-    private int _pingRunning;
 
     public IReadOnlyList<Server> Servers => Volatile.Read(ref _servers);
 
@@ -42,11 +44,15 @@ public sealed class ServerCatalogService : IServerCatalogService
     public ServerCatalogService(
         ISettingsService settingsService,
         IDispatcherService dispatcherService,
-        Func<string, int, Task<long?>>? pingProbe = null)
+        Func<string, int, Task<long?>>? pingProbe = null,
+        Func<Task<string>>? fetchServers = null)
     {
         _settingsService = settingsService;
         _dispatcherService = dispatcherService;
         _pingProbe = pingProbe ?? ((host, port) => MeasurePingAsync(host, port));
+        _fetchServers = fetchServers ?? (() => ValidatedHttpExtensions.GetStringAsync(
+            HttpClients.GetAQContent,
+            "https://content.aq.com/game/api/data/servers"));
     }
 
     public async Task<IReadOnlyList<Server>> LoadServersAsync()
@@ -62,9 +68,7 @@ public sealed class ServerCatalogService : IServerCatalogService
             if (current.Count > 0)
                 return current;
 
-            string response = await ValidatedHttpExtensions.GetStringAsync(
-                HttpClients.GetAQContent,
-                "https://content.aq.com/game/api/data/servers").ConfigureAwait(false);
+            string response = await _fetchServers().ConfigureAwait(false);
 
             List<Server>? servers = JsonConvert.DeserializeObject<List<Server>>(response);
             if (servers is null || servers.Count == 0)
@@ -92,43 +96,48 @@ public sealed class ServerCatalogService : IServerCatalogService
         if (current.Count == 0)
             return Task.CompletedTask;
 
-        if (Interlocked.Exchange(ref _pingRunning, 1) == 1)
-            return Task.CompletedTask;
-
-        long nowTicks = DateTime.UtcNow.Ticks;
-        long lastTicks = Volatile.Read(ref _lastPingTicks);
-        if (!force && nowTicks - lastTicks < TimeSpan.FromSeconds(30).Ticks)
+        lock (_pingGate)
         {
-            Interlocked.Exchange(ref _pingRunning, 0);
-            return Task.CompletedTask;
+            if (_activePingTask is { IsCompleted: false } running)
+                return running;
+
+            long nowTicks = DateTime.UtcNow.Ticks;
+            long lastTicks = Volatile.Read(ref _lastPingTicks);
+            if (!force && nowTicks - lastTicks < TimeSpan.FromSeconds(30).Ticks)
+                return Task.CompletedTask;
+
+            Volatile.Write(ref _lastPingTicks, nowTicks);
+            List<Server> snapshot = current.ToList();
+            Task pingTask = RunPingRefreshAsync(snapshot);
+            _activePingTask = pingTask;
+            return pingTask;
         }
+    }
 
-        Volatile.Write(ref _lastPingTicks, nowTicks);
-        List<Server> snapshot = current.ToList();
-        return Task.Run(async () =>
+    private async Task RunPingRefreshAsync(List<Server> snapshot)
+    {
+        try
         {
-            try
+            int thresholdMs = Math.Clamp(_settingsService.Get("ServerLatencyThresholdMs", ServerLatencyClassifier.DefaultThresholdMs), 50, 2000);
+            int nearThresholdPercent = Math.Clamp(_settingsService.Get("ServerLatencyNearThresholdPercent", ServerLatencyClassifier.DefaultNearThresholdPercent), 50, 95);
+            await Task.WhenAll(snapshot.Where(s => s.Online).Select(async server =>
             {
-                int thresholdMs = Math.Clamp(_settingsService.Get("ServerLatencyThresholdMs", ServerLatencyClassifier.DefaultThresholdMs), 50, 2000);
-                int nearThresholdPercent = Math.Clamp(_settingsService.Get("ServerLatencyNearThresholdPercent", ServerLatencyClassifier.DefaultNearThresholdPercent), 50, 95);
-                await Task.WhenAll(snapshot.Where(s => s.Online).Select(async server =>
+                long? ms = await _pingProbe(server.IP, server.Port);
+                long ping = ms ?? Server.NoAnswer;
+                ServerLatencyStatus status = ServerLatencyClassifier.Classify(ping, thresholdMs, nearThresholdPercent);
+                _dispatcherService.Invoke(() =>
                 {
-                    long? ms = await _pingProbe(server.IP, server.Port);
-                    long ping = ms ?? Server.NoAnswer;
-                    ServerLatencyStatus status = ServerLatencyClassifier.Classify(ping, thresholdMs, nearThresholdPercent);
-                    _dispatcherService.Invoke(() =>
-                    {
-                        server.Ping = ping;
-                        server.LatencyStatus = status;
-                    });
-                }));
-            }
-            catch { }
-            finally
-            {
-                Interlocked.Exchange(ref _pingRunning, 0);
-            }
-        });
+                    server.Ping = ping;
+                    server.LatencyStatus = status;
+                });
+            }));
+        }
+        catch { }
+        finally
+        {
+            lock (_pingGate)
+                _activePingTask = null;
+        }
     }
 
     public IReadOnlyList<string> GetServerNames()

@@ -88,21 +88,30 @@ public sealed class ManagerAvaloniaTests
     }
 
     [Fact]
-    public async Task ServerCatalogService_ConcurrentLoadAndPing_DoesNotThrow()
+    public async Task ServerCatalogService_ConcurrentLoadAndPing_DeduplicatesFetchAndUpdatesPing()
     {
+        int fetchCount = 0;
         ServerCatalogService catalog = new(
             CreateNoOp<ISettingsService>(),
             new ImmediateDispatcher(),
-            (_, _) => Task.FromResult<long?>(42));
+            (_, _) => Task.FromResult<long?>(42),
+            async () =>
+            {
+                Interlocked.Increment(ref fetchCount);
+                await Task.Yield();
+                return "[{\"sName\":\"Artix\",\"sIP\":\"127.0.0.1\",\"iPort\":5588,\"bOnline\":1}]";
+            });
 
         await Task.WhenAll(
             catalog.LoadServersAsync(),
             catalog.LoadServersAsync());
 
+        Assert.Equal(1, fetchCount);
         IReadOnlyList<string> names = catalog.GetServerNames();
-        Assert.NotEmpty(names);
+        Assert.Equal(["Artix"], names);
 
-        await catalog.RefreshPingsAsync();
+        await catalog.RefreshPingsAsync(force: true);
+        Assert.Equal(42, Assert.Single(catalog.Servers).Ping);
     }
 
     private sealed class ImmediateDispatcher : IDispatcherService
