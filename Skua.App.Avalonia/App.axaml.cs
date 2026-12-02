@@ -161,19 +161,14 @@ public partial class App : Application
         };
     }
 
-    private static void ConfigureServices()
+    public static IServiceCollection ConfigureServices(IServiceCollection services)
     {
-        ServiceCollection services = new();
         services.AddCommonServices();
         services.AddCompiler();
         services.AddScriptableObjects();
-        services.AddSingleton<ISettingsService>(_ => new SettingsService(AppRole.Client));
-        services.AddSingleton<IDispatcherService, DispatcherService>();
-        services.AddSingleton<IClipboardService, ClipboardService>();
+        services.AddSharedAvaloniaServices(AppRole.Client);
         services.AddSingleton<IDialogService, DialogService>();
         services.AddSingleton<IWindowService, WindowService>();
-        services.AddSingleton<IFileDialogService, FileDialogService>();
-        services.AddSingleton<IThemeService, AvaloniaThemeService>();
         services.AddSingleton(HotKeys.CreateHotKeys);
         services.AddSingleton<IHotKeyService, HotKeyService>();
         services.AddSingleton<ISoundService, SoundService>();
@@ -181,7 +176,13 @@ public partial class App : Application
         services.AddSingleton<IScreenshotService, ScreenshotService>();
         services.AddSingleton<SkuaStartupHandler>();
         AppStartup.Services.AddSkuaMainAppViewModels(services);
+        return services;
+    }
 
+    private static void ConfigureServices()
+    {
+        ServiceCollection services = new();
+        ConfigureServices(services);
         Ioc.Default.ConfigureServices(services.BuildServiceProvider());
     }
 

@@ -19,7 +19,7 @@
             </ResourceDictionary.MergedDictionaries>
             <conv:AccountGridItemWidthConverter x:Key="AccountGridItemWidthConverter" />
             <sharedConv:IntGreaterThanZeroConverter x:Key="IntGreaterThanZeroConverter" />
-            <conv:ServerMembershipTextConverter x:Key="ServerMembershipTextConverter" />
+            <sharedConv:ServerMembershipTextConverter x:Key="ServerMembershipTextConverter" />
             <conv:JobStatusBrushConverter x:Key="JobStatusBrushConverter" />
             <conv:ExecutionStatusBrushConverter x:Key="ExecutionStatusBrushConverter" />
             <conv:LogCategoryBrushConverter x:Key="LogCategoryBrushConverter" />

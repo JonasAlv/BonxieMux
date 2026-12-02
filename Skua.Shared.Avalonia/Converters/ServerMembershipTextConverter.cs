@@ -3,7 +3,7 @@ using Skua.Core.Models.Servers;
 using System;
 using System.Globalization;
 
-namespace Skua.Manager.Avalonia.Converters;
+namespace Skua.Shared.Avalonia.Converters;
 
 public sealed class ServerMembershipTextConverter : IValueConverter
 {

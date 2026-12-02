@@ -30,11 +30,8 @@ public partial class App : Application
         AvaloniaXamlLoader.Load(this);
     }
 
-    public override void OnFrameworkInitializationCompleted()
+    public static IServiceCollection ConfigureServices(IServiceCollection services, Func<bool>? isManagerVisible = null)
     {
-        Skua.Shared.Avalonia.Controls.Shell.WindowTitleBar.SetDefaultIcon(Skua.Shared.Avalonia.Controls.Shell.WindowTitleBar.ManagerIconUri);
-        var services = new ServiceCollection();
-
         services.AddCommonServices();
         services.AddTransient(Skua.Core.AppStartup.Services.CreateCompiler);
         services.AddSingleton<ILogService, LogService>();
@@ -47,17 +44,22 @@ public partial class App : Application
         services.AddSingleton<IScriptManager, ScriptManager>();
         services.AddTransient<IScriptOptionContainer, ScriptOptionContainer>();
         services.AddTransient<IOptionContainer, OptionContainer>();
-        services.AddSingleton<ISettingsService>(_ => new Skua.Shared.Avalonia.Services.SettingsService(Skua.Core.Models.AppRole.Manager));
-        services.AddSingleton<IDispatcherService, Skua.Shared.Avalonia.Services.DispatcherService>();
+        services.AddSharedAvaloniaServices(Skua.Core.Models.AppRole.Manager);
         services.AddSingleton<IDialogService>(s => new DialogService(
             s.GetRequiredService<IDispatcherService>(),
-            () => (Current?.ApplicationLifetime as IClassicDesktopStyleApplicationLifetime)?.MainWindow is { IsVisible: true, WindowState: not global::Avalonia.Controls.WindowState.Minimized }));
-        services.AddSingleton<IFileDialogService, Skua.Shared.Avalonia.Services.FileDialogService>();
-        services.AddSingleton<IClipboardService, Skua.Shared.Avalonia.Services.ClipboardService>();
+            isManagerVisible));
         services.AddSingleton<IWindowService, Skua.Shared.Avalonia.Services.WindowServiceBase>();
         services.AddSingleton<IClientFilesService, ClientFilesService>();
-        services.AddSingleton<IThemeService>(s => new AvaloniaThemeService(s.GetRequiredService<ISettingsService>(), Skua.Core.Models.AppRole.Manager));
         services.AddSkuaManagerViewModels();
+        return services;
+    }
+
+    public override void OnFrameworkInitializationCompleted()
+    {
+        Skua.Shared.Avalonia.Controls.Shell.WindowTitleBar.SetDefaultIcon(Skua.Shared.Avalonia.Controls.Shell.WindowTitleBar.ManagerIconUri);
+        var services = ConfigureServices(
+            new ServiceCollection(),
+            () => (Current?.ApplicationLifetime as IClassicDesktopStyleApplicationLifetime)?.MainWindow is { IsVisible: true, WindowState: not global::Avalonia.Controls.WindowState.Minimized });
 
         _serviceProvider = services.BuildServiceProvider();
         Ioc.Default.ConfigureServices(_serviceProvider);

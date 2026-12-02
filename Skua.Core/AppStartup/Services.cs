@@ -26,7 +26,6 @@ public static class Services
         services.AddSingleton<IDiagnosticsService, DiagnosticsService>();
         services.AddSingleton<ICustomScriptService, CustomScriptService>();
         services.AddSingleton<IScriptPathResolver, ScriptPathResolver>();
-        services.AddSingleton<ILoadoutService, LoadoutService>();
         services.AddSingleton<IScriptWatchdogService, ScriptWatchdogService>();
 
         return services;

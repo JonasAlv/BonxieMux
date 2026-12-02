@@ -86,7 +86,6 @@ public static class Services
         services.AddSingleton<ICaptureProxy, CaptureProxy>();
 
         services.AddSingleton<IPluginManager, PluginManager>();
-        services.AddTransient<IPluginContainer, PluginContainer>();
         services.AddSingleton<IPluginHelper, PluginHelper>();
 
         services.AddSingleton<IMapService, MapService>();
@@ -96,6 +95,7 @@ public static class Services
         services.AddSingleton<IClientFilesService, ClientFilesService>();
         services.AddSingleton<IAuraMonitorService, AuraMonitorService>();
         services.AddSingleton<IJunkService, JunkService>();
+        services.AddSingleton<ILoadoutService, LoadoutService>();
 
         return services;
     }
@@ -145,8 +145,6 @@ public static class Services
         services.AddSingleton<ScriptSchedulerViewModel>();
 
         services.AddTransient<FastTravelViewModel>();
-        services.AddTransient<FastTravelEditorViewModel>();
-        services.AddTransient<FastTravelEditorDialogViewModel>();
 
         services.AddSingleton<LogsViewModel>();
         services.AddSingleton(LogTabs.CreateViewModels);
@@ -169,7 +167,6 @@ public static class Services
         services.AddTransient<AdvancedSkillsViewModel>();
         services.AddTransient<AdvancedSkillEditorViewModel>();
         services.AddTransient<SavedAdvancedSkillsViewModel>();
-        services.AddTransient<SkillRulesViewModel>();
 
         services.AddSingleton<AutoViewModel>();
 
