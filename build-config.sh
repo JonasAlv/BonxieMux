@@ -313,7 +313,7 @@ assemble_payload() {
         echo "Error: Linux FFDec runtime is incomplete under $SCRIPT_DIR/FFDec" >&2
         exit 1
     fi
-    cp -a "$SCRIPT_DIR/FFDec/." "$CURRENT_DIR/FFDec/"
+    cp -a "$SCRIPT_DIR/FFDec/ffdec.jar" "$SCRIPT_DIR/FFDec/ffdec.sh" "$SCRIPT_DIR/FFDec/lib" "$CURRENT_DIR/FFDec/"
 
     # Copy local or fetch fresh official Skua Mugetsu Flash runner
     mkdir -p "$CURRENT_DIR/player" "$CURRENT_DIR/player-x86-64-v2"
