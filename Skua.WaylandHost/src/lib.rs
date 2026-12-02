@@ -4,7 +4,6 @@ mod egl_dmabuf;
 pub use egl_dmabuf::*;
 
 use dmabuf_host::{DmabufHost, DmabufInput};
-use std::os::fd::AsRawFd;
 use uuid::Uuid;
 use wayland_client::{
     protocol::{
@@ -16,27 +15,6 @@ use wayland_client::{
 
 pub struct BonxieWlHost {
     pub(crate) inner: DmabufHost,
-}
-
-#[repr(C)]
-#[derive(Clone, Copy, Default)]
-pub struct BonxieDmaBufPlane {
-    pub fd: i32,
-    pub offset: u32,
-    pub stride: u32,
-}
-
-#[repr(C)]
-#[derive(Clone, Copy, Default)]
-pub struct BonxieDmaBufFrame {
-    pub seq: u64,
-    pub buffer_id: u64,
-    pub width: u32,
-    pub height: u32,
-    pub fourcc: u32,
-    pub modifier: u64,
-    pub num_planes: u32,
-    pub planes: [BonxieDmaBufPlane; 4],
 }
 
 #[no_mangle]
@@ -138,58 +116,6 @@ pub unsafe extern "C" fn bonxie_wl_set_clipboard(
     (&*host)
         .inner
         .send_input(DmabufInput::SetClipboard { text });
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn bonxie_wl_poll_dmabuf(
-    host: *mut BonxieWlHost,
-    last_seq: u64,
-    out_dmabuf: *mut BonxieDmaBufFrame,
-) -> i32 {
-    if host.is_null() || out_dmabuf.is_null() {
-        return -1;
-    }
-    let h = &(&*host).inner;
-    let Some(published) = h.latest_frame() else {
-        return 0;
-    };
-    if published.serial <= last_seq {
-        return 0;
-    }
-    let frame = &published.frame;
-    let num_planes = frame.planes.len().min(4);
-    if num_planes == 0 {
-        return 0;
-    }
-    let mut out = BonxieDmaBufFrame {
-        seq: published.serial,
-        buffer_id: frame.id,
-        width: frame.width,
-        height: frame.height,
-        fourcc: frame.fourcc,
-        modifier: frame.planes[0].modifier,
-        num_planes: num_planes as u32,
-        planes: [BonxieDmaBufPlane::default(); 4],
-    };
-    for (i, p) in frame.planes.iter().take(4).enumerate() {
-        let dup_fd = libc::dup(p.fd.as_raw_fd());
-        if dup_fd < 0 {
-            for plane in &out.planes[..i] {
-                if plane.fd >= 0 {
-                    libc::close(plane.fd);
-                }
-            }
-            return -1;
-        }
-        out.planes[i] = BonxieDmaBufPlane {
-            fd: dup_fd,
-            offset: p.offset,
-            stride: p.stride,
-        };
-    }
-    h.notify_frame_acquired(published.serial);
-    *out_dmabuf = out;
-    1
 }
 
 #[no_mangle]

@@ -162,86 +162,6 @@ fn build_dmabuf_attribs(
     attribs
 }
 
-#[no_mangle]
-pub unsafe extern "C" fn bonxie_wl_import_dmabuf_to_bound_texture(
-    host: *mut BonxieWlHost,
-    last_seq: u64,
-    out_seq: *mut u64,
-    out_buffer_id: *mut u64,
-    out_width: *mut u32,
-    out_height: *mut u32,
-    out_egl_display: *mut *mut c_void,
-    out_egl_image: *mut *mut c_void,
-) -> i32 {
-    if host.is_null()
-        || out_seq.is_null()
-        || out_buffer_id.is_null()
-        || out_width.is_null()
-        || out_height.is_null()
-        || out_egl_display.is_null()
-        || out_egl_image.is_null()
-    {
-        return -1;
-    }
-
-    let h = &(&*host).inner;
-    let Some(published) = h.latest_frame() else {
-        return 0;
-    };
-    if published.serial <= last_seq {
-        return 0;
-    }
-    let frame = &published.frame;
-    if frame.planes.is_empty() {
-        return 0;
-    }
-
-    let Some(procs) = get_egl_procs() else {
-        return -1;
-    };
-    let display = (procs.get_current_display)();
-    if display.is_null() {
-        return -1;
-    }
-
-    let mut plane_specs = [(0i32, 0u32, 0u32, DRM_FORMAT_MOD_INVALID); 4];
-    let count = frame.planes.len().min(4);
-    for (i, p) in frame.planes.iter().take(count).enumerate() {
-        plane_specs[i] = (p.fd.as_raw_fd(), p.offset, p.stride, p.modifier);
-    }
-
-    let attribs = build_dmabuf_attribs(
-        frame.width,
-        frame.height,
-        frame.fourcc,
-        &plane_specs[..count],
-    );
-    let img = (procs.create_image_khr)(
-        display,
-        null_mut(),
-        EGL_LINUX_DMA_BUF_EXT,
-        null_mut(),
-        attribs.as_ptr(),
-    );
-    if img.is_null() {
-        eprintln!(
-            "[WaylandDmabuf] eglCreateImageKHR failed for {}x{} fourcc=0x{:08X}",
-            frame.width, frame.height, frame.fourcc
-        );
-        return -1;
-    }
-
-    (procs.image_target_texture_2d)(GL_TEXTURE_2D, img);
-    h.notify_frame_acquired(published.serial);
-
-    *out_seq = published.serial;
-    *out_buffer_id = frame.id;
-    *out_width = frame.width;
-    *out_height = frame.height;
-    *out_egl_display = display;
-    *out_egl_image = img;
-    1
-}
 
 /// Imports the latest published DMA-BUF into a fresh GL 2D texture and `EGLImage`.
 /// Intentionally does NOT ack/release the buffer: the caller MUST call `bonxie_wl_ack_frame`
@@ -390,26 +310,6 @@ pub unsafe extern "C" fn bonxie_wl_destroy_dmabuf_texture(
     }
 }
 
-#[no_mangle]
-pub unsafe extern "C" fn bonxie_wl_destroy_egl_image(
-    egl_display: *mut c_void,
-    egl_image: *mut c_void,
-) {
-    if egl_image.is_null() {
-        return;
-    }
-    let Some(procs) = get_egl_procs() else {
-        return;
-    };
-    let display = if !egl_display.is_null() {
-        egl_display
-    } else {
-        (procs.get_current_display)()
-    };
-    if !display.is_null() {
-        (procs.destroy_image_khr)(display, egl_image);
-    }
-}
 
 #[cfg(test)]
 mod tests {

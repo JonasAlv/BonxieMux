@@ -592,15 +592,6 @@ fn run_dmabuf_loop(
         {
             state.hidden_shrunk = true;
             state.send_configure_size(MIN_SURFACE_W, MIN_SURFACE_H);
-            if let Ok(mut g) = state.frame.lock() {
-                *g = None;
-            }
-            if let Some(old_disp) = state.displayed_buffer.take() {
-                old_disp.release();
-            }
-            if let Some((_, old_staged)) = state.staged_buffer.take() {
-                old_staged.release();
-            }
             state.flush_frame_callbacks();
         }
 
@@ -834,6 +825,16 @@ fn handle_input(state: &mut DmabufState, dh: &DisplayHandle, ev: DmabufInput) {
             state.visible = visible;
             if became_hidden {
                 state.hidden_since = Some(Instant::now());
+                if let Ok(mut g) = state.frame.lock() {
+                    *g = None;
+                }
+                if let Some(old_disp) = state.displayed_buffer.take() {
+                    old_disp.release();
+                }
+                if let Some((_, old_staged)) = state.staged_buffer.take() {
+                    old_staged.release();
+                }
+                state.flush_frame_callbacks();
             } else if became_visible {
                 state.hidden_since = None;
                 if state.hidden_shrunk {
