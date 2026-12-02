@@ -31,57 +31,68 @@ public sealed class HostIpcServer : IDisposable
 
         Task.Run(async () =>
         {
-            while (!_cts.Token.IsCancellationRequested)
+            DeleteRootedPipeFile();
+            try
             {
-                NamedPipeServerStream? pipeServer = null;
-                try
+                while (!_cts.Token.IsCancellationRequested)
                 {
-                    pipeServer = new NamedPipeServerStream(
-                        _pipeName,
-                        PipeDirection.In,
-                        NamedPipeServerStream.MaxAllowedServerInstances,
-                        PipeTransmissionMode.Byte,
-                        PipeOptions.Asynchronous);
+                    NamedPipeServerStream? pipeServer = null;
+                    try
+                    {
+                        pipeServer = new NamedPipeServerStream(
+                            _pipeName,
+                            PipeDirection.In,
+                            NamedPipeServerStream.MaxAllowedServerInstances,
+                            PipeTransmissionMode.Byte,
+                            PipeOptions.Asynchronous);
 
-                    using CancellationTokenRegistration reg = _cts.Token.Register(() =>
+                        using CancellationTokenRegistration reg = _cts.Token.Register(() =>
+                        {
+                            try { pipeServer?.Dispose(); } catch { }
+                        });
+
+                        await pipeServer.WaitForConnectionAsync(_cts.Token);
+
+                        using (pipeServer)
+                        using (StreamReader sr = new(pipeServer))
+                        {
+                            string? line = await sr.ReadLineAsync(_cts.Token);
+                            if (!string.IsNullOrWhiteSpace(line))
+                                _onMessage(line);
+                        }
+                    }
+                    catch (OperationCanceledException)
                     {
                         try { pipeServer?.Dispose(); } catch { }
-                    });
-
-                    await pipeServer.WaitForConnectionAsync(_cts.Token);
-
-                    using (pipeServer)
-                    using (StreamReader sr = new(pipeServer))
+                        break;
+                    }
+                    catch
                     {
-                        string? line = await sr.ReadLineAsync();
-                        if (!string.IsNullOrWhiteSpace(line))
-                            _onMessage(line);
+                        try { pipeServer?.Dispose(); } catch { }
+                        if (_cts.Token.IsCancellationRequested)
+                            break;
+                        await Task.Delay(100);
                     }
                 }
-                catch (OperationCanceledException)
-                {
-                    try { pipeServer?.Dispose(); } catch { }
-                    break;
-                }
-                catch
-                {
-                    try { pipeServer?.Dispose(); } catch { }
-                    if (_cts.Token.IsCancellationRequested)
-                        break;
-                    await Task.Delay(100);
-                }
             }
-
-            if (Path.IsPathRooted(_pipeName))
+            finally
             {
-                try
-                {
-                    if (File.Exists(_pipeName))
-                        File.Delete(_pipeName);
-                }
-                catch { }
+                DeleteRootedPipeFile();
             }
         });
+    }
+
+    private void DeleteRootedPipeFile()
+    {
+        if (!Path.IsPathRooted(_pipeName))
+            return;
+
+        try
+        {
+            if (File.Exists(_pipeName))
+                File.Delete(_pipeName);
+        }
+        catch { }
     }
 
     public void Dispose()

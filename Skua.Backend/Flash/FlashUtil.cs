@@ -40,12 +40,14 @@ public class FlashUtil : IFlashUtil, IRestartableGamePlayer
         public readonly ManualResetEventSlim Ready = new(false);
         public bool HasResult;
         public string? RawResult;
+        public int Refs = 2;
 
         public void Reset()
         {
             Ready.Reset();
             HasResult = false;
             RawResult = null;
+            Refs = 2;
         }
     }
 
@@ -421,6 +423,7 @@ public class FlashUtil : IFlashUtil, IRestartableGamePlayer
                 pending.RawResult = ExtractRawResult(msg);
                 pending.HasResult = true;
                 pending.Ready.Set();
+                ReleasePendingCall(pending);
             }
             return;
         }
@@ -550,6 +553,7 @@ public class FlashUtil : IFlashUtil, IRestartableGamePlayer
                 pending.HasResult = false;
                 pending.RawResult = null;
                 pending.Ready.Set();
+                ReleasePendingCall(pending);
             }
         }
     }
@@ -621,6 +625,12 @@ public class FlashUtil : IFlashUtil, IRestartableGamePlayer
             return pending;
         }
         return new PendingCall();
+    }
+
+    private void ReleasePendingCall(PendingCall pending)
+    {
+        if (Interlocked.Decrement(ref pending.Refs) == 0)
+            ReturnPendingCall(pending);
     }
 
     private void ReturnPendingCall(PendingCall pending)
@@ -704,7 +714,16 @@ public class FlashUtil : IFlashUtil, IRestartableGamePlayer
                 Span<byte> nl = _sendBuffer.GetSpan(1);
                 nl[0] = (byte)'\n';
                 _sendBuffer.Advance(1);
-                stream.Write(_sendBuffer.WrittenSpan);
+                try
+                {
+                    stream.Write(_sendBuffer.WrittenSpan);
+                }
+                catch (Exception ex) when (ex is IOException or ObjectDisposedException)
+                {
+                    if (throwOnTimeout)
+                        throw new TimeoutException("The game player bridge disconnected before the call could be sent.", ex);
+                    return false;
+                }
             }
 
             bool completed;
@@ -729,9 +748,9 @@ public class FlashUtil : IFlashUtil, IRestartableGamePlayer
         }
         finally
         {
-            // Only recycle if we still owned the entry; Receive/FailPending may have claimed it.
             if (_pending.TryRemove(id, out _))
-                ReturnPendingCall(pending);
+                ReleasePendingCall(pending);
+            ReleasePendingCall(pending);
         }
 
         if (!hasResult)
@@ -914,6 +933,8 @@ public class FlashUtil : IFlashUtil, IRestartableGamePlayer
         }
         Interlocked.Exchange(ref _bridgeStream, null)?.Dispose();
         FailPending();
+        while (_pendingPool.TryTake(out PendingCall? pooled))
+            pooled.Ready.Dispose();
         _stats.Dispose();
     }
 }

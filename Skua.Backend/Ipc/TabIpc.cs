@@ -196,6 +196,7 @@ public static class TabIpc
         string pipeName = GetChildPipeName(pid);
         Task.Run(async () =>
         {
+            DeleteSocket(pipeName);
             try
             {
                 while (!ct.IsCancellationRequested)
@@ -210,17 +211,15 @@ public static class TabIpc
                             PipeTransmissionMode.Byte,
                             PipeOptions.Asynchronous);
 
-                        using (ct.Register(() => { try { server?.Dispose(); } catch { } }))
-                        {
-                            await server.WaitForConnectionAsync(ct);
-                        }
+                        using CancellationTokenRegistration ctReg = ct.Register(() => { try { server?.Dispose(); } catch { } });
+                        await server.WaitForConnectionAsync(ct);
 
                         using (server)
                         using (var reader = new StreamReader(server))
                         {
                             while (!ct.IsCancellationRequested)
                             {
-                                string? line = await reader.ReadLineAsync();
+                                string? line = await reader.ReadLineAsync(ct);
                                 if (line == null) break;
                                 if (string.IsNullOrWhiteSpace(line)) continue;
 
