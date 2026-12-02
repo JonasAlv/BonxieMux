@@ -136,6 +136,12 @@ public partial class TabbedHostWindow
         DockAllInstances();
     }
 
+    private static bool IsProcessExited(Process proc)
+    {
+        try { return proc.HasExited; }
+        catch { return true; }
+    }
+
     private void CloseTab(TabItem tab)
     {
         if (!_tabs.ContainsKey(tab) && !InstancesTabControl.Items.Contains(tab))
@@ -143,10 +149,20 @@ public partial class TabbedHostWindow
 
         if (_tabs.TryGetValue(tab, out TabInfo? info))
         {
+            if (info.IsClosed)
+                return;
+
+            info.IsClosed = true;
             _tabs.Remove(tab);
 
-            int childPid = 0;
-            try { childPid = info.Process?.Id ?? 0; } catch { }
+            Process? procToKill = info.Process;
+            info.Process = null;
+
+            int childPid = info.Pid;
+            if (childPid <= 0 && procToKill is not null)
+            {
+                try { childPid = procToKill.Id; } catch { }
+            }
             if (childPid <= 0 && info.ChildHwnd != IntPtr.Zero)
                 childPid = (int)info.ChildHwnd.ToInt64();
 
@@ -161,7 +177,6 @@ public partial class TabbedHostWindow
                 _armyJumpStore.RemoveLocation(childPid);
             }
 
-            Process? procToKill = info.Process;
             Task.Run(() =>
             {
                 try
@@ -448,7 +463,7 @@ public partial class TabbedHostWindow
 
         EnqueueSpawn(() =>
         {
-            if (_isClosing || !_tabs.ContainsKey(newTab))
+            if (_isClosing || info.IsClosed || !_tabs.ContainsKey(newTab))
             {
                 ProcessNextSpawn();
                 return;
@@ -507,18 +522,22 @@ public partial class TabbedHostWindow
             {
                 Dispatcher.UIThread.Post(() =>
                 {
-                    if (!_isClosing)
+                    if (_isClosing || info.IsClosed || !_tabs.ContainsKey(newTab))
+                        return;
+
+                    int code = 0;
+                    try { code = p.ExitCode; } catch { }
+                    if (code != 0 && AllowRelaunch(clientArgs))
                     {
-                        int code = 0;
-                        try { code = p.ExitCode; } catch { }
-                        if (_tabs.ContainsKey(newTab) && code != 0 && AllowRelaunch(clientArgs))
+                        int exitedPid = info.Pid;
+                        if (exitedPid > 0)
                         {
-                            string[] relaunchArgs = Skua.App.Avalonia.Services.Host.HostSessionCoordinator.WithLastScript(clientArgs, p.Id);
+                            string[] relaunchArgs = Skua.App.Avalonia.Services.Host.HostSessionCoordinator.WithLastScript(clientArgs, exitedPid);
                             Skua.App.Avalonia.Services.Host.HostSessionCoordinator.WriteRecoveryLog(clientArgs, $" the client closed unexpectedly (exit code {code}); starting it again.");
                             AddNewInstance(relaunchArgs);
                         }
-                        CloseTab(newTab);
                     }
+                    CloseTab(newTab);
                 });
             };
 
@@ -545,19 +564,37 @@ public partial class TabbedHostWindow
                 }, DispatcherPriority.Background);
                 return;
             }
-            Controls.WaylandSessionAdapter.RegisterPending(p.Id, wlHandle, wlSocket);
-            info.Process = p;
-            HotKeys.RegisterSkuaPid((uint)p.Id);
-
             int pid = p.Id;
+            if (_isClosing || info.IsClosed)
+            {
+                Controls.WaylandSessionAdapter.ReleasePending(wlHandle);
+                Task.Run(() =>
+                {
+                    try
+                    {
+                        Skua.App.Avalonia.Services.Host.HostSessionCoordinator.KillProcessTree(p);
+                        p.Dispose();
+                        Skua.App.Avalonia.Services.Host.HostSessionCoordinator.CleanUpChildResources(pid);
+                    }
+                    catch { }
+                });
+                ProcessNextSpawn();
+                return;
+            }
+
+            Controls.WaylandSessionAdapter.RegisterPending(pid, wlHandle, wlSocket);
+            info.Pid = pid;
+            info.Process = p;
+            HotKeys.RegisterSkuaPid((uint)pid);
+
             Task.Run(async () =>
             {
                 bool queueAdvanced = false;
                 string readyFile = Path.Combine(ClientFileSources.TabsDIR, $"ready_{pid}.txt");
-                for (int attempt = 0; !p.HasExited && info.ChildHwnd == IntPtr.Zero && !_isClosing; attempt++)
+                for (int attempt = 0; !IsProcessExited(p) && info.ChildHwnd == IntPtr.Zero && !info.IsClosed && !_isClosing; attempt++)
                 {
                     await Task.Delay(attempt < 100 ? 50 : 100);
-                    if (info.ChildHwnd != IntPtr.Zero)
+                    if (info.ChildHwnd != IntPtr.Zero || info.IsClosed || _isClosing)
                         break;
 
                     IntPtr childHwnd = IntPtr.Zero;
@@ -578,7 +615,7 @@ public partial class TabbedHostWindow
                         queueAdvanced = true;
                         Dispatcher.UIThread.Post(() =>
                         {
-                            if (!_isClosing && info.ChildHwnd == IntPtr.Zero)
+                            if (!_isClosing && !info.IsClosed && _tabs.ContainsKey(newTab) && info.ChildHwnd == IntPtr.Zero)
                                 AttachChildWindow(info, childHwnd, advanceSpawnQueue: shouldAdvance);
                             else if (shouldAdvance)
                                 ProcessNextSpawn();

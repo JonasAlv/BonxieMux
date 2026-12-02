@@ -58,7 +58,9 @@ public partial class TabbedHostWindow : Window
     #region Tab State
     private class TabInfo
     {
-        public Process Process { get; set; } = null!;
+        public Process? Process { get; set; }
+        public int Pid { get; set; }
+        public volatile bool IsClosed;
         public IntPtr ChildHwnd { get; set; } = IntPtr.Zero;
         public bool IsThrottled { get; set; } = false;
         public Skua.Core.Services.TabVisibilityMode? LastVisibility { get; set; }
@@ -606,25 +608,37 @@ public partial class TabbedHostWindow : Window
 
     private void AttachChildWindow(TabInfo info, IntPtr childHwnd, bool advanceSpawnQueue = true)
     {
+        if (_isClosing || info.IsClosed || info.TabItem is null || !_tabs.ContainsKey(info.TabItem))
+        {
+            if (advanceSpawnQueue)
+                ProcessNextSpawn();
+            return;
+        }
         if (info.ChildHwnd != IntPtr.Zero) return;
-        if (info.Process != null)
-            childHwnd = new IntPtr(info.Process.Id);
+
+        int pid = info.Pid;
+        if (pid <= 0 && info.Process is { } infoProc)
+        {
+            try { pid = infoProc.Id; } catch { }
+        }
+        if (pid > 0)
+            childHwnd = new IntPtr(pid);
 
         info.ChildHwnd = childHwnd;
-        if (info.Process != null)
+        if (pid > 0)
         {
-            HotKeys.RegisterSkuaPid((uint)info.Process.Id);
+            HotKeys.RegisterSkuaPid((uint)pid);
             try
             {
                 IScriptOption hostOpts = Ioc.Default.GetRequiredService<IScriptOption>();
                 Skua.Core.Services.OptionSharing.Send(
-                    info.Process.Id,
+                    pid,
                     new Skua.Core.Services.SharedOptionCommand(
                         "set",
                         nameof(IScriptOption.AutoHeadless),
                         hostOpts.AutoHeadless ? "True" : "False"));
                 Skua.Core.Services.OptionSharing.Send(
-                    info.Process.Id,
+                    pid,
                     new Skua.Core.Services.SharedOptionCommand(
                         "set",
                         nameof(IScriptOption.StreamerMode),
