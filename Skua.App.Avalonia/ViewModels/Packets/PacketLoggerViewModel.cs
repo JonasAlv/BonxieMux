@@ -23,11 +23,10 @@ public partial class PacketLoggerViewModel : BotControlViewModelBase
 
     private readonly IFlashUtil _flash;
     private readonly IFileDialogService _fileDialog;
-    private readonly List<string> _allPacketLogs = [];
+    private readonly FilteredPacketBuffer<string> _buffer = new();
     private readonly List<PacketLogFilterViewModel> _allPacketFilters;
 
-    [ObservableProperty]
-    private ObservableCollection<string> _filteredPacketLogs = new();
+    public ObservableCollection<string> FilteredPacketLogs => _buffer.Filtered;
 
     [ObservableProperty]
     private List<PacketLogFilterViewModel> _visiblePacketFilters;
@@ -70,7 +69,7 @@ public partial class PacketLoggerViewModel : BotControlViewModelBase
     [RelayCommand]
     private void SavePacketLogs()
     {
-        _fileDialog.SaveText(_allPacketLogs);
+        _fileDialog.SaveText(_buffer.All.ToList());
     }
 
     [RelayCommand]
@@ -80,11 +79,7 @@ public partial class PacketLoggerViewModel : BotControlViewModelBase
     }
 
     [RelayCommand]
-    private void ClearPacketLogs()
-    {
-        _allPacketLogs.Clear();
-        FilteredPacketLogs.Clear();
-    }
+    private void ClearPacketLogs() => _buffer.Clear();
 
     private void ToggleLogger()
     {
@@ -142,26 +137,10 @@ public partial class PacketLoggerViewModel : BotControlViewModelBase
 
     private void AddPacket(string packetText)
     {
-        Dispatcher.UIThread.Post(() =>
-        {
-            _allPacketLogs.Add(packetText);
-            if (_allPacketLogs.Count > 1000)
-                _allPacketLogs.RemoveAt(0);
-
-            if (MatchesPacketSearch(packetText))
-            {
-                FilteredPacketLogs.Add(packetText);
-                if (FilteredPacketLogs.Count > 1000)
-                    FilteredPacketLogs.RemoveAt(0);
-            }
-        });
+        Dispatcher.UIThread.Post(() => _buffer.Add(packetText, MatchesPacketSearch));
     }
 
-    private void ApplyPacketSearch()
-    {
-        IEnumerable<string> filtered = _allPacketLogs.Where(MatchesPacketSearch);
-        FilteredPacketLogs = new ObservableCollection<string>(filtered);
-    }
+    private void ApplyPacketSearch() => _buffer.Rebuild(MatchesPacketSearch);
 
     private void ApplyFilterSearch()
     {

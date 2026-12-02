@@ -25,7 +25,7 @@ public class DialogService : DialogServiceBase
     protected override bool? ShowAppSpecificDialog(object viewModel, string title) => viewModel switch
     {
         AssignHotKeyDialogViewModel hotKey => ShowAssignHotKeyDialog(hotKey, title),
-        SkillRuleEditorDialogViewModel skillRules => ShowSkillRuleEditorDialog(skillRules, title),
+        SkillRulesViewModel skillRules => ShowSkillRuleEditorDialog(skillRules, title),
         _ => null
     };
 
@@ -181,13 +181,13 @@ public class DialogService : DialogServiceBase
         return result;
     }
 
-    private static bool? ShowSkillRuleEditorDialog(SkillRuleEditorDialogViewModel vm, string title)
+    private static bool? ShowSkillRuleEditorDialog(SkillRulesViewModel vm, string title)
     {
         ModalDialogWindow dialog = CreateModalDialog(string.IsNullOrWhiteSpace(title) ? "Edit Rules" : title, 640);
         dialog.SizeToContent = SizeToContent.Manual;
         dialog.Height = 600;
 
-        SkillRulesViewModel scratch = new(vm.UseRules);
+        SkillRulesViewModel scratch = new(vm);
 
         PropertyGridControl propertyGrid = new()
         {
@@ -204,7 +204,7 @@ public class DialogService : DialogServiceBase
         dialog.AddButton("Cancel", () => { result = false; dialog.Close(); }, isCancel: true);
         dialog.AddButton("Confirm", () =>
         {
-            CopySkillRules(scratch, vm.UseRules);
+            CopySkillRules(scratch, vm);
             result = true;
             dialog.Close();
         }, isPrimary: true, isDefault: true);

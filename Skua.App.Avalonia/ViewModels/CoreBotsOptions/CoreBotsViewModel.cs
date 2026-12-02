@@ -72,6 +72,9 @@ public partial class CoreBotsViewModel : BotControlViewModelBase
             return;
         }
 
+        if (showDialog)
+            OptionsTab?.ValidateBeforeSave();
+
         StringBuilder bob = new();
         foreach (TabItemViewModel tab in CoreBotsTabs)
         {
@@ -79,18 +82,10 @@ public partial class CoreBotsViewModel : BotControlViewModelBase
                 cbo.Save(bob);
         }
 
-        string optionsDir = ClientFileSources.SkuaOptionsDIR;
-        if (!Directory.Exists(optionsDir))
-            Directory.CreateDirectory(optionsDir);
-
-        string filePath = Path.Combine(optionsDir, $"CBO_Storage({TargetName}).txt");
-        File.WriteAllText(filePath, bob.ToString());
+        _readValues[TargetName] = CboProfileStore.Save(TargetName, bob.ToString());
 
         if (showDialog)
-        {
             _dialogService.ShowMessageBox($@"Saved to \options\CBO_Storage({TargetName}).txt", "Save Successful!");
-        }
-        _readValues[TargetName] = ReadValues(File.ReadAllLines(filePath));
     }
 
     [RelayCommand]
@@ -110,21 +105,18 @@ public partial class CoreBotsViewModel : BotControlViewModelBase
         }
 
         CurrentPlayer = TargetName;
-        if (_readValues.ContainsKey(TargetName))
+        if (_readValues.TryGetValue(TargetName, out Dictionary<string, string>? cached))
         {
-            SetValues(_readValues[TargetName]);
+            SetValues(cached);
             return;
         }
 
-        string filePath = Path.Combine(ClientFileSources.SkuaOptionsDIR, $"CBO_Storage({TargetName}).txt");
-        if (!File.Exists(filePath))
+        Dictionary<string, string>? optionsDict = CboProfileStore.TryLoad(TargetName);
+        if (optionsDict is null)
             return;
 
-        Dictionary<string, string> optionsDict = ReadValues(File.ReadAllLines(filePath));
-
         SetValues(optionsDict);
-
-        _readValues.Add(TargetName, optionsDict);
+        _readValues[TargetName] = optionsDict;
     }
 
     [RelayCommand]
@@ -147,7 +139,7 @@ public partial class CoreBotsViewModel : BotControlViewModelBase
             if (tab.Content is IManageCBOptions cbo)
                 cbo.Save(current);
         }
-        Dictionary<string, string> selections = ReadValues(current.ToString().Split(Environment.NewLine));
+        Dictionary<string, string> selections = CboProfileStore.ParseLines(current.ToString().Split(Environment.NewLine));
 
         foreach (TabItemViewModel tab in CoreBotsTabs)
         {
@@ -160,18 +152,6 @@ public partial class CoreBotsViewModel : BotControlViewModelBase
         SetValues(selections);
     }
 
-    private Dictionary<string, string> ReadValues(IEnumerable<string> lines)
-    {
-        Dictionary<string, string> optionsDict = new();
-        foreach (string option in lines)
-        {
-            ReadOnlySpan<string> value = option.Split(_separator, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-            if (value.Length == 2)
-                optionsDict.Add(value[0], value[1]);
-        }
-        return optionsDict;
-    }
-
     private void SetValues(Dictionary<string, string> options)
     {
         foreach (TabItemViewModel tab in CoreBotsTabs)
@@ -180,8 +160,6 @@ public partial class CoreBotsViewModel : BotControlViewModelBase
                 setable.SetValues(options);
         }
     }
-
-    private readonly char _separator = ':';
 }
 
 internal interface IManageCBOptions

@@ -12,14 +12,6 @@ public partial class LoaderView : UserControl
         InitializeComponent();
     }
 
-    private List<object> SelectedQuestItems()
-    {
-        if (QuestList.SelectedItems is null)
-            return new List<object>();
-
-        return QuestList.SelectedItems.Cast<object>().ToList();
-    }
-
     private void QuestList_SelectionChanged(object? sender, SelectionChangedEventArgs e)
     {
         int count = QuestList.SelectedItems?.Count ?? 0;
@@ -29,25 +21,25 @@ public partial class LoaderView : UserControl
     private void LoadSelected_Click(object? sender, global::Avalonia.Interactivity.RoutedEventArgs e)
     {
         if (DataContext is LoaderViewModel vm)
-            vm.LoadQuestsCommand.Execute(SelectedQuestItems());
+            QuestList.ExecuteWithSelected(vm.LoadQuestsCommand);
     }
 
     private void CopyNames_Click(object? sender, global::Avalonia.Interactivity.RoutedEventArgs e)
     {
         if (DataContext is LoaderViewModel vm)
-            vm.CopyQuestsNamesCommand.Execute(SelectedQuestItems());
+            QuestList.ExecuteWithSelected(vm.CopyQuestsNamesCommand);
     }
 
     private void CopyIds_Click(object? sender, global::Avalonia.Interactivity.RoutedEventArgs e)
     {
         if (DataContext is LoaderViewModel vm)
-            vm.CopyQuestsIDsCommand.Execute(SelectedQuestItems());
+            QuestList.ExecuteWithSelected(vm.CopyQuestsIDsCommand);
     }
 
     private void CopyNamesAndIds_Click(object? sender, global::Avalonia.Interactivity.RoutedEventArgs e)
     {
         if (DataContext is LoaderViewModel vm)
-            vm.CopyQuestsNamesAndIDsCommand.Execute(SelectedQuestItems());
+            QuestList.ExecuteWithSelected(vm.CopyQuestsNamesAndIDsCommand);
     }
 
     private void UpdateAll_Click(object? sender, global::Avalonia.Interactivity.RoutedEventArgs e)

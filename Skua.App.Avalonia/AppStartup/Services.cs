@@ -173,7 +173,6 @@ public static class Services
 
         services.AddSingleton<AutoViewModel>();
 
-        services.AddTransient<BoostsViewModel>();
         services.AddTransient<ScriptStatsViewModel>();
         services.AddTransient<RuntimeHelpersViewModel>();
         services.AddTransient<NotifyDropViewModel>();

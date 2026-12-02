@@ -37,6 +37,14 @@ internal sealed record QuickLaunchPopupViewRefs(
     ProgressBar? ProgressBar,
     TextBlock? ProgressText);
 
+internal interface IQuickLaunchHost
+{
+    IReadOnlyList<(TabItem Tab, string Title, int Pid)> GetOpenTabs();
+    bool IsAccountOpenInHost(string username);
+    void SelectTab(TabItem tab);
+    void AddNewInstance(string[] args);
+}
+
 /// <summary>
 /// Owns quick-launch account/group loading, filtering, status pills, reservation locks,
 /// and both popup + hotkey <see cref="QuickPickWindow"/> launching for <see cref="Views.TabbedHostWindow"/>.
@@ -47,10 +55,7 @@ internal sealed class QuickLaunchPopupController
 
     private readonly Window _hostWindow;
     private readonly QuickLaunchPopupViewRefs _views;
-    private readonly Func<IReadOnlyList<(TabItem Tab, string Title, int Pid)>> _getOpenTabs;
-    private readonly Func<string, bool> _isAccountOpenInHost;
-    private readonly Action<TabItem> _selectTab;
-    private readonly Action<string[]> _addNewInstance;
+    private readonly IQuickLaunchHost _host;
 
     private readonly List<QuickLaunchAccountEntry> _accounts = new();
     private readonly List<GroupData> _groups = new();
@@ -61,17 +66,11 @@ internal sealed class QuickLaunchPopupController
     public QuickLaunchPopupController(
         Window hostWindow,
         QuickLaunchPopupViewRefs views,
-        Func<IReadOnlyList<(TabItem Tab, string Title, int Pid)>> getOpenTabs,
-        Func<string, bool> isAccountOpenInHost,
-        Action<TabItem> selectTab,
-        Action<string[]> addNewInstance)
+        IQuickLaunchHost host)
     {
         _hostWindow = hostWindow;
         _views = views;
-        _getOpenTabs = getOpenTabs;
-        _isAccountOpenInHost = isAccountOpenInHost;
-        _selectTab = selectTab;
-        _addNewInstance = addNewInstance;
+        _host = host;
     }
 
     public void OpenFromHotkey()
@@ -86,13 +85,13 @@ internal sealed class QuickLaunchPopupController
                 RefreshPopup();
                 var items = new List<QuickPickItem>();
 
-                foreach (var (tab, title, pid) in _getOpenTabs())
+                foreach (var (tab, title, pid) in _host.GetOpenTabs())
                 {
                     TabItem capturedTab = tab;
                     string label = string.IsNullOrWhiteSpace(title) ? $"Tab {pid}" : title;
                     items.Add(new QuickPickItem("Tab", label, "Switch", () =>
                     {
-                        _selectTab(capturedTab);
+                        _host.SelectTab(capturedTab);
                         _hostWindow.Activate();
                     }));
                 }
@@ -111,7 +110,7 @@ internal sealed class QuickLaunchPopupController
                         || string.Equals(acct.DisplayName, acct.Username, StringComparison.OrdinalIgnoreCase)
                         ? acct.Username
                         : $"{acct.DisplayName} ({acct.Username})";
-                    string detail = _isAccountOpenInHost(acct.Username) ? "Open" : acct.Server;
+                    string detail = _host.IsAccountOpenInHost(acct.Username) ? "Open" : acct.Server;
                     items.Add(new QuickPickItem("Account", title, detail, () =>
                         LaunchAccounts([acct.Username], inNewWindow: false)));
                 }
@@ -278,7 +277,7 @@ internal sealed class QuickLaunchPopupController
 
         foreach (QuickLaunchAccountEntry entry in filtered)
         {
-            bool isOpen = _isAccountOpenInHost(entry.Username);
+            bool isOpen = _host.IsAccountOpenInHost(entry.Username);
             bool isPending = _pending.Contains(entry.Username);
             bool isFailed = _failed.Contains(entry.Username);
 
@@ -364,7 +363,7 @@ internal sealed class QuickLaunchPopupController
     }
 
     private bool IsAccountOpenOrPending(string username) =>
-        _pending.Contains(username) || _isAccountOpenInHost(username);
+        _pending.Contains(username) || _host.IsAccountOpenInHost(username);
 
     private void UpdateActionButtons()
     {
@@ -418,7 +417,7 @@ internal sealed class QuickLaunchPopupController
 
             _pending.Add(account.Username);
             _selection.Remove(account.Username);
-            _addNewInstance(
+            _host.AddNewInstance(
             [
                 "-u", account.Username,
                 "-p", account.Password,

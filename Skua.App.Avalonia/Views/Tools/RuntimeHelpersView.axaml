@@ -105,8 +105,7 @@
             </Border>
 
             <Border Classes="card" Grid.Row="1"
-                    Padding="{DynamicResource UiPaddingLg}"
-                    DataContext="{Binding BoostsViewModel}">
+                    Padding="{DynamicResource UiPaddingLg}">
                 <Grid RowDefinitions="Auto,Auto,Auto,Auto" RowSpacing="{DynamicResource UiGapMd}">
                     <TextBlock Grid.Row="0" Classes="section-label" Text="BOOSTS HELPER" />
 
@@ -114,11 +113,11 @@
                         <Button HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Grid.Column="0"
                                 Classes="skua-button"
                                 Content="Search Inventory"
-                                Click="BoostIdsInventory_Click" />
+                                Command="{Binding SearchInventoryBoostsCommand}" />
                         <Button HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Grid.Column="1"
                                 Classes="skua-button"
                                 Content="Search Bank"
-                                Click="BoostIdsBank_Click" />
+                                Command="{Binding SearchBankBoostsCommand}" />
                     </Grid>
                     
                     <Border Classes="card-flat" Grid.Row="2"

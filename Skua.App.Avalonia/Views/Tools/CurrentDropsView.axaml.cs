@@ -20,13 +20,13 @@ public partial class CurrentDropsView : UserControl
 
     private void PickupSelected_Click(object? sender, global::Avalonia.Interactivity.RoutedEventArgs e)
     {
-        if (DataContext is CurrentDropsViewModel vm && DropsList.SelectedItems is not null)
-        {
-            List<object> selected = DropsList.SelectedItems.Cast<object>().ToList();
-            if (selected.Count > 0)
-                vm.PickupSelectedCommand.Execute(selected);
-            else if (vm.SelectedDrop is not null)
-                vm.PickupCommand.Execute(null);
-        }
+        if (DataContext is not CurrentDropsViewModel vm)
+            return;
+
+        List<object> selected = DropsList.GetSelectedObjects();
+        if (selected.Count > 0)
+            vm.PickupSelectedCommand.Execute(selected);
+        else if (vm.SelectedDrop is not null)
+            vm.PickupCommand.Execute(null);
     }
 }

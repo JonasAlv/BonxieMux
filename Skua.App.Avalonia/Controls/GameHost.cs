@@ -26,20 +26,6 @@ public class GameHost : Control, ICustomHitTest
 
     public static event Action? GameClicked;
 
-    public static void SetAllUncapped(bool uncapped) => WaylandSessionAdapter.SetAllUncapped(uncapped);
-    public static void SetAllInterpolation(bool enabled) => WaylandSessionAdapter.SetAllInterpolation(enabled);
-    public static uint DetectDisplayRefreshMhz(Window? window = null) => WaylandSessionAdapter.DetectDisplayRefreshMhz(window);
-    public static (IntPtr Handle, string Socket) CreateWaylandHostForChild(uint width = 1280, uint height = 720) =>
-        WaylandSessionAdapter.CreateForChild(width, height);
-    public static void RegisterPendingWaylandHost(int childPid, IntPtr handle, string socket) =>
-        WaylandSessionAdapter.RegisterPending(childPid, handle, socket);
-    public static void ReleasePendingWaylandHost(IntPtr handle) =>
-        WaylandSessionAdapter.ReleasePending(handle);
-    public static void ReleasePendingWaylandHostForPid(int childPid) =>
-        WaylandSessionAdapter.ReleasePendingByPid(childPid);
-    public static void ReleaseAllPendingWaylandHosts() =>
-        WaylandSessionAdapter.ReleaseAllPending();
-
     private FlashUtil? _flash;
     private readonly int _remoteChildPid;
     private WaylandSessionAdapter? _wayland;

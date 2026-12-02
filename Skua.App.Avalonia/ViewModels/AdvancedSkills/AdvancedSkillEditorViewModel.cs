@@ -77,9 +77,9 @@ public partial class AdvancedSkillEditorViewModel : ObservableRecipient
     {
         if (SelectedSkill is null)
             return;
-        SkillRuleEditorDialogViewModel toEdit = new(new(SelectedSkill.UseRules));
-        if (_dialogService.ShowDialog(toEdit) == true)
-            SelectedSkill.UseRules = toEdit.UseRules;
+        SkillRulesViewModel toEdit = new(SelectedSkill.UseRules);
+        if (_dialogService.ShowDialog(toEdit, "Edit Rules") == true)
+            SelectedSkill.UseRules = toEdit;
     }
 
     [RelayCommand]

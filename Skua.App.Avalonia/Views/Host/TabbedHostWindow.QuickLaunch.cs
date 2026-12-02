@@ -8,7 +8,7 @@ using System.Linq;
 
 namespace Skua.App.Avalonia.Views;
 
-public partial class TabbedHostWindow
+public partial class TabbedHostWindow : IQuickLaunchHost
 {
     private QuickLaunchPopupController? _quickLaunchController;
 
@@ -32,15 +32,21 @@ public partial class TabbedHostWindow
                 AccountQuickLaunchProgressPanel,
                 AccountQuickLaunchProgressBar,
                 AccountQuickLaunchProgressText),
-            () => _tabs.Select(kvp => (kvp.Key, GetTabTitle(kvp.Key), kvp.Value.Process?.Id ?? 0)).ToList(),
-            IsAccountOpenInCurrentHost,
-            tab =>
-            {
-                if (InstancesTabControl != null)
-                    InstancesTabControl.SelectedItem = tab;
-            },
-            AddNewInstance);
+            this);
     }
+
+    IReadOnlyList<(TabItem Tab, string Title, int Pid)> IQuickLaunchHost.GetOpenTabs() =>
+        _tabs.Select(kvp => (kvp.Key, GetTabTitle(kvp.Key), kvp.Value.Process?.Id ?? 0)).ToList();
+
+    bool IQuickLaunchHost.IsAccountOpenInHost(string username) => IsAccountOpenInCurrentHost(username);
+
+    void IQuickLaunchHost.SelectTab(TabItem tab)
+    {
+        if (InstancesTabControl != null)
+            InstancesTabControl.SelectedItem = tab;
+    }
+
+    void IQuickLaunchHost.AddNewInstance(string[] args) => AddNewInstance(args);
 
     private bool IsAccountOpenInCurrentHost(string username)
     {

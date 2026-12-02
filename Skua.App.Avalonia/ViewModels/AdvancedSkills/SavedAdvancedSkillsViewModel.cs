@@ -162,21 +162,19 @@ public partial class SavedAdvancedSkillsViewModel : ObservableRecipient
     private void SaveSkill(SavedAdvancedSkillsViewModel recipient, SaveAdvancedSkillMessage message)
     {
         recipient._advancedSkillContainer.TryOverride(message.AdvSkill);
-        Task.Delay(1000).ContinueWith(_ =>
-        {
-            recipient._loadedSkills = null;
-            recipient.OnPropertyChanged(nameof(recipient.LoadedSkills));
-            recipient.RefreshFilteredSkills();
-        });
+        recipient.ReloadSkillsFromContainer();
     }
 
     private void AdvancedSkillsChanged(SavedAdvancedSkillsViewModel recipient, PropertyChangedMessage<List<AdvancedSkill>> message)
     {
         if (message.PropertyName == nameof(IAdvancedSkillContainer.LoadedSkills))
-        {
-            recipient._loadedSkills = null;
-            recipient.OnPropertyChanged(nameof(recipient.LoadedSkills));
-            recipient.RefreshFilteredSkills();
-        }
+            recipient.ReloadSkillsFromContainer();
+    }
+
+    private void ReloadSkillsFromContainer()
+    {
+        _loadedSkills = null;
+        OnPropertyChanged(nameof(LoadedSkills));
+        RefreshFilteredSkills();
     }
 }

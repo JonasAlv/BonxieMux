@@ -4,6 +4,8 @@ using Avalonia.Media;
 using Avalonia.Threading;
 using Skua.App.Avalonia.Controls;
 using Skua.App.Avalonia.Views;
+using Skua.Core.Interfaces;
+using Skua.Core.Services;
 using Skua.Shared.Avalonia.Controls.Icons;
 using Skua.Shared.Avalonia.Theming;
 using System;
@@ -21,6 +23,9 @@ internal sealed class HostViewportShellController
     private readonly Dictionary<IntPtr, GameHost> _viewports = new();
     private readonly Dictionary<IntPtr, Border> _headlessOverlays = new();
     private readonly Dictionary<IntPtr, DetachedTabWindow> _detachedTabs = new();
+    private readonly Dictionary<IntPtr, bool> _manualHeadlessStates = new();
+    private readonly Dictionary<IntPtr, bool> _autoHeadlessStates = new();
+    private readonly Dictionary<IntPtr, long> _headlessSeq = new();
 
     public IReadOnlyCollection<DetachedTabWindow> DetachedWindows => _detachedTabs.Values;
     public IEnumerable<KeyValuePair<IntPtr, GameHost>> Viewports => _viewports;
@@ -53,6 +58,51 @@ internal sealed class HostViewportShellController
 
     public void SetDetached(IntPtr childHwnd, DetachedTabWindow detached) =>
         _detachedTabs[childHwnd] = detached;
+
+    public bool ApplyChildHeadlessUpdate(IntPtr childHwnd, bool manual, bool auto, long seq, bool onlyIfShown)
+    {
+        if (_headlessSeq.TryGetValue(childHwnd, out long prevSeq) && seq < prevSeq)
+            return false;
+
+        _headlessSeq[childHwnd] = seq;
+        _manualHeadlessStates[childHwnd] = manual;
+        _autoHeadlessStates[childHwnd] = auto;
+        ApplyHeadlessState(childHwnd, manual || auto, onlyIfShown);
+        return true;
+    }
+
+    public bool PredictEffectiveHeadless(
+        IntPtr childHwnd,
+        bool isGrid,
+        bool isShownTile,
+        bool isWindowVisible,
+        bool isWindowFocused,
+        IntPtr activeChildHwnd,
+        IScriptOption? options)
+    {
+        bool manual = _manualHeadlessStates.TryGetValue(childHwnd, out bool m) && m;
+        bool auto = false;
+        if (options is not null)
+        {
+            TabVisibilityMode mode = isGrid
+                ? (childHwnd == activeChildHwnd
+                    ? TabVisibilityMode.GridActive
+                    : TabVisibilityMode.GridInactive)
+                : (isShownTile
+                    ? TabVisibilityMode.DockedActive
+                    : TabVisibilityMode.DockedBackground);
+
+            var ctx = new TabPresentationContext(
+                mode,
+                IsStandaloneOrDetached: _detachedTabs.ContainsKey(childHwnd),
+                IsWindowVisible: isWindowVisible,
+                IsWindowFocused: isWindowFocused,
+                ManualHeadless: manual);
+            auto = TabPresentationPolicy.Evaluate(ctx, options).AutoHeadless;
+        }
+        _autoHeadlessStates[childHwnd] = auto;
+        return manual || auto;
+    }
 
     public void ApplyHeadlessState(IntPtr childHwnd, bool isHeadless, bool onlyIfShown)
     {
@@ -151,7 +201,7 @@ internal sealed class HostViewportShellController
     public void UnmapChild(IntPtr childHwnd, Panel? viewportCanvas)
     {
         if (childHwnd != IntPtr.Zero)
-            GameHost.ReleasePendingWaylandHostForPid((int)childHwnd.ToInt64());
+            WaylandSessionAdapter.ReleasePendingByPid((int)childHwnd.ToInt64());
 
         if (_detachedTabs.Remove(childHwnd, out DetachedTabWindow? det))
             det.ReleaseAndClose();
@@ -168,11 +218,15 @@ internal sealed class HostViewportShellController
             overlay.IsVisible = false;
             viewportCanvas?.Children.Remove(overlay);
         }
+
+        _manualHeadlessStates.Remove(childHwnd);
+        _autoHeadlessStates.Remove(childHwnd);
+        _headlessSeq.Remove(childHwnd);
     }
 
     public void ClearAll(Panel? viewportCanvas)
     {
-        GameHost.ReleaseAllPendingWaylandHosts();
+        WaylandSessionAdapter.ReleaseAllPending();
 
         foreach (DetachedTabWindow det in _detachedTabs.Values.ToList())
             det.ReleaseAndClose();
@@ -192,6 +246,9 @@ internal sealed class HostViewportShellController
             viewportCanvas?.Children.Remove(overlay);
         }
         _headlessOverlays.Clear();
+        _manualHeadlessStates.Clear();
+        _autoHeadlessStates.Clear();
+        _headlessSeq.Clear();
     }
 
     private static Border CreateHeadlessOverlay()

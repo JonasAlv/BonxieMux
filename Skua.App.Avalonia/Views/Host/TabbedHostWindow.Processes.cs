@@ -530,7 +530,7 @@ public partial class TabbedHostWindow
                 });
             };
 
-            var (wlHandle, wlSocket) = Skua.App.Avalonia.Controls.GameHost.CreateWaylandHostForChild(1280, 720);
+            var (wlHandle, wlSocket) = Controls.WaylandSessionAdapter.CreateForChild(1280, 720);
             if (!string.IsNullOrEmpty(wlSocket))
                 p.StartInfo.EnvironmentVariables["BONXIE_WL_DISPLAY"] = wlSocket;
             else
@@ -542,7 +542,7 @@ public partial class TabbedHostWindow
             }
             catch (Exception ex)
             {
-                Skua.App.Avalonia.Controls.GameHost.ReleasePendingWaylandHost(wlHandle);
+                Controls.WaylandSessionAdapter.ReleasePending(wlHandle);
                 p.Dispose();
                 Trace.WriteLine($"BonxieMux failed to start child process for tab '{tabName}': {ex}");
                 Dispatcher.UIThread.Post(() =>
@@ -553,7 +553,7 @@ public partial class TabbedHostWindow
                 }, DispatcherPriority.Background);
                 return;
             }
-            Skua.App.Avalonia.Controls.GameHost.RegisterPendingWaylandHost(p.Id, wlHandle, wlSocket);
+            Controls.WaylandSessionAdapter.RegisterPending(p.Id, wlHandle, wlSocket);
             info.Process = p;
             HotKeys.RegisterSkuaPid((uint)p.Id);
 

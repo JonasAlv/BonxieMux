@@ -37,7 +37,7 @@ public partial class TabbedHostWindow
             groups = FollowGroups.Build(names, _follows);
         }
         ApplyGroupLook(tabs, groups);
-        _activeFollowGroupCount = groups.Count;
+        _statusBarCoordinator.ActiveFollowGroupCount = groups.Count;
         UpdateStatusBar();
     }
 
@@ -74,7 +74,8 @@ public partial class TabbedHostWindow
             string? tip = group is null
                 ? null
                 : (group.MasterTab == i ? $"Leading {group.Followers} follower(s)" : $"Following {group.Master}");
-            SetTipIfChanged(info.HeaderPanel, tip);
+            if (!Equals(ToolTip.GetTip(info.HeaderPanel), tip))
+                ToolTip.SetTip(info.HeaderPanel, tip);
         }
     }
 }

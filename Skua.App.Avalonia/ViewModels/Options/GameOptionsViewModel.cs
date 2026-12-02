@@ -45,9 +45,7 @@ public class GameOptionsViewModel : BotControlViewModelBase
     private CBOChoiceOptionItemViewModel _reloginServerItem = null!;
     private CBOChoiceOptionItemViewModel _stageQualityItem = null!;
     private List<string> _reloginServerNames = new();
-    private DispatcherTimer? _accountsTimer;
-    private bool _syncingAccounts;
-    private AccountChoice _selectedAccount;
+    private readonly AccountRoster _roster;
 
     public GameOptionsViewModel(Func<OptionSource, List<DisplayOptionItemViewModelBase>> buildItems, LocalOptionSource local, IScriptServers servers, IScriptOption options, IDialogService dialogs)
         : base("Game Options", 800, 720)
@@ -63,8 +61,12 @@ public class GameOptionsViewModel : BotControlViewModelBase
         ResetDefaultOptionsCommand = new RelayCommand(() => _source.ResetToDefault());
         SaveOptionsCommand = new RelayCommand(() => _source.Save());
 
-        _selectedAccount = new AccountChoice(Environment.ProcessId, SelfName(), true);
-        Accounts.Add(_selectedAccount);
+        _roster = new AccountRoster(
+            SelfName,
+            keepStaleSelected: true,
+            onUpdated: _ => OnPropertyChanged(nameof(SelectedAccount)),
+            onTick: OnAccountsTick);
+        _roster.Refresh();
 
         BuildReloginItem();
         BuildQualityItem();
@@ -79,50 +81,55 @@ public class GameOptionsViewModel : BotControlViewModelBase
         Messenger.Register<GameOptionsViewModel, PropertyChangedMessage<List<Server>>>(this, ServersChanged);
         Messenger.Register<GameOptionsViewModel, PropertyChangedMessage<string>>(this, OptionServerChanged);
         OnPropertyChanged(nameof(ServersList));
-        RefreshAccounts();
-        _accountsTimer ??= new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1500) };
-        _accountsTimer.Tick -= AccountsTick;
-        _accountsTimer.Tick += AccountsTick;
-        _accountsTimer.Start();
+        _roster.SetPolling(true);
     }
 
     protected override void OnDeactivated()
     {
-        _accountsTimer?.Stop();
+        _roster.SetPolling(false);
         base.OnDeactivated();
     }
 
-    public ObservableCollection<AccountChoice> Accounts { get; } = new();
+    public ObservableCollection<AccountChoice> Accounts => _roster.Accounts;
 
     public AccountChoice SelectedAccount
     {
-        get => _selectedAccount;
+        get => _roster.Selected;
         set
         {
-            if (value is null || _syncingAccounts || value == _selectedAccount)
+            if (value is null || _roster.IsSyncing || value == _roster.Selected)
                 return;
             if (_source.HasUnsavedChanges)
             {
-                DialogResult answer = _dialogs.ShowMessageBox(
-                    $"You haven't saved the settings for {_selectedAccount.Name}.\n\nSave them before switching to {value.Name}?",
-                    "Unsaved settings", "Save", "Cancel");
-                if (answer.Value != 0)
+                Dispatcher.UIThread.Post(() =>
                 {
-                    Dispatcher.UIThread.Post(() => OnPropertyChanged(nameof(SelectedAccount)));
-                    return;
-                }
-                _source.Save();
+                    OnPropertyChanged(nameof(SelectedAccount));
+                    ConfirmAndSwitchAccount(value);
+                });
+                return;
             }
             if (!SwitchTo(value))
                 Dispatcher.UIThread.Post(() => OnPropertyChanged(nameof(SelectedAccount)));
         }
     }
 
+    private void ConfirmAndSwitchAccount(AccountChoice target)
+    {
+        DialogResult answer = _dialogs.ShowMessageBox(
+            $"You haven't saved the settings for {_roster.Selected.Name}.\n\nSave them before switching to {target.Name}?",
+            "Unsaved settings", "Save", "Cancel");
+        if (answer.Value != 0)
+            return;
+
+        _source.Save();
+        SwitchTo(target);
+    }
+
     public bool IsOtherAccount => !_source.IsLocal;
 
     public string FooterNote => _source.IsLocal
         ? "Changes apply now; Save keeps them"
-        : $"Changes apply on {_selectedAccount.Name} now; Save keeps them";
+        : $"Changes apply on {_roster.Selected.Name} now; Save keeps them";
 
     private static string SelfName()
     {
@@ -136,9 +143,8 @@ public class GameOptionsViewModel : BotControlViewModelBase
         return "This client";
     }
 
-    private void AccountsTick(object? sender, EventArgs e)
+    private void OnAccountsTick()
     {
-        RefreshAccounts();
         if (_source is RemoteOptionSource remote)
         {
             if (!remote.IsAlive)
@@ -148,26 +154,6 @@ public class GameOptionsViewModel : BotControlViewModelBase
             }
             remote.Refresh();
         }
-    }
-
-    private void RefreshAccounts()
-    {
-        var wanted = new List<AccountChoice> { new(Environment.ProcessId, SelfName(), true) };
-        wanted.AddRange(OptionSharing.OtherClients(Environment.ProcessId).Select(c => new AccountChoice(c.ProcessId, c.Account, false)));
-        if (!_selectedAccount.IsSelf && wanted.All(a => a.ProcessId != _selectedAccount.ProcessId))
-            wanted.Add(_selectedAccount);
-        if (Accounts.SequenceEqual(wanted))
-            return;
-        _syncingAccounts = true;
-        try
-        {
-            Accounts.Clear();
-            foreach (AccountChoice account in wanted)
-                Accounts.Add(account);
-            _selectedAccount = wanted.FirstOrDefault(a => a.ProcessId == _selectedAccount.ProcessId) ?? wanted[0];
-            OnPropertyChanged(nameof(SelectedAccount));
-        }
-        finally { _syncingAccounts = false; }
     }
 
     private bool SwitchTo(AccountChoice account)
@@ -185,7 +171,7 @@ public class GameOptionsViewModel : BotControlViewModelBase
         if (!ReferenceEquals(_source, _local))
             _source.Dispose();
 
-        _selectedAccount = account;
+        _roster.Selected = account;
         _source = next;
         _source.PropertyChanged += SourcePropertyChanged;
         GameOptions = _buildItems(next);

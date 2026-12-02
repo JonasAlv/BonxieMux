@@ -27,10 +27,10 @@ public partial class NotifyDropView : UserControl
 
     private void RemoveSelectedItems()
     {
-        if (DataContext is not NotifyDropViewModel vm || NotifyDropListBox.SelectedItems is null)
+        if (DataContext is not NotifyDropViewModel vm)
             return;
 
-        List<object> selected = NotifyDropListBox.SelectedItems.Cast<object>().ToList();
+        List<object> selected = NotifyDropListBox.GetSelectedObjects();
         if (selected.Count > 0 && vm.RemoveDropsCommand.CanExecute(selected))
         {
             vm.RemoveDropsCommand.Execute(selected);

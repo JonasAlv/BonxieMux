@@ -1,12 +1,10 @@
 using CommunityToolkit.Mvvm.DependencyInjection;
-using Skua.App.Avalonia.Services.HotKeys;
 using Skua.Core.Interfaces;
 using Skua.Core.Interfaces.ViewModels;
 using Skua.Shared.Avalonia.Controls.Shell;
 using Skua.Shared.Avalonia.Services;
 using System;
 using System.Collections.Generic;
-using System.Collections.Specialized;
 using System.Linq;
 
 namespace Skua.App.Avalonia.Views;
@@ -18,8 +16,9 @@ public sealed class CommandPaletteWindow : QuickPickWindow
     {
     }
 
-    internal static Dictionary<string, string> LoadHotKeyMap()
-        => HotKeyRegistry.LoadGestureMap(Ioc.Default.GetService<ISettingsService>()?.Get<StringCollection>("HotKeys"));
+    internal static IReadOnlyDictionary<string, string> LoadHotKeyMap()
+        => Ioc.Default.GetService<IHotKeyService>()?.GetGestureMap()
+            ?? new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
     private static List<QuickPickItem> BuildItems(
         IEnumerable<IMainMenuItemViewModel> menu,
@@ -27,7 +26,7 @@ public sealed class CommandPaletteWindow : QuickPickWindow
     {
         var items = new List<QuickPickItem>();
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        Dictionary<string, string> hotkeys = LoadHotKeyMap();
+        IReadOnlyDictionary<string, string> hotkeys = LoadHotKeyMap();
 
         foreach (IMainMenuItemViewModel top in menu)
             Collect(top, string.Empty, items, seen, hotkeys);
@@ -50,7 +49,7 @@ public sealed class CommandPaletteWindow : QuickPickWindow
         return items;
     }
 
-    private static string? ResolveShortcut(string header, Dictionary<string, string> hotkeys)
+    private static string? ResolveShortcut(string header, IReadOnlyDictionary<string, string> hotkeys)
     {
         string? action = header.Trim().ToLowerInvariant() switch
         {
@@ -73,7 +72,7 @@ public sealed class CommandPaletteWindow : QuickPickWindow
         string path,
         List<QuickPickItem> into,
         HashSet<string> seen,
-        Dictionary<string, string> hotkeys)
+        IReadOnlyDictionary<string, string> hotkeys)
     {
         string header = item.Header ?? string.Empty;
         if (item.SubItems is { Count: > 0 } children)

@@ -19,7 +19,7 @@ using System.Threading.Tasks;
 
 namespace Skua.App.Avalonia.Views;
 
-public partial class TabbedHostWindow
+public partial class TabbedHostWindow : IHostTabRegistry
 {
     private readonly HostArmyJumpStore _armyJumpStore = new();
     private ArmyControlCoordinator? _armyCoordinator;
@@ -31,32 +31,43 @@ public partial class TabbedHostWindow
         Ioc.Default.GetService<IScriptServers>(),
         () => Ioc.Default.GetRequiredService<ScriptSchedulerViewModel>(),
         () => Ioc.Default.GetRequiredService<ScriptRepoViewModel>(),
-        () => _tabs.Values.Where(i => i.ChildHwnd != IntPtr.Zero).Select(i => i.ChildHwnd),
-        () => _tabs.Values.Count(i => i.ChildHwnd != IntPtr.Zero && SendChildMessage(i, (uint)SkuaIpcMessages.CheckLogin, IntPtr.Zero, IntPtr.Zero).ToInt32() == 0),
-        PostChildBusMessage,
-        PostChildMessage,
-        () =>
+        this);
+
+    IEnumerable<IntPtr> IHostTabRegistry.ChildHandles =>
+        _tabs.Values.Where(i => i.ChildHwnd != IntPtr.Zero).Select(i => i.ChildHwnd);
+
+    int IHostTabRegistry.CountUnauthenticatedChildren() =>
+        _tabs.Values.Count(i => i.ChildHwnd != IntPtr.Zero && SendChildMessage(i, (uint)SkuaIpcMessages.CheckLogin, IntPtr.Zero, IntPtr.Zero).ToInt32() == 0);
+
+    void IHostTabRegistry.PostBusMessage(IntPtr childHwnd, HostToChildMessage message) =>
+        PostChildBusMessage(childHwnd, message);
+
+    void IHostTabRegistry.PostIpcMessage(IntPtr childHwnd, uint msg, IntPtr wParam, IntPtr lParam) =>
+        PostChildMessage(childHwnd, msg, wParam, lParam);
+
+    IReadOnlyList<string> IHostTabRegistry.GetLoggedInPlayers()
+    {
+        SyncTabTitles();
+        return _tabs
+            .Select(entry => GetTabLoggedInUsername(entry.Key, entry.Value, GetTabTitle(entry.Key)))
+            .Where(username => !string.IsNullOrWhiteSpace(username))
+            .Select(username => username!.Trim())
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .OrderBy(username => username, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+    }
+
+    ArmyClientLocation? IHostTabRegistry.GetSelectedClientLocation()
+    {
+        if (InstancesTabControl.SelectedItem is TabItem selectedTab
+            && _tabs.TryGetValue(selectedTab, out TabInfo? selectedInfo)
+            && selectedInfo.Process != null
+            && _armyJumpStore.LatestClientLocations.TryGetValue(selectedInfo.Process.Id, out ArmyClientLocation? location))
         {
-            SyncTabTitles();
-            return _tabs
-                .Select(entry => GetTabLoggedInUsername(entry.Key, entry.Value, GetTabTitle(entry.Key)))
-                .Where(username => !string.IsNullOrWhiteSpace(username))
-                .Select(username => username!.Trim())
-                .Distinct(StringComparer.OrdinalIgnoreCase)
-                .OrderBy(username => username, StringComparer.OrdinalIgnoreCase)
-                .ToList();
-        },
-        () =>
-        {
-            if (InstancesTabControl.SelectedItem is TabItem selectedTab
-                && _tabs.TryGetValue(selectedTab, out TabInfo? selectedInfo)
-                && selectedInfo.Process != null
-                && _armyJumpStore.LatestClientLocations.TryGetValue(selectedInfo.Process.Id, out ArmyClientLocation? location))
-            {
-                return location;
-            }
-            return null;
-        });
+            return location;
+        }
+        return null;
+    }
 
     private void OnArmySchedulerStart(ScriptSchedulerViewModel.ArmySchedulerMessage m)
         => ArmyCoordinator.StartArmyScheduler(m);

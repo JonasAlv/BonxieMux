@@ -56,7 +56,16 @@ public partial class HostStatusBarControl : UserControl
             ToolTip.SetTip(btn, state.Tooltip);
     }
 
-    internal static void BindTokenIfChanged(AvaloniaObject target, AvaloniaProperty property, string tokenKey)
+    public static void ApplyScriptDot(Border dot, bool visible, bool isPaused, string? tip)
+    {
+        SetVisibleIfChanged(dot, visible);
+        if (visible)
+            BindTokenIfChanged(dot, Border.BackgroundProperty, isPaused ? UiTokens.SkuaWarningBrush : UiTokens.SkuaSuccessBrush);
+        if (!string.Equals(ToolTip.GetTip(dot) as string, tip, StringComparison.Ordinal))
+            ToolTip.SetTip(dot, tip);
+    }
+
+    private static void BindTokenIfChanged(AvaloniaObject target, AvaloniaProperty property, string tokenKey)
     {
         Dictionary<AvaloniaProperty, string> map = s_boundTokenKeys.GetOrCreateValue(target);
         if (map.TryGetValue(property, out string? existing) && string.Equals(existing, tokenKey, StringComparison.Ordinal))
@@ -65,7 +74,7 @@ public partial class HostStatusBarControl : UserControl
         UiTokens.Bind(target, property, tokenKey);
     }
 
-    internal static void SetVisibleIfChanged(Visual visual, bool visible)
+    private static void SetVisibleIfChanged(Visual visual, bool visible)
     {
         if (visual.IsVisible != visible)
             visual.IsVisible = visible;

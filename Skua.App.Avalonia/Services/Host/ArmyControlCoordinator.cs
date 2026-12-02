@@ -16,6 +16,19 @@ using System.Threading.Tasks;
 namespace Skua.App.Avalonia.Services.Host;
 
 /// <summary>
+/// Narrow seam decoupling Army Control from host window tab internals.
+/// </summary>
+public interface IHostTabRegistry
+{
+    IEnumerable<IntPtr> ChildHandles { get; }
+    int CountUnauthenticatedChildren();
+    void PostBusMessage(IntPtr childHwnd, HostToChildMessage message);
+    void PostIpcMessage(IntPtr childHwnd, uint msg, IntPtr wParam, IntPtr lParam);
+    IReadOnlyList<string> GetLoggedInPlayers();
+    ArmyClientLocation? GetSelectedClientLocation();
+}
+
+/// <summary>
 /// Coordinates Army Control broadcasts, scheduler commands, map/server/quest actions,
 /// and preset/history mutations across all hosted child client tabs.
 /// </summary>
@@ -27,12 +40,7 @@ public sealed class ArmyControlCoordinator
     private readonly IScriptServers? _scriptServers;
     private readonly Func<ScriptSchedulerViewModel> _getSchedulerVm;
     private readonly Func<ScriptRepoViewModel> _getScriptRepoVm;
-    private readonly Func<IEnumerable<IntPtr>> _getChildHandles;
-    private readonly Func<int> _countUnauthenticatedChildren;
-    private readonly Action<IntPtr, HostToChildMessage> _postBusMessage;
-    private readonly Action<IntPtr, uint, IntPtr, IntPtr> _postIpcMessage;
-    private readonly Func<IReadOnlyList<string>> _getLoggedInPlayers;
-    private readonly Func<ArmyClientLocation?> _getSelectedClientLocation;
+    private readonly IHostTabRegistry _tabRegistry;
 
     private string _lastAcceptQuestId = string.Empty;
 
@@ -43,12 +51,7 @@ public sealed class ArmyControlCoordinator
         IScriptServers? scriptServers,
         Func<ScriptSchedulerViewModel> getSchedulerVm,
         Func<ScriptRepoViewModel> getScriptRepoVm,
-        Func<IEnumerable<IntPtr>> getChildHandles,
-        Func<int> countUnauthenticatedChildren,
-        Action<IntPtr, HostToChildMessage> postBusMessage,
-        Action<IntPtr, uint, IntPtr, IntPtr> postIpcMessage,
-        Func<IReadOnlyList<string>> getLoggedInPlayers,
-        Func<ArmyClientLocation?> getSelectedClientLocation)
+        IHostTabRegistry tabRegistry)
     {
         _armyJumpStore = armyJumpStore;
         _dialogService = dialogService;
@@ -56,12 +59,7 @@ public sealed class ArmyControlCoordinator
         _scriptServers = scriptServers;
         _getSchedulerVm = getSchedulerVm;
         _getScriptRepoVm = getScriptRepoVm;
-        _getChildHandles = getChildHandles;
-        _countUnauthenticatedChildren = countUnauthenticatedChildren;
-        _postBusMessage = postBusMessage;
-        _postIpcMessage = postIpcMessage;
-        _getLoggedInPlayers = getLoggedInPlayers;
-        _getSelectedClientLocation = getSelectedClientLocation;
+        _tabRegistry = tabRegistry;
     }
 
     public HostArmyJumpStore JumpStore => _armyJumpStore;
@@ -71,7 +69,7 @@ public sealed class ArmyControlCoordinator
         message.Handled = true;
         try
         {
-            int notLoggedInCount = _countUnauthenticatedChildren();
+            int notLoggedInCount = _tabRegistry.CountUnauthenticatedChildren();
             if (notLoggedInCount > 0)
             {
                 _dialogService.ShowMessageBox(
@@ -142,12 +140,12 @@ public sealed class ArmyControlCoordinator
 
     public async Task LoginAllAsync(Action<int, int> onProgress)
     {
-        List<IntPtr> handles = _getChildHandles().ToList();
+        List<IntPtr> handles = _tabRegistry.ChildHandles.ToList();
         int total = handles.Count;
         for (int i = 0; i < handles.Count; i++)
         {
             onProgress(i + 1, total);
-            _postIpcMessage(handles[i], SkuaIpcMessages.Login, IntPtr.Zero, IntPtr.Zero);
+            _tabRegistry.PostIpcMessage(handles[i], SkuaIpcMessages.Login, IntPtr.Zero, IntPtr.Zero);
             await Task.Delay(2000);
         }
     }
@@ -236,7 +234,7 @@ public sealed class ArmyControlCoordinator
 
     public ArmyClientLocation? GetRecentSelectedClientLocation()
     {
-        ArmyClientLocation? loc = _getSelectedClientLocation();
+        ArmyClientLocation? loc = _tabRegistry.GetSelectedClientLocation();
         if (loc == null || loc.UpdatedUtc < DateTime.UtcNow.AddSeconds(-5) || string.IsNullOrWhiteSpace(loc.Map))
             return null;
         return loc;
@@ -246,7 +244,7 @@ public sealed class ArmyControlCoordinator
         => _dialogService.ShowMessageBox(message, title);
 
     public IReadOnlyList<string> GetAvailablePlayers()
-        => _getLoggedInPlayers();
+        => _tabRegistry.GetLoggedInPlayers();
 
     public void JumpToPlayer(string targetPlayer)
     {
@@ -325,9 +323,9 @@ public sealed class ArmyControlCoordinator
     private int BroadcastBus(HostToChildMessage message)
     {
         int count = 0;
-        foreach (IntPtr hwnd in _getChildHandles())
+        foreach (IntPtr hwnd in _tabRegistry.ChildHandles)
         {
-            _postBusMessage(hwnd, message);
+            _tabRegistry.PostBusMessage(hwnd, message);
             count++;
         }
         return count;
@@ -335,7 +333,7 @@ public sealed class ArmyControlCoordinator
 
     private void BroadcastIpc(uint message, IntPtr wParam = default, IntPtr lParam = default)
     {
-        foreach (IntPtr hwnd in _getChildHandles())
-            _postIpcMessage(hwnd, message, wParam, lParam);
+        foreach (IntPtr hwnd in _tabRegistry.ChildHandles)
+            _tabRegistry.PostIpcMessage(hwnd, message, wParam, lParam);
     }
 }

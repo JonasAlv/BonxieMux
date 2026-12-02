@@ -485,7 +485,7 @@ public partial class TabbedHostWindow
             if (isSelected)
             {
                 ApplyTo(_mainQuickBar);
-                _activeTabAutoRunning = isRunning;
+                _statusBarCoordinator.ActiveTabAutoRunning = isRunning;
                 UpdateStatusBar();
             }
             if (detachedBar != null)

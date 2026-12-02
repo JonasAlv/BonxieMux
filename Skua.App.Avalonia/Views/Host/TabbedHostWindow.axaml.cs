@@ -317,7 +317,7 @@ public partial class TabbedHostWindow : Window
         try { UpdateFollowGroups(); } catch { }
 
         var entries = _tabs.Select(kvp => (Tab: kvp.Key, Pid: kvp.Value?.Process?.Id ?? 0)).ToList();
-        var knownScriptPids = _childScriptStates.Keys.ToHashSet();
+        var knownScriptPids = _statusBarCoordinator.GetKnownScriptPids();
         
         Task.Run(() =>
         {
@@ -399,17 +399,13 @@ public partial class TabbedHostWindow : Window
                     {
                         if (_isClosing) return;
 
-                        _watchdogEnabled = dogEnabled;
-                        _watchdogAccounts.Clear();
-                        foreach (var da in dogAccounts)
-                            _watchdogAccounts[da.Account] = da;
+                        _statusBarCoordinator.UpdateWatchdogState(dogEnabled, dogAccounts);
 
                         foreach (var (pid, location) in locations)
                             RecordClientLocation(pid, location);
 
                         foreach (var (pid, sName, sRun) in scripts)
-                            if (!_childScriptStates.ContainsKey(pid))
-                                _childScriptStates[pid] = new ChildScriptState(sName, sRun, false);
+                            _statusBarCoordinator.SeedChildScriptStateIfMissing(pid, sName, sRun);
 
                         foreach (var (tab, username) in updates)
                         {
@@ -703,8 +699,7 @@ public partial class TabbedHostWindow : Window
         var tabsToClose = _tabs.Values.ToList();
         _tabs.Clear();
         _armyJumpStore.ClearLocations();
-        _childScriptStates.Clear();
-        _watchdogAccounts.Clear();
+        _statusBarCoordinator.Clear();
 
         foreach (var info in tabsToClose)
         {

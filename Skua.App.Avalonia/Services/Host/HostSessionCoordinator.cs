@@ -16,9 +16,6 @@ internal sealed class HostSessionCoordinator
 {
     private readonly Dictionary<string, List<DateTime>> _relaunches = new(StringComparer.OrdinalIgnoreCase);
     private readonly Queue<Action> _spawnQueue = new();
-    private readonly Dictionary<IntPtr, bool> _manualHeadlessStates = new();
-    private readonly Dictionary<IntPtr, bool> _autoHeadlessStates = new();
-    private readonly Dictionary<IntPtr, long> _headlessSeq = new();
     private bool _isSpawning;
 
     public static string AccountKey(string[] args)
@@ -118,37 +115,6 @@ internal sealed class HostSessionCoordinator
             File.AppendAllText(path, $"{DateTime.Now:yyyy-MM-dd HH:mm:ss} [{(who.Length > 0 ? who : "?")}] (tab host){message}{Environment.NewLine}");
         }
         catch { }
-    }
-
-    public bool TryAcceptHeadlessUpdate(IntPtr childHwnd, bool manual, bool auto, long seq)
-    {
-        if (_headlessSeq.TryGetValue(childHwnd, out long prevSeq) && seq < prevSeq)
-            return false;
-
-        _headlessSeq[childHwnd] = seq;
-        _manualHeadlessStates[childHwnd] = manual;
-        _autoHeadlessStates[childHwnd] = auto;
-        return true;
-    }
-
-    public bool GetManualHeadless(IntPtr childHwnd) =>
-        _manualHeadlessStates.TryGetValue(childHwnd, out bool manual) && manual;
-
-    public void SetAutoHeadless(IntPtr childHwnd, bool auto) =>
-        _autoHeadlessStates[childHwnd] = auto;
-
-    public void RemoveChildState(IntPtr childHwnd)
-    {
-        _manualHeadlessStates.Remove(childHwnd);
-        _autoHeadlessStates.Remove(childHwnd);
-        _headlessSeq.Remove(childHwnd);
-    }
-
-    public void ClearAllChildStates()
-    {
-        _manualHeadlessStates.Clear();
-        _autoHeadlessStates.Clear();
-        _headlessSeq.Clear();
     }
 
     public static List<int> CollectDescendantPids(int rootPid)

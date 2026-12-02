@@ -460,9 +460,9 @@ public partial class MainWindow : Window
     internal static void BroadcastMugetsuSetting(string name, string value)
     {
         if (name == "uncapped")
-            Controls.GameHost.SetAllUncapped(value == "true");
+            Controls.WaylandSessionAdapter.SetAllUncapped(value == "true");
         else if (name == "interpolation")
-            Controls.GameHost.SetAllInterpolation(value == "true");
+            Controls.WaylandSessionAdapter.SetAllInterpolation(value == "true");
 
         if (!string.IsNullOrEmpty(App.HostPipeName))
         {

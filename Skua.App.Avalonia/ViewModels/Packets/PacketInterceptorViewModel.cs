@@ -25,17 +25,17 @@ public partial class PacketInterceptorViewModel : BotControlViewModelBase
     private readonly ICaptureProxy _gameProxy;
     private readonly IScriptServers _server;
     private readonly IFileDialogService _fileDialog;
+    private readonly IClipboardService _clipboard;
     private readonly InterceptorLogger _logger;
     private readonly List<PacketLogFilterViewModel> _allPacketFilters;
+    private readonly FilteredPacketBuffer<InterceptedPacketViewModel> _buffer = new();
 
     [ObservableProperty]
     private Server? _selectedServer;
 
-    [ObservableProperty]
-    private RangedObservableCollection<InterceptedPacketViewModel> _packets = new();
+    public RangedObservableCollection<InterceptedPacketViewModel> Packets => _buffer.All;
 
-    [ObservableProperty]
-    private ObservableCollection<InterceptedPacketViewModel> _filteredPackets = new();
+    public ObservableCollection<InterceptedPacketViewModel> FilteredPackets => _buffer.Filtered;
 
     [ObservableProperty]
     private string _packetSearchText = string.Empty;
@@ -68,12 +68,13 @@ public partial class PacketInterceptorViewModel : BotControlViewModelBase
 
     public string ShownFiltersText => $"{_allPacketFilters.Count(f => f.IsChecked)} / {_allPacketFilters.Count}";
 
-    public PacketInterceptorViewModel(IEnumerable<PacketLogFilterViewModel> filters, ICaptureProxy gameProxy, IScriptServers server, IFileDialogService fileDialog)
+    public PacketInterceptorViewModel(IEnumerable<PacketLogFilterViewModel> filters, ICaptureProxy gameProxy, IScriptServers server, IFileDialogService fileDialog, IClipboardService clipboard)
         : base("Packet Interceptor")
     {
         _gameProxy = gameProxy;
         _server = server;
         _fileDialog = fileDialog;
+        _clipboard = clipboard;
         _allPacketFilters = filters.ToList();
 
         foreach (var filter in _allPacketFilters)
@@ -135,20 +136,7 @@ public partial class PacketInterceptorViewModel : BotControlViewModelBase
 
     private void OnPacketIntercepted(InterceptedPacketViewModel packet)
     {
-        Dispatcher.UIThread.Post(() =>
-        {
-            Packets.Add(packet);
-            if (Packets.Count > 1000)
-            {
-                InterceptedPacketViewModel evicted = Packets[0];
-                Packets.RemoveAt(0);
-                if (FilteredPackets.Count > 0 && ReferenceEquals(FilteredPackets[0], evicted))
-                    FilteredPackets.RemoveAt(0);
-            }
-
-            if (MatchesPacket(packet))
-                FilteredPackets.Add(packet);
-        });
+        Dispatcher.UIThread.Post(() => _buffer.Add(packet, MatchesPacket));
     }
 
     partial void OnPacketSearchTextChanged(string value)
@@ -183,24 +171,17 @@ public partial class PacketInterceptorViewModel : BotControlViewModelBase
         return false;
     }
 
-    public void RefreshFilteredPackets()
+    public void RefreshFilteredPackets() => _buffer.Rebuild(MatchesPacket);
+
+    public void CopyPackets(IEnumerable<InterceptedPacketViewModel> packets)
     {
-        FilteredPackets.Clear();
-        foreach (var pkt in Packets)
-        {
-            if (MatchesPacket(pkt))
-            {
-                FilteredPackets.Add(pkt);
-            }
-        }
+        string textToCopy = string.Join(Environment.NewLine, packets.Select(p => p.Packet));
+        if (!string.IsNullOrEmpty(textToCopy))
+            _clipboard.SetText(textToCopy);
     }
 
     [RelayCommand]
-    private void ClearPackets()
-    {
-        Packets.Clear();
-        FilteredPackets.Clear();
-    }
+    private void ClearPackets() => _buffer.Clear();
 
     [RelayCommand]
     private void ExportPackets()

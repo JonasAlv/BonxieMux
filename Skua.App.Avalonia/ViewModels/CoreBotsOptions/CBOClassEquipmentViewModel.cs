@@ -116,90 +116,21 @@ public partial class CBOClassEquipmentViewModel : ObservableObject, IManageCBOpt
 
     public StringBuilder Save(StringBuilder builder)
     {
-        builder.AppendLine($"Helm1Select: {SelectedSoloHelm}");
-        builder.AppendLine($"Armor1Select: {SelectedSoloArmor}");
-        builder.AppendLine($"Cape1Select: {SelectedSoloCape}");
-        builder.AppendLine($"Weapon1Select: {SelectedSoloWeapon}");
-        builder.AppendLine($"Pet1Select: {SelectedSoloPet}");
-        builder.AppendLine($"GroundItem1Select: {SelectedSoloGroundItem}");
-
-        builder.AppendLine($"Helm2Select: {SelectedFarmHelm}");
-        builder.AppendLine($"Armor2Select: {SelectedFarmArmor}");
-        builder.AppendLine($"Cape2Select: {SelectedFarmCape}");
-        builder.AppendLine($"Weapon2Select: {SelectedFarmWeapon}");
-        builder.AppendLine($"Pet2Select: {SelectedFarmPet}");
-        builder.AppendLine($"GroundItem2Select: {SelectedFarmGroundItem}");
-
-        builder.AppendLine($"Helm3Select: {SelectedDodgeHelm}");
-        builder.AppendLine($"Armor3Select: {SelectedDodgeArmor}");
-        builder.AppendLine($"Cape3Select: {SelectedDodgeCape}");
-        builder.AppendLine($"Weapon3Select: {SelectedDodgeWeapon}");
-        builder.AppendLine($"Pet3Select: {SelectedDodgePet}");
-        builder.AppendLine($"GroundItem3Select: {SelectedDodgeGroundItem}");
-
-        builder.AppendLine($"Helm4Select: {SelectedBossHelm}");
-        builder.AppendLine($"Armor4Select: {SelectedBossArmor}");
-        builder.AppendLine($"Cape4Select: {SelectedBossCape}");
-        builder.AppendLine($"Weapon4Select: {SelectedBossWeapon}");
-        builder.AppendLine($"Pet4Select: {SelectedBossPet}");
-        builder.AppendLine($"GroundItem4Select: {SelectedBossGroundItem}");
+        foreach ((string key, System.Func<string?> get, _, _) in GetSlotBindings())
+            builder.AppendLine($"{key}: {get()}");
 
         return builder;
     }
 
     public void SetValues(Dictionary<string, string> values)
     {
-        if (!string.IsNullOrEmpty(SelectedSoloHelm = GetValue("Helm1Select")))
-            Helms.Add(SelectedSoloHelm);
-        if (!string.IsNullOrEmpty(SelectedSoloArmor = GetValue("Armor1Select")))
-            Armors.Add(SelectedSoloArmor);
-        if (!string.IsNullOrEmpty(SelectedSoloCape = GetValue("Cape1Select")))
-            Capes.Add(SelectedSoloCape);
-        if (!string.IsNullOrEmpty(SelectedSoloWeapon = GetValue("Weapon1Select")))
-            Weapons.Add(SelectedSoloWeapon);
-        if (!string.IsNullOrEmpty(SelectedSoloPet = GetValue("Pet1Select")))
-            Pets.Add(SelectedSoloPet);
-        if (!string.IsNullOrEmpty(SelectedSoloGroundItem = GetValue("GroundItem1Select")))
-            GroundItems.Add(SelectedSoloGroundItem);
-
-        if (!string.IsNullOrEmpty(SelectedFarmHelm = GetValue("Helm2Select")))
-            Helms.Add(SelectedFarmHelm);
-        if (!string.IsNullOrEmpty(SelectedFarmArmor = GetValue("Armor2Select")))
-            Armors.Add(SelectedFarmArmor);
-        if (!string.IsNullOrEmpty(SelectedFarmCape = GetValue("Cape2Select")))
-            Capes.Add(SelectedFarmCape);
-        if (!string.IsNullOrEmpty(SelectedFarmWeapon = GetValue("Weapon2Select")))
-            Weapons.Add(SelectedFarmWeapon);
-        if (!string.IsNullOrEmpty(SelectedFarmPet = GetValue("Pet2Select")))
-            Pets.Add(SelectedFarmPet);
-        if (!string.IsNullOrEmpty(SelectedFarmGroundItem = GetValue("GroundItem2Select")))
-            GroundItems.Add(SelectedFarmGroundItem);
-
-        if (!string.IsNullOrEmpty(SelectedDodgeHelm = GetValue("Helm3Select")))
-            Helms.Add(SelectedDodgeHelm);
-        if (!string.IsNullOrEmpty(SelectedDodgeArmor = GetValue("Armor3Select")))
-            Armors.Add(SelectedDodgeArmor);
-        if (!string.IsNullOrEmpty(SelectedDodgeCape = GetValue("Cape3Select")))
-            Capes.Add(SelectedDodgeCape);
-        if (!string.IsNullOrEmpty(SelectedDodgeWeapon = GetValue("Weapon3Select")))
-            Weapons.Add(SelectedDodgeWeapon);
-        if (!string.IsNullOrEmpty(SelectedDodgePet = GetValue("Pet3Select")))
-            Pets.Add(SelectedDodgePet);
-        if (!string.IsNullOrEmpty(SelectedDodgeGroundItem = GetValue("GroundItem3Select")))
-            GroundItems.Add(SelectedDodgeGroundItem);
-
-        if (!string.IsNullOrEmpty(SelectedBossHelm = GetValue("Helm4Select")))
-            Helms.Add(SelectedBossHelm);
-        if (!string.IsNullOrEmpty(SelectedBossArmor = GetValue("Armor4Select")))
-            Armors.Add(SelectedBossArmor);
-        if (!string.IsNullOrEmpty(SelectedBossCape = GetValue("Cape4Select")))
-            Capes.Add(SelectedBossCape);
-        if (!string.IsNullOrEmpty(SelectedBossWeapon = GetValue("Weapon4Select")))
-            Weapons.Add(SelectedBossWeapon);
-        if (!string.IsNullOrEmpty(SelectedBossPet = GetValue("Pet4Select")))
-            Pets.Add(SelectedBossPet);
-        if (!string.IsNullOrEmpty(SelectedBossGroundItem = GetValue("GroundItem4Select")))
-            GroundItems.Add(SelectedBossGroundItem);
+        foreach ((string key, _, System.Action<string?> set, List<string> list) in GetSlotBindings())
+        {
+            string value = values.TryGetValue(key, out string? found) ? found : string.Empty;
+            set(value);
+            if (!string.IsNullOrEmpty(value) && !list.Contains(value))
+                list.Add(value);
+        }
 
         Helms.Sort(System.StringComparer.OrdinalIgnoreCase);
         Armors.Sort(System.StringComparer.OrdinalIgnoreCase);
@@ -207,7 +138,33 @@ public partial class CBOClassEquipmentViewModel : ObservableObject, IManageCBOpt
         Weapons.Sort(System.StringComparer.OrdinalIgnoreCase);
         Pets.Sort(System.StringComparer.OrdinalIgnoreCase);
         GroundItems.Sort(System.StringComparer.OrdinalIgnoreCase);
-
-        string GetValue(string key) => values.TryGetValue(key, out string? value) ? value : string.Empty;
     }
+
+    private (string Key, System.Func<string?> Get, System.Action<string?> Set, List<string> List)[] GetSlotBindings() =>
+    [
+        ("Helm1Select", () => SelectedSoloHelm, v => SelectedSoloHelm = v, Helms),
+        ("Armor1Select", () => SelectedSoloArmor, v => SelectedSoloArmor = v, Armors),
+        ("Cape1Select", () => SelectedSoloCape, v => SelectedSoloCape = v, Capes),
+        ("Weapon1Select", () => SelectedSoloWeapon, v => SelectedSoloWeapon = v, Weapons),
+        ("Pet1Select", () => SelectedSoloPet, v => SelectedSoloPet = v, Pets),
+        ("GroundItem1Select", () => SelectedSoloGroundItem, v => SelectedSoloGroundItem = v, GroundItems),
+        ("Helm2Select", () => SelectedFarmHelm, v => SelectedFarmHelm = v, Helms),
+        ("Armor2Select", () => SelectedFarmArmor, v => SelectedFarmArmor = v, Armors),
+        ("Cape2Select", () => SelectedFarmCape, v => SelectedFarmCape = v, Capes),
+        ("Weapon2Select", () => SelectedFarmWeapon, v => SelectedFarmWeapon = v, Weapons),
+        ("Pet2Select", () => SelectedFarmPet, v => SelectedFarmPet = v, Pets),
+        ("GroundItem2Select", () => SelectedFarmGroundItem, v => SelectedFarmGroundItem = v, GroundItems),
+        ("Helm3Select", () => SelectedDodgeHelm, v => SelectedDodgeHelm = v, Helms),
+        ("Armor3Select", () => SelectedDodgeArmor, v => SelectedDodgeArmor = v, Armors),
+        ("Cape3Select", () => SelectedDodgeCape, v => SelectedDodgeCape = v, Capes),
+        ("Weapon3Select", () => SelectedDodgeWeapon, v => SelectedDodgeWeapon = v, Weapons),
+        ("Pet3Select", () => SelectedDodgePet, v => SelectedDodgePet = v, Pets),
+        ("GroundItem3Select", () => SelectedDodgeGroundItem, v => SelectedDodgeGroundItem = v, GroundItems),
+        ("Helm4Select", () => SelectedBossHelm, v => SelectedBossHelm = v, Helms),
+        ("Armor4Select", () => SelectedBossArmor, v => SelectedBossArmor = v, Armors),
+        ("Cape4Select", () => SelectedBossCape, v => SelectedBossCape = v, Capes),
+        ("Weapon4Select", () => SelectedBossWeapon, v => SelectedBossWeapon = v, Weapons),
+        ("Pet4Select", () => SelectedBossPet, v => SelectedBossPet = v, Pets),
+        ("GroundItem4Select", () => SelectedBossGroundItem, v => SelectedBossGroundItem = v, GroundItems),
+    ];
 }

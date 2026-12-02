@@ -13,29 +13,43 @@ namespace Skua.App.Avalonia.ViewModels;
 
 public partial class ScriptLoaderViewModel
 {
-    private DispatcherTimer? _accountsTimer;
-    private bool _syncingAccounts;
-    private AccountChoice _selectedAccount = new(Environment.ProcessId, "This client", true);
+    private AccountRoster? _roster;
     private string _remoteScriptPath = "";
     private bool _remoteRunning;
 
-    public ObservableCollection<AccountChoice> Accounts { get; } = new();
+    private AccountRoster Roster => _roster ??= new AccountRoster(
+        SelfAccountName,
+        onUpdated: _ =>
+        {
+            OnPropertyChanged(nameof(SelectedAccount));
+            RaiseShown();
+        },
+        onTick: () =>
+        {
+            if (IsOtherAccount)
+            {
+                RefreshRemote();
+                RaiseShown();
+            }
+        });
+
+    public ObservableCollection<AccountChoice> Accounts => Roster.Accounts;
 
     public AccountChoice SelectedAccount
     {
-        get => _selectedAccount;
+        get => Roster.Selected;
         set
         {
-            if (value is null || _syncingAccounts || value == _selectedAccount)
+            if (value is null || Roster.IsSyncing || value == Roster.Selected)
                 return;
-            _selectedAccount = value;
+            Roster.Selected = value;
             RefreshRemote();
             RaiseShown();
             OnPropertyChanged(nameof(SelectedAccount));
         }
     }
 
-    public bool IsOtherAccount => !_selectedAccount.IsSelf;
+    public bool IsOtherAccount => !Roster.Selected.IsSelf;
 
     public string ShownScript => IsOtherAccount ? (string.IsNullOrWhiteSpace(_remoteScriptPath) ? "No script loaded" : Path.GetFileName(_remoteScriptPath)) : LoadedScript;
     public string ShownScriptPath => IsOtherAccount ? _remoteScriptPath : LoadedScriptPath;
@@ -67,31 +81,7 @@ public partial class ScriptLoaderViewModel
         OnPropertyChanged(nameof(CanEditOptionsShown));
     }
 
-    public void SetAccountPolling(bool on)
-    {
-        if (on)
-        {
-            RefreshAccounts();
-            _accountsTimer ??= new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1500) };
-            _accountsTimer.Tick -= AccountsTick;
-            _accountsTimer.Tick += AccountsTick;
-            _accountsTimer.Start();
-        }
-        else
-        {
-            _accountsTimer?.Stop();
-        }
-    }
-
-    private void AccountsTick(object? sender, EventArgs e)
-    {
-        RefreshAccounts();
-        if (IsOtherAccount)
-        {
-            RefreshRemote();
-            RaiseShown();
-        }
-    }
+    public void SetAccountPolling(bool on) => Roster.SetPolling(on);
 
     private static string SelfAccountName()
     {
@@ -105,25 +95,6 @@ public partial class ScriptLoaderViewModel
         return "This client";
     }
 
-    private void RefreshAccounts()
-    {
-        var wanted = new System.Collections.Generic.List<AccountChoice> { new(Environment.ProcessId, SelfAccountName(), true) };
-        wanted.AddRange(OptionSharing.OtherClients(Environment.ProcessId).Select(c => new AccountChoice(c.ProcessId, c.Account, false)));
-        if (Accounts.SequenceEqual(wanted))
-            return;
-        _syncingAccounts = true;
-        try
-        {
-            Accounts.Clear();
-            foreach (AccountChoice account in wanted)
-                Accounts.Add(account);
-            _selectedAccount = wanted.FirstOrDefault(a => a.ProcessId == _selectedAccount.ProcessId) ?? wanted[0];
-            OnPropertyChanged(nameof(SelectedAccount));
-            RaiseShown();
-        }
-        finally { _syncingAccounts = false; }
-    }
-
     private void RefreshRemote()
     {
         _remoteScriptPath = "";
@@ -132,7 +103,7 @@ public partial class ScriptLoaderViewModel
             return;
         try
         {
-            string file = Path.Combine(Skua.Core.Models.ClientFileSources.TabsDIR, $"{_selectedAccount.ProcessId}.state");
+            string file = Path.Combine(Skua.Core.Models.ClientFileSources.TabsDIR, $"{Roster.Selected.ProcessId}.state");
             if (File.Exists(file))
             {
                 string[] lines = File.ReadAllLines(file);
@@ -169,11 +140,11 @@ public partial class ScriptLoaderViewModel
         }
         if (!_remoteRunning && string.IsNullOrWhiteSpace(_remoteScriptPath))
         {
-            _dialogService.ShowMessageBox($"No script is loaded on {_selectedAccount.Name}. Load one first.", "Scripts");
+            _dialogService.ShowMessageBox($"No script is loaded on {SelectedAccount.Name}. Load one first.", "Scripts");
             return;
         }
         Skua.Backend.Ipc.TabIpc.SendBusMessage(
-            _selectedAccount.ProcessId,
+            SelectedAccount.ProcessId,
             new Skua.Backend.Ipc.SetHostOptionMessage(Skua.Backend.Ipc.HostOptionKind.ToggleScriptRun, !_remoteRunning));
         _remoteRunning = !_remoteRunning;
         RaiseShown();
@@ -181,7 +152,7 @@ public partial class ScriptLoaderViewModel
 
     private void SendLoadToAccount(string path)
     {
-        Skua.Backend.Ipc.TabIpc.SendBusMessage(_selectedAccount.ProcessId, new Skua.Backend.Ipc.LoadScriptBusMessage(path));
+        Skua.Backend.Ipc.TabIpc.SendBusMessage(SelectedAccount.ProcessId, new Skua.Backend.Ipc.LoadScriptBusMessage(path));
         _remoteScriptPath = path;
         RaiseShown();
     }

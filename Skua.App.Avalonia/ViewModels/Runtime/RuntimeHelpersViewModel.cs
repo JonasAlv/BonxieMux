@@ -1,15 +1,21 @@
+using CommunityToolkit.Mvvm.Input;
+using Skua.Core.Interfaces;
 using Skua.Shared.Avalonia.ViewModels;
+using System.Threading.Tasks;
 
 namespace Skua.App.Avalonia.ViewModels.Runtime;
 
-public class RuntimeHelpersViewModel : BotControlViewModelBase
+public partial class RuntimeHelpersViewModel : BotControlViewModelBase
 {
-    public RuntimeHelpersViewModel(ToPickupDropsViewModel toPickupDropsViewModel, RegisteredQuestsViewModel registeredQuestsViewModel, BoostsViewModel boostsViewModel)
+    public RuntimeHelpersViewModel(
+        ToPickupDropsViewModel toPickupDropsViewModel,
+        RegisteredQuestsViewModel registeredQuestsViewModel,
+        IScriptBoost boosts)
         : base("Runtime", 955, 596, canResize: true)
     {
         ToPickupDropsViewModel = toPickupDropsViewModel;
         RegisteredQuestsViewModel = registeredQuestsViewModel;
-        BoostsViewModel = boostsViewModel;
+        Boosts = boosts;
     }
 
     protected override void OnActivated()
@@ -26,5 +32,22 @@ public class RuntimeHelpersViewModel : BotControlViewModelBase
 
     public ToPickupDropsViewModel ToPickupDropsViewModel { get; }
     public RegisteredQuestsViewModel RegisteredQuestsViewModel { get; }
-    public BoostsViewModel BoostsViewModel { get; }
+    public IScriptBoost Boosts { get; }
+
+    [RelayCommand]
+    private async Task ToggleBoosts()
+    {
+        if (!Boosts.Enabled)
+        {
+            Boosts.Start();
+            return;
+        }
+        await Boosts.StopAsync();
+    }
+
+    [RelayCommand]
+    private Task SearchInventoryBoosts() => Task.Run(() => Boosts.SetAllBoostsIDs(false));
+
+    [RelayCommand]
+    private Task SearchBankBoosts() => Task.Run(() => Boosts.SetAllBoostsIDs(true));
 }

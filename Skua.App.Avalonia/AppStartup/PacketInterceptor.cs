@@ -11,7 +11,12 @@ internal static class PacketInterceptor
 {
     internal static PacketInterceptorViewModel CreateViewModel(IServiceProvider s)
     {
-        return new PacketInterceptorViewModel(CreateFilters(), s.GetRequiredService<ICaptureProxy>(), s.GetRequiredService<IScriptServers>(), s.GetRequiredService<IFileDialogService>());
+        return new PacketInterceptorViewModel(
+            CreateFilters(),
+            s.GetRequiredService<ICaptureProxy>(),
+            s.GetRequiredService<IScriptServers>(),
+            s.GetRequiredService<IFileDialogService>(),
+            s.GetRequiredService<IClipboardService>());
     }
 
     internal static List<PacketLogFilterViewModel> CreateFilters()

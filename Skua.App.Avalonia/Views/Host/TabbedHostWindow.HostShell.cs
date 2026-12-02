@@ -127,7 +127,7 @@ public partial class TabbedHostWindow : Window
         if (QuickPickWindow.DismissActive())
             return;
 
-        Dictionary<string, string> hotkeys = CommandPaletteWindow.LoadHotKeyMap();
+        IReadOnlyDictionary<string, string> hotkeys = CommandPaletteWindow.LoadHotKeyMap();
         string quickLaunchKey = hotkeys.GetValueOrDefault("OpenQuickLaunch", "Ctrl+Shift+L");
         string fullscreenKey = hotkeys.GetValueOrDefault("ToggleFullscreen", "F11");
 
@@ -213,42 +213,25 @@ public partial class TabbedHostWindow : Window
         if (tab == null || tab.ChildHwnd == IntPtr.Zero)
             return;
 
-        IntPtr childHwnd = tab.ChildHwnd;
-        if (!_sessionCoordinator.TryAcceptHeadlessUpdate(childHwnd, manual, auto, seq))
+        if (!_viewportShell.ApplyChildHeadlessUpdate(tab.ChildHwnd, manual, auto, seq, onlyIfShown: !tab.IsDetached))
             return;
 
-        bool isHeadless = manual || auto;
-        _viewportShell.ApplyHeadlessState(childHwnd, isHeadless, onlyIfShown: !tab.IsDetached);
         UpdateStatusBar();
     }
 
     private bool PredictEffectiveHeadless(IntPtr childHwnd, bool isGrid, bool isShownTile)
     {
-        bool manual = _sessionCoordinator.GetManualHeadless(childHwnd);
-        bool auto = false;
-        try
-        {
-            IScriptOption options = Ioc.Default.GetRequiredService<IScriptOption>();
-            bool isWindowVisible = WindowState != WindowState.Minimized && IsVisible;
-            Skua.Core.Services.TabVisibilityMode mode = isGrid
-                ? (childHwnd == HotKeys.ActiveChildHwnd
-                    ? Skua.Core.Services.TabVisibilityMode.GridActive
-                    : Skua.Core.Services.TabVisibilityMode.GridInactive)
-                : (isShownTile
-                    ? Skua.Core.Services.TabVisibilityMode.DockedActive
-                    : Skua.Core.Services.TabVisibilityMode.DockedBackground);
-
-            var ctx = new Skua.Core.Services.TabPresentationContext(
-                mode,
-                IsStandaloneOrDetached: _viewportShell.IsDetached(childHwnd),
-                IsWindowVisible: isWindowVisible,
-                IsWindowFocused: IsActive && isWindowVisible,
-                ManualHeadless: manual);
-            auto = Skua.Core.Services.TabPresentationPolicy.Evaluate(ctx, options).AutoHeadless;
-        }
-        catch { }
-        _sessionCoordinator.SetAutoHeadless(childHwnd, auto);
-        return manual || auto;
+        IScriptOption? options = null;
+        try { options = Ioc.Default.GetService<IScriptOption>(); } catch { }
+        bool isWindowVisible = WindowState != WindowState.Minimized && IsVisible;
+        return _viewportShell.PredictEffectiveHeadless(
+            childHwnd,
+            isGrid,
+            isShownTile,
+            isWindowVisible,
+            IsActive && isWindowVisible,
+            HotKeys.ActiveChildHwnd,
+            options);
     }
 
     private void ToggleAutoHeadless()
@@ -654,7 +637,6 @@ public partial class TabbedHostWindow : Window
         }
 
         _viewportShell.UnmapChild(childHwnd, _viewportCanvas);
-        _sessionCoordinator.RemoveChildState(childHwnd);
     }
 
     private void PlatformClearAllViewports()
@@ -671,7 +653,6 @@ public partial class TabbedHostWindow : Window
             DetachedPlaceholder.IsVisible = false;
 
         _viewportShell.ClearAll(_viewportCanvas);
-        _sessionCoordinator.ClearAllChildStates();
         HotKeys.ActiveChildHwnd = IntPtr.Zero;
     }
 

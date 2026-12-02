@@ -139,9 +139,9 @@ public partial class TabbedHostWindow
                         return;
 
                     if (mugetsu.Name == "uncapped")
-                        Controls.GameHost.SetAllUncapped(mugetsu.Value == "true");
+                        Controls.WaylandSessionAdapter.SetAllUncapped(mugetsu.Value == "true");
                     else if (mugetsu.Name == "interpolation")
-                        Controls.GameHost.SetAllInterpolation(mugetsu.Value == "true");
+                        Controls.WaylandSessionAdapter.SetAllInterpolation(mugetsu.Value == "true");
 
                     var payload = new { input = "mugetsu_setting", name = mugetsu.Name, value = mugetsu.Value };
                     foreach (TabInfo tab in _tabs.Values)

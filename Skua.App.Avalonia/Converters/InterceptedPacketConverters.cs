@@ -40,15 +40,6 @@ public class InterceptedPacketBorderBrushConverter : IValueConverter
         => throw new NotImplementedException();
 }
 
-public class InterceptedPacketTagConverter : IValueConverter
-{
-    public object? Convert(object? value, Type targetType, object? parameter, CultureInfo culture)
-        => value is bool outbound ? (outbound ? "OUT" : "IN") : "BLOCK";
-
-    public object? ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture)
-        => throw new NotImplementedException();
-}
-
 public class InterceptedPacketTagForegroundConverter : IValueConverter
 {
     private static IBrush DefaultFg => UiTokens.GetBrush(UiTokens.SkuaMutedTextBrush, Brushes.Gray);

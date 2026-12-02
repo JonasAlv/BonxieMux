@@ -1,80 +1,43 @@
-using Avalonia.Threading;
 using Skua.App.Avalonia.ViewModels.Options;
-using Skua.Core.Services;
-using System;
-using System.Collections.Generic;
 using System.Collections.ObjectModel;
-using System.Linq;
 
 namespace Skua.App.Avalonia.ViewModels.CoreBotsOptions;
 
 public partial class CoreBotsViewModel
 {
-    private DispatcherTimer? _accountsTimer;
-    private bool _syncingAccounts;
-    private AccountChoice _selectedAccount = new(Environment.ProcessId, "This client", true);
+    private AccountRoster? _roster;
 
-    public ObservableCollection<AccountChoice> Accounts { get; } = new();
+    private AccountRoster Roster => _roster ??= new AccountRoster(
+        () => string.IsNullOrWhiteSpace(_player.Username) ? "This client" : _player.Username,
+        onUpdated: lost =>
+        {
+            OnPropertyChanged(nameof(SelectedAccount));
+            OnPropertyChanged(nameof(IsSelfAccount));
+            if (lost || SelectedAccount.IsSelf)
+                CurrentPlayer = TargetName;
+        });
+
+    public ObservableCollection<AccountChoice> Accounts => Roster.Accounts;
 
     public AccountChoice SelectedAccount
     {
-        get => _selectedAccount;
+        get => Roster.Selected;
         set
         {
-            if (value is null || _syncingAccounts || value == _selectedAccount)
+            if (value is null || Roster.IsSyncing || value == Roster.Selected)
                 return;
             if (!string.IsNullOrEmpty(TargetName))
                 SaveInternal(showDialog: false);
-            _selectedAccount = value;
+            Roster.Selected = value;
             OnPropertyChanged(nameof(SelectedAccount));
             OnPropertyChanged(nameof(IsSelfAccount));
             LoadInternal(showDialog: false);
         }
     }
 
-    public bool IsSelfAccount => _selectedAccount.IsSelf;
+    public bool IsSelfAccount => Roster.Selected.IsSelf;
 
-    private string TargetName => _selectedAccount.IsSelf ? _player.Username ?? "" : _selectedAccount.Name;
+    private string TargetName => Roster.Selected.IsSelf ? _player.Username ?? "" : Roster.Selected.Name;
 
-    private void SetAccountPolling(bool on)
-    {
-        if (on)
-        {
-            RefreshAccounts();
-            _accountsTimer ??= new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1500) };
-            _accountsTimer.Tick -= AccountsTick;
-            _accountsTimer.Tick += AccountsTick;
-            _accountsTimer.Start();
-        }
-        else
-        {
-            _accountsTimer?.Stop();
-        }
-    }
-
-    private void AccountsTick(object? sender, EventArgs e) => RefreshAccounts();
-
-    private void RefreshAccounts()
-    {
-        string self = string.IsNullOrWhiteSpace(_player.Username) ? "This client" : _player.Username;
-        var wanted = new List<AccountChoice> { new(Environment.ProcessId, self, true) };
-        wanted.AddRange(OptionSharing.OtherClients(Environment.ProcessId).Select(c => new AccountChoice(c.ProcessId, c.Account, false)));
-        if (Accounts.SequenceEqual(wanted))
-            return;
-        _syncingAccounts = true;
-        try
-        {
-            Accounts.Clear();
-            foreach (AccountChoice account in wanted)
-                Accounts.Add(account);
-            AccountChoice? same = wanted.FirstOrDefault(a => a.ProcessId == _selectedAccount.ProcessId);
-            bool lost = same is null;
-            _selectedAccount = same ?? wanted[0];
-            OnPropertyChanged(nameof(SelectedAccount));
-            OnPropertyChanged(nameof(IsSelfAccount));
-            if (lost || _selectedAccount.IsSelf)
-                CurrentPlayer = TargetName;
-        }
-        finally { _syncingAccounts = false; }
-    }
+    private void SetAccountPolling(bool on) => Roster.SetPolling(on);
 }

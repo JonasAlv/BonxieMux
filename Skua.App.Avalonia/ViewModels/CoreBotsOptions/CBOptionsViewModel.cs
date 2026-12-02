@@ -40,26 +40,37 @@ public class CBOptionsViewModel : ObservableObject, IManageCBOptions
 
     private Dictionary<string, object> DefaultValues { get; }
 
-    public StringBuilder Save(StringBuilder builder)
+    public void ValidateBeforeSave()
     {
         foreach (DisplayOptionItemViewModelBase option in Options)
         {
-            if (option.Tag == "PrivateRooms" && !(bool)option.Value && _dialogService.ShowMessageBox("Whilst we do offer the option, we highly recommend staying in private rooms while botting. Bot in public at your own risk.\r\n Confirm the use of Public Rooms?", "Public Room Warning", true) == false)
+            if (option.Tag == "PrivateRooms" && option.Value is bool usePrivate && !usePrivate)
             {
-                builder.AppendLine($"{option.Tag}: {true}");
-                continue;
-            }
-
-            if (option.Tag == "PrivateRoomNr" && long.TryParse(option.Value?.ToString(), out long room) && room > int.MaxValue)
-            {
-                if (_dialogService.ShowMessageBox($"Private room number cannot be greater than {int.MaxValue}. It will be reset to 100000.", "Room Number Warning", true) == false)
+                if (_dialogService.ShowMessageBox(
+                    "Whilst we do offer the option, we highly recommend staying in private rooms while botting. Bot in public at your own risk.\r\n Confirm the use of Public Rooms?",
+                    "Public Room Warning",
+                    true) == false)
                 {
-                    continue;
+                    option.Value = true;
                 }
-                option.Value = 100000;
             }
-            builder.AppendLine($"{option.Tag}: {option.Value}");
+            else if (option.Tag == "PrivateRoomNr" && long.TryParse(option.Value?.ToString(), out long room) && room > int.MaxValue)
+            {
+                if (_dialogService.ShowMessageBox(
+                    $"Private room number cannot be greater than {int.MaxValue}. It will be reset to 100000.",
+                    "Room Number Warning",
+                    true) == true)
+                {
+                    option.Value = 100000;
+                }
+            }
         }
+    }
+
+    public StringBuilder Save(StringBuilder builder)
+    {
+        foreach (DisplayOptionItemViewModelBase option in Options)
+            builder.AppendLine($"{option.Tag}: {option.Value}");
 
         return builder;
     }

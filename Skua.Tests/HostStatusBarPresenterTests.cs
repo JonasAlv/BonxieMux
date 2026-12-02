@@ -14,23 +14,21 @@ public sealed class HostStatusBarPresenterTests
     [Fact]
     public void BuildSnapshotHidesTabSpecificItemsWhenNoTab()
     {
-        HostStatusSnapshot snap = HostStatusBarPresenter.BuildSnapshot(new HostStatusInput(
-            HasTab: false,
-            TabTitle: string.Empty,
-            IsStarting: false,
-            CharKey: string.Empty,
-            Location: null,
-            Script: null,
-            AutoRunning: false,
-            AutoHeadless: false,
-            IsHeadless: false,
-            IsGridView: false,
-            GridLayout: "auto",
-            StretchGame: false,
-            Follows: new Dictionary<string, string>(),
-            ActiveFollowGroupCount: 0,
-            WatchdogAccounts: new Dictionary<string, ScriptOption.RescueAccountInfo>(),
-            WatchdogEnabled: false));
+        HostStatusBarCoordinator coordinator = new();
+        HostStatusSnapshot snap = coordinator.BuildSnapshot(
+            hasTab: false,
+            tabTitle: string.Empty,
+            isStarting: false,
+            charKey: string.Empty,
+            pid: 0,
+            location: null,
+            autoRunning: false,
+            autoHeadless: false,
+            isHeadless: false,
+            isGridView: false,
+            gridLayout: "auto",
+            stretchGame: false,
+            follows: new Dictionary<string, string>());
 
         Assert.False(snap.Butler.IsVisible);
         Assert.Equal("No tab", snap.Location.Text);
@@ -58,23 +56,27 @@ public sealed class HostStatusBarPresenterTests
             UpdatedUtc = DateTime.UtcNow
         };
 
-        HostStatusSnapshot snap = HostStatusBarPresenter.BuildSnapshot(new HostStatusInput(
-            HasTab: true,
-            TabTitle: "Leader",
-            IsStarting: false,
-            CharKey: "Leader",
-            Location: location,
-            Script: new ChildScriptStatusInput("Farm.cs", IsRunning: true, IsPaused: false),
-            AutoRunning: true,
-            AutoHeadless: true,
-            IsHeadless: true,
-            IsGridView: false,
-            GridLayout: "auto",
-            StretchGame: true,
-            Follows: follows,
-            ActiveFollowGroupCount: 1,
-            WatchdogAccounts: new Dictionary<string, ScriptOption.RescueAccountInfo>(),
-            WatchdogEnabled: true));
+        HostStatusBarCoordinator coordinator = new()
+        {
+            ActiveFollowGroupCount = 1,
+            WatchdogEnabled = true
+        };
+        coordinator.UpdateChildScriptState(42, "Farm.cs", isRunning: true, isPaused: false);
+
+        HostStatusSnapshot snap = coordinator.BuildSnapshot(
+            hasTab: true,
+            tabTitle: "Leader",
+            isStarting: false,
+            charKey: "Leader",
+            pid: 42,
+            location: location,
+            autoRunning: true,
+            autoHeadless: true,
+            isHeadless: true,
+            isGridView: false,
+            gridLayout: "auto",
+            stretchGame: true,
+            follows: follows);
 
         Assert.True(snap.Butler.IsVisible);
         Assert.Contains("Following Boss (+2)", snap.Butler.Text, StringComparison.Ordinal);

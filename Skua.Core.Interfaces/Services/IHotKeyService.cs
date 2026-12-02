@@ -11,5 +11,7 @@ public interface IHotKeyService
 
     List<string> GetAvailableHotKeyBindings() => new List<string>();
 
+    IReadOnlyDictionary<string, string> GetGestureMap() => new Dictionary<string, string>();
+
     HotKey? ParseToHotKey(string keyGesture);
 }
