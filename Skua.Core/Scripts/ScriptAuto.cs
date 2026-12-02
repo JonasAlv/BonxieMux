@@ -124,7 +124,13 @@ public partial class ScriptAuto : ObservableObject, IScriptAuto
                     else
                         await _Attack(cts.Token, manualMapIDs);
                 }
-                catch { /* ignored */ }
+                catch (OperationCanceledException)
+                {
+                }
+                catch (Exception ex)
+                {
+                    Trace.WriteLine($"ScriptAuto error: {ex.Message}");
+                }
                 finally
                 {
                     try
@@ -224,18 +230,19 @@ public partial class ScriptAuto : ObservableObject, IScriptAuto
                     if (Combat.Attack(_targetMapID))
                         Kill.Monster(_targetMapID, token);
                 }
-                Thread.Sleep(Options.ActionDelay);
+                await Task.Delay(Options.ActionDelay, token).ConfigureAwait(false);
             }
             else if (_target is not "*" and not "")
             {
                 // Target is a player (like yourself)
                 Combat.AttackPlayer(_target);
-                Thread.Sleep(Options.ActionDelay);
+                await Task.Delay(Options.ActionDelay, token).ConfigureAwait(false);
             }
             else
             {
                 if (fastWildcard)
                 {
+                    bool engaged = false;
                     // Fast wildcard: only alive monsters, break after first successful engage
                     foreach (Monster monster in Monsters.MapMonsters)
                     {
@@ -246,8 +253,11 @@ public partial class ScriptAuto : ObservableObject, IScriptAuto
                         if (!Combat.Attack(monster.MapID))
                             continue;
                         Kill.Monster(monster.MapID, token);
+                        engaged = true;
                         break;
                     }
+                    if (!engaged)
+                        await Task.Delay(Math.Max(50, Options.ActionDelay), token).ConfigureAwait(false);
                     continue;
                 }
 
@@ -268,7 +278,7 @@ public partial class ScriptAuto : ObservableObject, IScriptAuto
         Trace.WriteLine("Auto attack stopped.");
     }
 
-    private int _lastHuntTick;
+    private long _lastHuntTick;
 
     private async Task _Hunt(CancellationToken token, int[]? manualMapIDs = null)
     {
@@ -323,10 +333,11 @@ public partial class ScriptAuto : ObservableObject, IScriptAuto
                     {
                         if (Player.Cell != monster.Cell && !token.IsCancellationRequested)
                         {
-                            if (Environment.TickCount - _lastHuntTick < Options.HuntDelay)
-                                Thread.Sleep(Options.HuntDelay - Environment.TickCount + _lastHuntTick);
+                            long elapsed = Environment.TickCount64 - _lastHuntTick;
+                            if (elapsed < Options.HuntDelay)
+                                await Task.Delay((int)(Options.HuntDelay - elapsed), token).ConfigureAwait(false);
                             Map.Jump(monster.Cell, "Left");
-                            _lastHuntTick = Environment.TickCount;
+                            _lastHuntTick = Environment.TickCount64;
                         }
                     }
 
@@ -336,16 +347,16 @@ public partial class ScriptAuto : ObservableObject, IScriptAuto
                         while (targetMonster?.HP > 0 && !token.IsCancellationRequested)
                         {
                             Combat.Attack(currentTarget.Value);
-                            Thread.Sleep(Options.ActionDelay);
+                            await Task.Delay(Options.ActionDelay, token).ConfigureAwait(false);
                             targetMonster = Monsters.MapMonsters.FirstOrDefault(m => m.MapID == currentTarget.Value);
                         }
                     }
-                    Thread.Sleep(200);
+                    await Task.Delay(200, token).ConfigureAwait(false);
                 }
                 else
                 {
                     // No priority targets available, wait a bit
-                    Thread.Sleep(500);
+                    await Task.Delay(500, token).ConfigureAwait(false);
                 }
             }
         }
@@ -357,7 +368,7 @@ public partial class ScriptAuto : ObservableObject, IScriptAuto
 
                 if (cells.Count == 0)
                 {
-                    Thread.Sleep(200);
+                    await Task.Delay(200, token).ConfigureAwait(false);
                     continue;
                 }
 
@@ -368,10 +379,11 @@ public partial class ScriptAuto : ObservableObject, IScriptAuto
 
                     if (Player.Cell != cell && !token.IsCancellationRequested)
                     {
-                        if (Environment.TickCount - _lastHuntTick < Options.HuntDelay)
-                            Thread.Sleep(Options.HuntDelay - Environment.TickCount + _lastHuntTick);
+                        long elapsed = Environment.TickCount64 - _lastHuntTick;
+                        if (elapsed < Options.HuntDelay)
+                            await Task.Delay((int)(Options.HuntDelay - elapsed), token).ConfigureAwait(false);
                         Map.Jump(cell, "Left");
-                        _lastHuntTick = Environment.TickCount;
+                        _lastHuntTick = Environment.TickCount64;
                     }
 
                     if (Monsters.Exists(_targetMapID) && !token.IsCancellationRequested)
@@ -380,12 +392,12 @@ public partial class ScriptAuto : ObservableObject, IScriptAuto
                         while (targetMonster?.HP > 0 && !token.IsCancellationRequested)
                         {
                             Combat.Attack(_targetMapID);
-                            Thread.Sleep(Options.ActionDelay);
+                            await Task.Delay(Options.ActionDelay, token).ConfigureAwait(false);
                             targetMonster = Monsters.MapMonsters.FirstOrDefault(m => m.MapID == _targetMapID);
                         }
                     }
 
-                    Thread.Sleep(200);
+                    await Task.Delay(200, token).ConfigureAwait(false);
                 }
             }
         }
@@ -397,7 +409,7 @@ public partial class ScriptAuto : ObservableObject, IScriptAuto
 
                 if (cells.Count == 0)
                 {
-                    Thread.Sleep(200);
+                    await Task.Delay(200, token).ConfigureAwait(false);
                     continue;
                 }
 
@@ -408,10 +420,11 @@ public partial class ScriptAuto : ObservableObject, IScriptAuto
 
                     if (Player.Cell != cell && !token.IsCancellationRequested)
                     {
-                        if (Environment.TickCount - _lastHuntTick < Options.HuntDelay)
-                            Thread.Sleep(Options.HuntDelay - Environment.TickCount + _lastHuntTick);
+                        long elapsed = Environment.TickCount64 - _lastHuntTick;
+                        if (elapsed < Options.HuntDelay)
+                            await Task.Delay((int)(Options.HuntDelay - elapsed), token).ConfigureAwait(false);
                         Map.Jump(cell, "Left");
-                        _lastHuntTick = Environment.TickCount;
+                        _lastHuntTick = Environment.TickCount64;
                     }
 
                     if (Monsters.Exists(_target) && !token.IsCancellationRequested)
@@ -420,29 +433,36 @@ public partial class ScriptAuto : ObservableObject, IScriptAuto
                         while (targetMonster?.HP > 0 && !token.IsCancellationRequested)
                         {
                             Combat.Attack(_target);
-                            Thread.Sleep(Options.ActionDelay);
+                            await Task.Delay(Options.ActionDelay, token).ConfigureAwait(false);
                             targetMonster = Monsters.CurrentMonsters.FirstOrDefault(m => m.Name == _target);
                         }
                     }
 
-                    Thread.Sleep(200);
+                    await Task.Delay(200, token).ConfigureAwait(false);
                 }
             }
         }
+        else
         {
             string[] names = _target.Split('|');
-            List<string> cells = names.SelectMany(n => Monsters.GetLivingMonsterDataLeafCells(n)).Distinct().ToList();
-
             while (!token.IsCancellationRequested)
             {
-                for (int i = cells.Count - 1; i >= 0; i--)
+                List<string> cells = names.SelectMany(n => Monsters.GetLivingMonsterDataLeafCells(n)).Distinct().ToList();
+                if (cells.Count == 0)
                 {
-                    if (Player.Cell != cells[i] && !token.IsCancellationRequested)
+                    await Task.Delay(200, token).ConfigureAwait(false);
+                    continue;
+                }
+
+                for (int i = cells.Count - 1; i >= 0 && !token.IsCancellationRequested; i--)
+                {
+                    if (Player.Cell != cells[i])
                     {
-                        if (Environment.TickCount - _lastHuntTick < Options.HuntDelay)
-                            Thread.Sleep(Options.HuntDelay - Environment.TickCount + _lastHuntTick);
+                        long elapsed = Environment.TickCount64 - _lastHuntTick;
+                        if (elapsed < Options.HuntDelay)
+                            await Task.Delay((int)(Options.HuntDelay - elapsed), token).ConfigureAwait(false);
                         Map.Jump(cells[i], "Left");
-                        _lastHuntTick = Environment.TickCount;
+                        _lastHuntTick = Environment.TickCount64;
                     }
 
                     foreach (string mon in names)
@@ -450,19 +470,15 @@ public partial class ScriptAuto : ObservableObject, IScriptAuto
                         if (token.IsCancellationRequested)
                             break;
 
-                        if (Monsters.Exists(mon) && !token.IsCancellationRequested)
+                        if (Monsters.Exists(mon))
                         {
                             if (!Combat.Attack(mon))
-                            {
-                                cells.RemoveAt(i);
                                 continue;
-                            }
-                            Thread.Sleep(Options.ActionDelay);
+
+                            await Task.Delay(Options.ActionDelay, token).ConfigureAwait(false);
                             Kill.Monster(mon, token);
                             break;
                         }
-
-                        cells.RemoveAt(i);
                     }
                 }
             }

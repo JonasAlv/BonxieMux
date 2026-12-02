@@ -1,4 +1,5 @@
-﻿using Skua.Core.Interfaces;
+﻿using System.Diagnostics;
+using Skua.Core.Interfaces;
 using Skua.Core.Models.Players;
 
 namespace Skua.Core.Skills;
@@ -6,6 +7,7 @@ namespace Skua.Core.Skills;
 public class AdvancedSkillCommand
 {
     private readonly IFlashUtil? _flash;
+    private readonly object _indexLock = new();
 
     public AdvancedSkillCommand()
     { }
@@ -27,18 +29,30 @@ public class AdvancedSkillCommand
 
     public (int, int) GetNextSkill()
     {
-        if (Skills.Count == 0)
-            return (-1, -1);
+        lock (_indexLock)
+        {
+            if (Skills.Count == 0)
+                return (-1, -1);
 
-        int skill = Skills[_index];
-        int index = _index;
-        ++_index;
-        if (_index >= Skills.Count)
-            _index = 0;
-        return (index, skill);
+            if (!Skills.TryGetValue(_index, out int skill))
+            {
+                _index = 0;
+                if (!Skills.TryGetValue(0, out skill))
+                    return (-1, -1);
+            }
+
+            int index = _index;
+            ++_index;
+            if (_index >= Skills.Count)
+                _index = 0;
+            return (index, skill);
+        }
     }
 
     public bool? ShouldUse(IScriptPlayer player, IScriptSelfAuras self, IScriptTargetAuras target, int skillIndex, bool canUse)
+        => ShouldUse(player, self, target, skillIndex, canUse, CancellationToken.None);
+
+    public bool? ShouldUse(IScriptPlayer player, IScriptSelfAuras self, IScriptTargetAuras target, int skillIndex, bool canUse, CancellationToken token)
     {
         if (skillIndex < 0 || skillIndex >= UseRules.Count)
             return true;
@@ -48,7 +62,7 @@ public class AdvancedSkillCommand
         if (!canUse && UseRules[skillIndex].Any(r => r.ShouldSkip))
             return null;
 
-        if (UseRules[skillIndex].First().Rule == SkillRule.None)
+        if (UseRules[skillIndex].Length == 0 || UseRules[skillIndex][0].Rule == SkillRule.None)
             return true;
 
         bool matchAny = skillIndex < MatchAny.Count && MatchAny[skillIndex];
@@ -56,12 +70,18 @@ public class AdvancedSkillCommand
         bool anyCondition = false, anyHeld = false, skipIfNone = false;
         foreach (UseRule useRule in UseRules[skillIndex])
         {
-            if (!player.Alive)
+            if (!player.Alive || token.IsCancellationRequested)
                 return false;
 
             if (useRule.Rule == SkillRule.Wait)
             {
-                Task.Delay((int)useRule.Value).Wait();
+                if (useRule.Value > 0)
+                {
+                    if (token.CanBeCanceled)
+                        token.WaitHandle.WaitOne((int)useRule.Value);
+                    else
+                        Thread.Sleep((int)useRule.Value);
+                }
                 continue;
             }
 
@@ -104,17 +124,10 @@ public class AdvancedSkillCommand
                 return ManaUseRule(player, useRule.Greater, (int)useRule.Value, useRule.IsPercentage);
 
             case SkillRule.Aura:
-                List<AuraCheck> singleCheck = new()
-                {
-                    new()
-                    {
-                        AuraName = useRule.AuraName,
-                        AuraTarget = useRule.AuraTarget,
-                        Greater = useRule.Greater,
-                        StackCount = useRule.Value
-                    }
-                };
-                return AuraUseRule(player, self, target, singleCheck);
+            {
+                float stacks = GetAuraStacks(player, self, target, useRule.AuraTarget, useRule.AuraName);
+                return useRule.Greater ? stacks >= useRule.Value : stacks <= useRule.Value;
+            }
 
             case SkillRule.MultiAura:
                 return MultiAuraUseRule(player, self, target, useRule.MultiAuraChecks, useRule.MultiAuraOperator);
@@ -196,8 +209,9 @@ public class AdvancedSkillCommand
                 }
             }
         }
-        catch
+        catch (Exception ex)
         {
+            Trace.WriteLine($"PartyHealthUseRule: {ex.Message}");
         }
 
         return false;
@@ -260,7 +274,10 @@ public class AdvancedSkillCommand
 
     public void Reset()
     {
-        _index = 0;
+        lock (_indexLock)
+        {
+            _index = 0;
+        }
     }
 }
 

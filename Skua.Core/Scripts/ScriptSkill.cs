@@ -8,7 +8,7 @@ using Skua.Core.Skills;
 
 namespace Skua.Core.Scripts;
 
-public partial class ScriptSkill : IScriptSkill
+public partial class ScriptSkill : IScriptSkill, IDisposable
 {
     private const string genericSkills = "0 | 1 | 2 | 3 | 4";
     private readonly Lazy<IFlashUtil> _lazyFlash;
@@ -56,9 +56,13 @@ public partial class ScriptSkill : IScriptSkill
         messenger.Register<ScriptSkill, CounterAttackMessage, int>(this, (int)MessageChannels.GameEvents, CounterAttack);
     }
 
-    private ISkillProvider? _provider;
+    private readonly object _lifecycleLock = new();
+    private volatile ISkillProvider? _provider;
     private Thread? _skillThread;
     private CancellationTokenSource? _skillsCTS;
+    private volatile bool _timerRunning;
+    private volatile bool _isPaused;
+    private bool _disposed;
 
     [MethodCallBinding("canUseSkill")]
     private bool _canUseSkill(int index)
@@ -86,8 +90,8 @@ public partial class ScriptSkill : IScriptSkill
 
     public ISkillProvider? OverrideProvider { get; set; } = null;
     public ISkillProvider BaseProvider { get; private set; }
-    public bool TimerRunning { get; private set; } = false;
-    public bool IsPaused { get; private set; } = false;
+    public bool TimerRunning => _timerRunning;
+    public bool IsPaused => _isPaused;
     public int SkillInterval { get; set; } = 100;
     
     private int _skillTimeoutMs = -1;
@@ -123,62 +127,101 @@ public partial class ScriptSkill : IScriptSkill
 
     public void Start()
     {
-        if (BaseProvider is null)
+        lock (_lifecycleLock)
         {
-            BaseProvider = CreateAdvancedSkillProvider();
-            BaseProvider.Load(genericSkills);
-            _provider = BaseProvider;
+            if (_disposed || _timerRunning)
+                return;
+
+            if (BaseProvider is null)
+            {
+                BaseProvider = CreateAdvancedSkillProvider();
+                BaseProvider.Load(genericSkills);
+                _provider = BaseProvider;
+            }
+            _provider = OverrideProvider ?? BaseProvider;
+
+            CancellationTokenSource cts = new();
+            _skillsCTS = cts;
+            _timerRunning = true;
+
+            _skillThread = new(() =>
+            {
+                try
+                {
+                    _Timer(cts.Token);
+                }
+                catch (OperationCanceledException)
+                {
+                }
+                catch (Exception ex)
+                {
+                    Trace.WriteLine($"Skill thread error: {ex}");
+                }
+                finally
+                {
+                    lock (_lifecycleLock)
+                    {
+                        if (ReferenceEquals(_skillsCTS, cts))
+                        {
+                            _skillsCTS = null;
+                            _timerRunning = false;
+                        }
+                    }
+                    cts.Dispose();
+                }
+            })
+            {
+                Name = "Skill Timer",
+                IsBackground = true
+            };
+            _skillThread.Start();
         }
-        _provider = OverrideProvider ?? BaseProvider;
-
-        if (TimerRunning)
-            return;
-
-        _skillThread = new(async () =>
-        {
-            _skillsCTS = new();
-            try
-            {
-                await _Timer(_skillsCTS.Token);
-            }
-            catch { }
-            finally
-            {
-                _skillsCTS?.Dispose();
-                _skillsCTS = null;
-                TimerRunning = false;
-            }
-        })
-        {
-            Name = "Skill Timer"
-        };
-        _skillThread.Start();
-        TimerRunning = true;
     }
 
     public void Stop()
     {
+        CancellationTokenSource? cts;
+        lock (_lifecycleLock)
+        {
+            cts = _skillsCTS;
+        }
+
         _provider?.Stop();
-        _skillsCTS?.Cancel();
-        Wait.ForTrue(() => !TimerRunning, 2);
+        if (cts is not null)
+        {
+            try
+            {
+                cts.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
+            }
+        }
+        Wait.ForTrue(() => !_timerRunning, 2);
     }
 
     public void Pause()
     {
-        if (!TimerRunning || IsPaused)
-            return;
+        lock (_lifecycleLock)
+        {
+            if (!_timerRunning || _isPaused)
+                return;
 
-        IsPaused = true;
-        _pauseEvent.Reset();
+            _isPaused = true;
+            _pauseEvent.Reset();
+        }
     }
 
     public void Resume()
     {
-        if (!TimerRunning || !IsPaused)
-            return;
+        lock (_lifecycleLock)
+        {
+            if (!_timerRunning || !_isPaused)
+                return;
 
-        IsPaused = false;
-        _pauseEvent.Set();
+            _isPaused = false;
+            _pauseEvent.Set();
+        }
     }
 
     public void SetProvider(ISkillProvider provider)
@@ -196,8 +239,9 @@ public partial class ScriptSkill : IScriptSkill
         if (className == "generic")
         {
             ResetComboOnTargetChange = false;
-            OverrideProvider = CreateAdvancedSkillProvider();
-            OverrideProvider.Load(genericSkills);
+            var provider = CreateAdvancedSkillProvider();
+            provider.Load(genericSkills);
+            _provider = OverrideProvider = provider;
             SkillUseMode = SkillUseMode.UseIfAvailable;
             return;
         }
@@ -218,8 +262,9 @@ public partial class ScriptSkill : IScriptSkill
         if (skills.Count == 0)
         {
             ResetComboOnTargetChange = false;
-            OverrideProvider = CreateAdvancedSkillProvider();
-            OverrideProvider.Load(genericSkills);
+            var provider = CreateAdvancedSkillProvider();
+            provider.Load(genericSkills);
+            _provider = OverrideProvider = provider;
             SkillUseMode = SkillUseMode.UseIfAvailable;
             return;
         }
@@ -228,8 +273,9 @@ public partial class ScriptSkill : IScriptSkill
 
         ResetComboOnTargetChange = skill.ResetComboOnTargetChange;
 
-        OverrideProvider = CreateAdvancedSkillProvider();
-        OverrideProvider.Load(skill.Skills);
+        var selectedProvider = CreateAdvancedSkillProvider();
+        selectedProvider.Load(skill.Skills);
+        _provider = OverrideProvider = selectedProvider;
         SkillTimeoutMs = skill.SkillTimeoutMs;
         SkillUseMode = skill.SkillUseMode;
     }
@@ -237,10 +283,11 @@ public partial class ScriptSkill : IScriptSkill
     public void LoadAdvanced(string skills, int skillTimeout = -1, SkillUseMode skillMode = SkillUseMode.UseIfAvailable)
     {
         ResetComboOnTargetChange = false;
-        OverrideProvider = CreateAdvancedSkillProvider();
+        var provider = CreateAdvancedSkillProvider();
         SkillTimeout = skillTimeout;
         SkillUseMode = skillMode;
-        OverrideProvider.Load(skills);
+        provider.Load(skills);
+        _provider = OverrideProvider = provider;
     }
 
     public void LoadAdvanced(string className, string mode, bool autoEquip = true)
@@ -262,16 +309,18 @@ public partial class ScriptSkill : IScriptSkill
 
                 ResetComboOnTargetChange = skill.ResetComboOnTargetChange;
 
-                OverrideProvider = CreateAdvancedSkillProvider();
-                OverrideProvider.Load(skill.Skills);
+                var provider = CreateAdvancedSkillProvider();
+                provider.Load(skill.Skills);
+                _provider = OverrideProvider = provider;
                 SkillTimeoutMs = skill.SkillTimeoutMs;
                 SkillUseMode = skill.SkillUseMode;
             }
             else
             {
                 ResetComboOnTargetChange = false;
-                OverrideProvider = CreateAdvancedSkillProvider();
-                OverrideProvider.Load(genericSkills);
+                var provider = CreateAdvancedSkillProvider();
+                provider.Load(genericSkills);
+                _provider = OverrideProvider = provider;
                 SkillUseMode = SkillUseMode.UseIfAvailable;
             }
         }
@@ -280,15 +329,18 @@ public partial class ScriptSkill : IScriptSkill
     private int _lastRank = -1;
     private SkillInfo[] _playerSkills = null!;
 
-    private async Task _Timer(CancellationToken token)
+    private void _Timer(CancellationToken token)
     {
         SkillInfo[]? playerSkills = Player.Skills;
         if (playerSkills is not null && playerSkills.Length > 0)
             _playerSkills = playerSkills;
 
+        WaitHandle[] pauseOrCancel = new WaitHandle[] { _pauseEvent, token.WaitHandle };
         while (!token.IsCancellationRequested)
         {
-            _pauseEvent.WaitOne();
+            if (WaitHandle.WaitAny(pauseOrCancel) != 0 || token.IsCancellationRequested)
+                break;
+
             int delay = SkillInterval;
             try
             {
@@ -330,8 +382,8 @@ public partial class ScriptSkill : IScriptSkill
                 Trace.WriteLine($"Skill timer: {e.GetType().Name}: {e.Message}");
             }
 
-            if (!token.IsCancellationRequested)
-                await Task.Delay(delay, token);
+            if (!token.IsCancellationRequested && delay > 0)
+                token.WaitHandle.WaitOne(delay);
         }
     }
 
@@ -354,7 +406,8 @@ public partial class ScriptSkill : IScriptSkill
             if (_playerSkills is not null)
             {
                 int k = 0;
-                using FlashArray<object> skills = (FlashArray<object>)Flash.CreateFlashObject<object>("world.actions.active").ToArray();
+                using IFlashObject<object> activeSkills = Flash.CreateFlashObject<object>("world.actions.active");
+                using FlashArray<object> skills = (FlashArray<object>)activeSkills.ToArray();
                 foreach (FlashObject<object> skill in skills)
                 {
                     if (k >= _playerSkills.Length)
@@ -400,7 +453,7 @@ public partial class ScriptSkill : IScriptSkill
             switch (_provider?.ShouldUseSkill(index, canUse))
             {
                 case true:
-                    if (_playerSkills is not null && skillS < _playerSkills.Length && !_playerSkills[skillS].IsOk)
+                    if (_playerSkills is not null && skillS >= 0 && skillS < _playerSkills.Length && _playerSkills[skillS] is { IsOk: false })
                     {
                         break;
                     }
@@ -532,6 +585,21 @@ public partial class ScriptSkill : IScriptSkill
         {
             ResetOnTarget = ResetComboOnTargetChange
         };
+    }
+
+    public void Dispose()
+    {
+        lock (_lifecycleLock)
+        {
+            if (_disposed)
+                return;
+            _disposed = true;
+        }
+
+        StrongReferenceMessenger.Default.UnregisterAll(this);
+        Stop();
+        _pauseEvent.Dispose();
+        GC.SuppressFinalize(this);
     }
 
 }

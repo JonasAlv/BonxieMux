@@ -4,13 +4,13 @@ namespace Skua.Core.Scripts;
 
 public class ConcurrentScriptExecutor : IDisposable
 {
-    private readonly int _maxConcurrentScripts;
     private readonly SemaphoreSlim _executionSemaphore;
     private readonly ConcurrentDictionary<string, ScriptExecutionContext> _activeScripts = new();
+    private volatile bool _disposed;
 
     public ConcurrentScriptExecutor(int maxConcurrentScripts = 1)
     {
-        _maxConcurrentScripts = maxConcurrentScripts;
+        ArgumentOutOfRangeException.ThrowIfLessThan(maxConcurrentScripts, 1);
         _executionSemaphore = new(maxConcurrentScripts, maxConcurrentScripts);
     }
 
@@ -18,10 +18,16 @@ public class ConcurrentScriptExecutor : IDisposable
         string scriptId,
         Func<CancellationToken, Task> scriptAction)
     {
-        await _executionSemaphore.WaitAsync();
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        await _executionSemaphore.WaitAsync().ConfigureAwait(false);
 
         ScriptExecutionContext context = new(scriptId);
-        _activeScripts.TryAdd(scriptId, context);
+        if (!_activeScripts.TryAdd(scriptId, context))
+        {
+            context.Dispose();
+            _executionSemaphore.Release();
+            throw new InvalidOperationException($"Script '{scriptId}' is already running.");
+        }
 
         _ = ExecuteScriptInternalAsync(scriptId, scriptAction, context);
 
@@ -35,7 +41,8 @@ public class ConcurrentScriptExecutor : IDisposable
     {
         try
         {
-            await scriptAction(context.CancellationToken);
+            context.MarkRunning();
+            await scriptAction(context.CancellationToken).ConfigureAwait(false);
             context.MarkCompleted();
         }
         catch (OperationCanceledException)
@@ -49,7 +56,17 @@ public class ConcurrentScriptExecutor : IDisposable
         finally
         {
             _activeScripts.TryRemove(scriptId, out _);
-            _executionSemaphore.Release();
+            context.Dispose();
+            if (!_disposed)
+            {
+                try
+                {
+                    _executionSemaphore.Release();
+                }
+                catch (ObjectDisposedException)
+                {
+                }
+            }
         }
     }
 
@@ -58,7 +75,13 @@ public class ConcurrentScriptExecutor : IDisposable
         if (_activeScripts.TryGetValue(scriptId, out ScriptExecutionContext? context))
         {
             context.Cancel();
-            await context.WaitForCompletionAsync();
+            try
+            {
+                await context.WaitForCompletionAsync().ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+            }
         }
     }
 
@@ -74,24 +97,31 @@ public class ConcurrentScriptExecutor : IDisposable
 
     public void Dispose()
     {
+        if (_disposed)
+            return;
+        _disposed = true;
+
         foreach (KeyValuePair<string, ScriptExecutionContext> kvp in _activeScripts)
         {
             kvp.Value.Cancel();
         }
-        _executionSemaphore?.Dispose();
+        _executionSemaphore.Dispose();
     }
 }
 
-public class ScriptExecutionContext
+public class ScriptExecutionContext : IDisposable
 {
     private readonly CancellationTokenSource _cts = new();
-    private readonly TaskCompletionSource _completionSource = new();
-    private DateTime _startTime;
+    private readonly TaskCompletionSource _completionSource = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly DateTime _startTime;
+    private volatile ExecutionState _state = ExecutionState.Pending;
+    private volatile Exception? _error;
+    private volatile bool _disposed;
 
     public string ScriptId { get; }
     public CancellationToken CancellationToken => _cts.Token;
-    public ExecutionState State { get; private set; } = ExecutionState.Pending;
-    public Exception? Error { get; private set; }
+    public ExecutionState State => _state;
+    public Exception? Error => _error;
     public TimeSpan Elapsed => DateTime.UtcNow - _startTime;
 
     public ScriptExecutionContext(string scriptId)
@@ -102,31 +132,52 @@ public class ScriptExecutionContext
 
     public void Cancel()
     {
-        _cts.Cancel();
+        if (_disposed)
+            return;
+        try
+        {
+            _cts.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+    }
+
+    internal void MarkRunning()
+    {
+        _state = ExecutionState.Running;
     }
 
     public void MarkCompleted()
     {
-        State = ExecutionState.Completed;
+        _state = ExecutionState.Completed;
         _completionSource.TrySetResult();
     }
 
     public void MarkCancelled()
     {
-        State = ExecutionState.Cancelled;
+        _state = ExecutionState.Cancelled;
         _completionSource.TrySetCanceled();
     }
 
     public void MarkFailed(Exception ex)
     {
-        State = ExecutionState.Failed;
-        Error = ex;
+        _error = ex;
+        _state = ExecutionState.Failed;
         _completionSource.TrySetException(ex);
     }
 
     public async Task WaitForCompletionAsync()
     {
-        await _completionSource.Task;
+        await _completionSource.Task.ConfigureAwait(false);
+    }
+
+    public void Dispose()
+    {
+        if (_disposed)
+            return;
+        _disposed = true;
+        _cts.Dispose();
     }
 }
 

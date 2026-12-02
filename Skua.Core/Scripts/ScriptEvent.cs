@@ -117,17 +117,32 @@ public class ScriptEvent : IScriptEvent, IDisposable
         ItemDropped = null;
         ScriptStopping = null;
         RunToArea = null;
+        Logout = null;
+        PacketReceived = null;
+        ItemBought = null;
+        ItemSold = null;
+        ItemAddedToBank = null;
     }
+
+    private volatile bool _gameEventsRegistered;
 
     private void ScriptStopped(ScriptEvent recipient, ScriptStoppedMessage message)
     {
-        recipient.UnregisterGameEvents();
+        if (recipient._gameEventsRegistered)
+        {
+            recipient._gameEventsRegistered = false;
+            recipient.UnregisterGameEvents();
+        }
         recipient.ClearHandlers();
     }
 
     private void ScriptStarted(ScriptEvent recipient, ScriptStartedMessage message)
     {
-        recipient.RegisterGameEvents();
+        if (!recipient._gameEventsRegistered)
+        {
+            recipient._gameEventsRegistered = true;
+            recipient.RegisterGameEvents();
+        }
     }
 
     public void OnLogout(ScriptEvent recipient, LogoutMessage message)
@@ -255,21 +270,9 @@ public class ScriptEvent : IScriptEvent, IDisposable
 
                 // Clear all event handlers
                 ClearHandlers();
-
-                // Clear additional handlers that weren't in ClearHandlers
-                Logout = null;
-                PacketReceived = null;
-                ItemBought = null;
-                ItemSold = null;
-                ItemAddedToBank = null;
             }
 
             _disposed = true;
         }
-    }
-
-    ~ScriptEvent()
-    {
-        Dispose(false);
     }
 }

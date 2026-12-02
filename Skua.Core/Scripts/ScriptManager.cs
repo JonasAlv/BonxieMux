@@ -94,6 +94,7 @@ public partial class ScriptManager : ObservableObject, IScriptManager, IDisposab
     public Task<bool> SetPausedAsync(bool paused)
     {
         bool changed;
+        bool shouldPauseSkills = false;
         lock (_pauseLock)
         {
             if (_pauseStopping)
@@ -111,10 +112,13 @@ public partial class ScriptManager : ObservableObject, IScriptManager, IDisposab
             }
 
             changed = !_scriptPaused;
-            Skills.Pause();
             ScriptPauseEvent.Reset();
             _scriptPaused = true;
+            shouldPauseSkills = changed;
         }
+
+        if (shouldPauseSkills)
+            Skills.Pause();
 
         if (changed)
             OnPropertyChanged(nameof(ScriptPaused));
@@ -132,10 +136,10 @@ public partial class ScriptManager : ObservableObject, IScriptManager, IDisposab
                 if (_pauseStopping || _pauseRequested)
                     return false;
 
-                Skills.Resume();
                 ScriptPauseEvent.Set();
                 _scriptPaused = false;
             }
+            Skills.Resume();
             OnPropertyChanged(nameof(ScriptPaused));
             return true;
         }
@@ -174,9 +178,9 @@ public partial class ScriptManager : ObservableObject, IScriptManager, IDisposab
             _pauseStopping = stopping;
             _pauseRequested = false;
             _scriptPaused = false;
-            Skills.Resume();
             ScriptPauseEvent.Set();
         }
+        Skills.Resume();
         OnPropertyChanged(nameof(ScriptPaused));
     }
 
@@ -201,12 +205,31 @@ public partial class ScriptManager : ObservableObject, IScriptManager, IDisposab
     public string? OverrideStorage { get; set; }
     public bool SilentConfig { get; set; }
 
-    public CancellationTokenSource? ScriptCts { get; private set; }
+    private CancellationTokenSource? _scriptCts;
+    public CancellationTokenSource? ScriptCts => Volatile.Read(ref _scriptCts);
 
-    public bool ShouldExit => ScriptCts?.IsCancellationRequested ?? false;
+    public bool ShouldExit
+    {
+        get
+        {
+            CancellationTokenSource? cts = Volatile.Read(ref _scriptCts);
+            if (cts is null)
+                return false;
+            try
+            {
+                return cts.IsCancellationRequested;
+            }
+            catch (ObjectDisposedException)
+            {
+                return true;
+            }
+        }
+    }
 
     public async Task<Exception?> StartScript()
     {
+        CancellationTokenSource runCts;
+        string scriptCorrelationId;
         lock (_threadLock)
         {
             if (ScriptRunning)
@@ -215,16 +238,20 @@ public partial class ScriptManager : ObservableObject, IScriptManager, IDisposab
                 return new Exception("Script already running.");
             }
             ScriptRunning = true;
-            _scriptRunId = Guid.NewGuid().ToString("N");
+            scriptCorrelationId = Guid.NewGuid().ToString("N");
+            _scriptRunId = scriptCorrelationId;
+            runCts = new CancellationTokenSource();
+            Volatile.Write(ref _scriptCts, runCts);
         }
 
-        string scriptCorrelationId;
-        lock (_threadLock)
+        lock (_stateLock)
         {
-            scriptCorrelationId = _scriptRunId!;
+            _runScriptStoppingBool = false;
+            _stoppedByScript = false;
         }
 
         bool startAnnounced = false;
+        bool threadStarted = false;
 
         // Read before the first await: callers (scheduler, Army Queue) set and clear OverrideStorage around their
         // own work, so it may belong to another task by the time this start builds its options.
@@ -235,11 +262,13 @@ public partial class ScriptManager : ObservableObject, IScriptManager, IDisposab
         try
         {
             await StopAutoForScriptAsync();
+            runCts.Token.ThrowIfCancellationRequested();
 
             UnloadPreviousScript();
 
             string scriptContent = File.ReadAllText(LoadedScript);
-            object? script = await Task.Run(() => Compile(scriptContent));
+            object? script = await Task.Run(() => Compile(scriptContent), runCts.Token);
+            runCts.Token.ThrowIfCancellationRequested();
 
             // Use this start's own container throughout: Config is shared and another configuration task (e.g. the
             // Army Queue) can replace it while this start awaits.
@@ -261,7 +290,7 @@ public partial class ScriptManager : ObservableObject, IScriptManager, IDisposab
             if (needsConfig || hasResets)
             {
                 if (!SilentConfig)
-                    await Task.Run(() => config!.Configure());
+                    await Task.Run(() => config!.Configure(), runCts.Token);
                 else if (hasResets)
                 {
                     foreach (string notice in config!.ResetNotices)
@@ -277,16 +306,13 @@ public partial class ScriptManager : ObservableObject, IScriptManager, IDisposab
                 }
             }
 
+            runCts.Token.ThrowIfCancellationRequested();
+
             // The running script reads Bot.Config through RunningConfig, which only this run sets, so a later
             // change to Config by another configuration task doesn't reach it. Cleared when the run ends.
             RunningConfig = config;
 
             Handlers.Clear();
-
-            lock (_stateLock)
-            {
-                _runScriptStoppingBool = false;
-            }
 
             // ScriptRunning is already true while compiling and configuring, so a pause (hotkey or button) can land
             // before this run has a thread, or in a failed start or the last run's teardown. Start unpaused.
@@ -295,7 +321,6 @@ public partial class ScriptManager : ObservableObject, IScriptManager, IDisposab
             Thread scriptThread = new(() =>
             {
                 Exception? exception = null;
-                ScriptCts = new();
 
 
                 try
@@ -365,24 +390,32 @@ public partial class ScriptManager : ObservableObject, IScriptManager, IDisposab
                     }
 
                     script = null;
-                    StopAutoForScriptAsync().GetAwaiter().GetResult();
+                    try
+                    {
+                        StopAutoForScriptAsync().Wait(TimeSpan.FromSeconds(3));
+                    }
+                    catch (Exception ex)
+                    {
+                        _logger.ScriptLog($"StopAutoForScriptAsync timeout/error: {ex.Message}");
+                    }
                     Skills.Stop();
                     Drops.Stop();
 
                     AuraMonitor.StopMonitoring();
                     UnloadPreviousScript();
-                    ScriptCts?.Dispose();
-                    ScriptCts = null;
+                    lock (_threadLock)
+                    {
+                        if (ReferenceEquals(_scriptCts, runCts))
+                            Volatile.Write(ref _scriptCts, null);
+                        ScriptRunning = false;
+                        if (string.Equals(_scriptRunId, scriptCorrelationId, StringComparison.Ordinal))
+                            _scriptRunId = null;
+                    }
+                    runCts.Dispose();
                     ResetPauseState(stopping: true);
                     _diagnostics.RecordEvent("Script", "Stopped", correlationId: scriptCorrelationId);
                     StrongReferenceMessenger.Default.Send<ScriptStoppedMessage, int>((int)MessageChannels.ScriptStatus);
                     RunningConfig = null;
-                    ScriptRunning = false;
-                    lock (_threadLock)
-                    {
-                        if (string.Equals(_scriptRunId, scriptCorrelationId, StringComparison.Ordinal))
-                            _scriptRunId = null;
-                    }
                 }
             })
             {
@@ -399,7 +432,9 @@ public partial class ScriptManager : ObservableObject, IScriptManager, IDisposab
 
             lock (_threadLock)
             {
+                runCts.Token.ThrowIfCancellationRequested();
                 _currentScriptThread = scriptThread;
+                threadStarted = true;
                 scriptThread.Start();
             }
 
@@ -409,13 +444,19 @@ public partial class ScriptManager : ObservableObject, IScriptManager, IDisposab
         {
             _diagnostics.RecordEvent("Script", "StartFailed", correlationId: scriptCorrelationId);
             ResetPauseState(stopping: true);
-            lock (_threadLock)
+            if (!threadStarted)
             {
-                ScriptRunning = false;
-                _scriptRunId = null;
+                lock (_threadLock)
+                {
+                    if (ReferenceEquals(_scriptCts, runCts))
+                        Volatile.Write(ref _scriptCts, null);
+                    ScriptRunning = false;
+                    _scriptRunId = null;
+                }
+                runCts.Dispose();
             }
             // Started was sent but the thread never ran: close the run for its listeners.
-            if (startAnnounced)
+            if (startAnnounced && !threadStarted)
                 StrongReferenceMessenger.Default.Send<ScriptStoppedMessage, int>((int)MessageChannels.ScriptStatus);
             return e;
         }
@@ -424,12 +465,21 @@ public partial class ScriptManager : ObservableObject, IScriptManager, IDisposab
     public async Task RestartScriptAsync()
     {
         Trace.WriteLine("Restarting script");
-        await StopScript(false);
-        await Task.Run(async () =>
+        if (Thread.CurrentThread.Name == "Script Thread")
         {
-            await Task.Delay(5000);
-            await StartScript();
-        });
+            _ = Task.Run(async () =>
+            {
+                await Wait.ForTrueAsync(() => !ScriptRunning, 50).ConfigureAwait(false);
+                await Task.Delay(5000).ConfigureAwait(false);
+                await StartScript().ConfigureAwait(false);
+            });
+            await StopScript(false).ConfigureAwait(false);
+            return;
+        }
+
+        await StopScript(false).ConfigureAwait(false);
+        await Task.Delay(5000).ConfigureAwait(false);
+        await StartScript().ConfigureAwait(false);
     }
 
     public async ValueTask StopScript(bool runScriptStoppingEvent = true)
@@ -437,9 +487,11 @@ public partial class ScriptManager : ObservableObject, IScriptManager, IDisposab
         Task autoStop = StopAutoForScriptAsync();
 
         string? scriptCorrelationId;
+        CancellationTokenSource? cts;
         lock (_threadLock)
         {
             scriptCorrelationId = _scriptRunId;
+            cts = _scriptCts;
         }
 
         _diagnostics.RecordEvent("Script", "StopRequested", correlationId: scriptCorrelationId);
@@ -449,16 +501,25 @@ public partial class ScriptManager : ObservableObject, IScriptManager, IDisposab
             _stoppedByScript = true;
         }
 
-        ScriptCts?.Cancel();
+        if (cts is not null)
+        {
+            try
+            {
+                cts.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
+            }
+        }
 
         if (Thread.CurrentThread.Name == "Script Thread")
         {
-            ScriptCts?.Token.ThrowIfCancellationRequested();
+            cts?.Token.ThrowIfCancellationRequested();
             return;
         }
 
         await autoStop.ConfigureAwait(false);
-        await Wait.ForTrueAsync(() => ScriptCts == null, 30).ConfigureAwait(false);
+        await Wait.ForTrueAsync(() => Volatile.Read(ref _scriptCts) == null, 30).ConfigureAwait(false);
 
         Thread? thread;
         lock (_threadLock)
@@ -757,10 +818,10 @@ public partial class ScriptManager : ObservableObject, IScriptManager, IDisposab
         ReadOnlySpan<char> sourceSpan = source.AsSpan();
 
         int start = 0;
-        int newlinePos;
-        while ((newlinePos = sourceSpan[start..].IndexOf('\n')) >= 0)
+        while (start < sourceSpan.Length)
         {
-            ReadOnlySpan<char> line = sourceSpan[start..(start + newlinePos)].Trim();
+            int newlinePos = sourceSpan[start..].IndexOf('\n');
+            ReadOnlySpan<char> line = (newlinePos >= 0 ? sourceSpan[start..(start + newlinePos)] : sourceSpan[start..]).Trim();
 
             if (line.StartsWith("using"))
                 break;
@@ -789,6 +850,8 @@ public partial class ScriptManager : ObservableObject, IScriptManager, IDisposab
                 }
             }
 
+            if (newlinePos < 0)
+                break;
             start += newlinePos + 1;
         }
 
@@ -813,9 +876,8 @@ public partial class ScriptManager : ObservableObject, IScriptManager, IDisposab
         FieldInfo? optsField = t.GetField("Options");
         FieldInfo? multiOptsField = t.GetField("MultiOptions");
         FieldInfo? dontPreconfField = t.GetField("DontPreconfigure");
-        if (multiOptsField is not null)
+        if (multiOptsField is not null && multiOptsField.GetValue(script) is string[] optFieldNames)
         {
-            string[] optFieldNames = (string[])multiOptsField.GetValue(script)!;
             List<FieldInfo> multiOpts = new(optFieldNames.Length);
             foreach (string optField in optFieldNames)
             {
@@ -825,18 +887,24 @@ public partial class ScriptManager : ObservableObject, IScriptManager, IDisposab
             }
             foreach (FieldInfo opt in multiOpts)
             {
-                List<IOption> parsedOpt = (List<IOption>)opt.GetValue(script)!;
-                parsedOpt.ForEach(o => o.Category = opt.Name.Replace('_', ' '));
-                opts.MultipleOptions.Add(opt.Name, parsedOpt);
+                if (opt.GetValue(script) is List<IOption> parsedOpt)
+                {
+                    parsedOpt.ForEach(o => o.Category = opt.Name.Replace('_', ' '));
+                    opts.MultipleOptions.Add(opt.Name, parsedOpt);
+                }
             }
         }
-        if (optsField is not null)
-            opts.Options.AddRange((List<IOption>)optsField.GetValue(script)!);
-        if (!string.IsNullOrWhiteSpace(overrideStorage)) opts.Storage = overrideStorage; else if (storageField is not null) opts.Storage = (string)storageField.GetValue(script)!;
+        if (optsField is not null && optsField.GetValue(script) is List<IOption> directOpts)
+            opts.Options.AddRange(directOpts);
+        if (!string.IsNullOrWhiteSpace(overrideStorage))
+            opts.Storage = overrideStorage;
+        else if (storageField is not null && storageField.GetValue(script) is string storageName)
+            opts.Storage = storageName;
+        opts.Storage ??= string.Empty;
         lock (_configuredLock)
         {
-            if (dontPreconfField is not null)
-                _configured[opts.Storage] = (bool)dontPreconfField.GetValue(script)!;
+            if (dontPreconfField is not null && dontPreconfField.GetValue(script) is bool dontPreconf)
+                _configured[opts.Storage] = dontPreconf;
             else if (optsField is not null)
                 _configured[opts.Storage] = false;
         }
@@ -961,59 +1029,6 @@ public partial class ScriptManager : ObservableObject, IScriptManager, IDisposab
             _includedFilesLock.ExitReadLock();
         }
 
-        List<string> newlyAddedFiles = new();
-        foreach (KeyValuePair<string, List<string>> kvp in dependencyGraph)
-        {
-            foreach (string dep in kvp.Value)
-            {
-                if (File.Exists(dep) && !allReferencedFiles.Contains(dep))
-                {
-                    allReferencedFiles.Add(dep);
-                    newlyAddedFiles.Add(dep);
-                }
-            }
-        }
-
-        if (newlyAddedFiles.Count > 0)
-        {
-            _includedFilesLock.EnterWriteLock();
-            try
-            {
-                _includedFiles.AddRange(newlyAddedFiles);
-            }
-            finally
-            {
-                _includedFilesLock.ExitWriteLock();
-            }
-
-            foreach (string newFile in newlyAddedFiles)
-            {
-                string includeSource = sourceCache.TryGetValue(newFile, out string? cached) ? cached : File.ReadAllText(newFile);
-                sourceCache[newFile] = includeSource;
-                CheckScriptVersionRequirement(includeSource);
-                List<string> deps = ExtractIncludeDependencies(includeSource, newFile);
-                List<string> normalizedDeps = new();
-                foreach (string dep in deps)
-                {
-                    string? matchingFile;
-                    _includedFilesLock.EnterReadLock();
-                    try
-                    {
-                        matchingFile = _includedFiles.FirstOrDefault(path => path.Equals(dep, StringComparison.Ordinal));
-                        if (matchingFile is null && OperatingSystem.IsWindows())
-                            matchingFile = _includedFiles.FirstOrDefault(path => path.Equals(dep, StringComparison.OrdinalIgnoreCase));
-                    }
-                    finally
-                    {
-                        _includedFilesLock.ExitReadLock();
-                    }
-                    if (matchingFile is not null)
-                        normalizedDeps.Add(matchingFile);
-                }
-                dependencyGraph[newFile] = normalizedDeps;
-            }
-        }
-
         List<string> orderedFiles;
         _includedFilesLock.EnterReadLock();
         try
@@ -1114,18 +1129,14 @@ public partial class ScriptManager : ObservableObject, IScriptManager, IDisposab
             }
 
             if (readyBatch.Count == 0)
-                break;
+            {
+                string remaining = string.Join(", ", orderedFiles.Where(f => !compiledFiles.Contains(f)));
+                throw new InvalidOperationException($"Circular include dependency detected among: {remaining}");
+            }
 
             Parallel.ForEach(readyBatch, new ParallelOptions { MaxDegreeOfParallelism = Environment.ProcessorCount }, file =>
             {
-                try
-                {
-                    CompileIncludeRecursive(file, references, loadContext, compiledPaths, compilationCompleted, lockObj, fileInfoCache);
-                }
-                catch (Exception ex)
-                {
-                    throw;
-                }
+                CompileIncludeRecursive(file, references, loadContext, compiledPaths, compilationCompleted, lockObj, fileInfoCache);
             });
 
             foreach (string file in readyBatch)
@@ -1273,74 +1284,16 @@ public partial class ScriptManager : ObservableObject, IScriptManager, IDisposab
         result.Add(file);
     }
 
-    private List<string> GetCompilationOrder(ConcurrentDictionary<string, List<string>> dependencyGraph, List<string> files)
-    {
-        List<string> result = new();
-        HashSet<string> visited = new();
-        HashSet<string> visiting = new();
-
-        foreach (string file in files)
-        {
-            if (!visited.Contains(file))
-            {
-                VisitFile(file, dependencyGraph, visited, visiting, result, files);
-            }
-        }
-
-        return result;
-    }
-
-    private void VisitFile(string file, ConcurrentDictionary<string, List<string>> dependencyGraph,
-        HashSet<string> visited, HashSet<string> visiting, List<string> result, List<string> allFiles)
-    {
-        if (visiting.Contains(file))
-            return;
-
-        if (visited.Contains(file))
-            return;
-
-        visiting.Add(file);
-
-        if (dependencyGraph.TryGetValue(file, out List<string>? deps))
-        {
-            foreach (string dep in deps)
-            {
-                if (allFiles.Contains(dep) && !visited.Contains(dep))
-                {
-                    VisitFile(dep, dependencyGraph, visited, visiting, result, allFiles);
-                }
-            }
-        }
-
-        visiting.Remove(file);
-        visited.Add(file);
-        result.Add(file);
-    }
-
-    private void GetTransitiveDependencies(string file, ConcurrentDictionary<string, List<string>> dependencyGraph, HashSet<string> allDeps)
-    {
-        if (!dependencyGraph.TryGetValue(file, out List<string>? directDeps))
-            return;
-
-        foreach (string dep in directDeps)
-        {
-            if (allDeps.Add(dep))
-            {
-                GetTransitiveDependencies(dep, dependencyGraph, allDeps);
-            }
-        }
-    }
-
     private List<string> ExtractIncludeDependencies(string source, string ownerFile)
     {
         List<string> dependencies = new();
         ReadOnlySpan<char> sourceSpan = source.AsSpan();
 
         int start = 0;
-        int newlinePos;
-        while ((newlinePos = sourceSpan[start..].IndexOf('\n')) >= 0)
+        while (start < sourceSpan.Length)
         {
-            ReadOnlySpan<char> line = sourceSpan[start..(start + newlinePos)].Trim();
+            int newlinePos = sourceSpan[start..].IndexOf('\n');
+            ReadOnlySpan<char> line = (newlinePos >= 0 ? sourceSpan[start..(start + newlinePos)] : sourceSpan[start..]).Trim();
 
             if (line.StartsWith("using"))
                 break;
@@ -1432,20 +1385,36 @@ public partial class ScriptManager : ObservableObject, IScriptManager, IDisposab
     public void Dispose()
     {
         Thread? thread;
+        CancellationTokenSource? cts;
         lock (_threadLock)
         {
             thread = _currentScriptThread;
+            cts = Volatile.Read(ref _scriptCts);
         }
 
-        if (thread?.IsAlive == true)
+        if (cts is not null)
         {
-            ScriptCts?.Cancel();
-            if (!thread.Join(TimeSpan.FromSeconds(5)))
+            try
             {
-                _logger?.ScriptLog("Script thread did not exit during disposal.");
+                cts.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
             }
         }
-        ScriptCts?.Dispose();
+
+        if (thread?.IsAlive == true && !thread.Join(TimeSpan.FromSeconds(5)))
+        {
+            _logger?.ScriptLog("Script thread did not exit during disposal.");
+        }
+
+        lock (_threadLock)
+        {
+            cts = Interlocked.Exchange(ref _scriptCts, null);
+        }
+        cts?.Dispose();
+        UnloadPreviousScript();
+        ScriptPauseEvent.Dispose();
         _includedFilesLock?.Dispose();
     }
 }

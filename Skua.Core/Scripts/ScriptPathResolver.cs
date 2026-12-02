@@ -139,7 +139,7 @@ public sealed class ScriptPathResolver : IScriptPathResolver
         resolvedFiles = resolvedFiles.Distinct(StringComparer.Ordinal).ToList();
 
         ScriptPathResolution resolution = new(resolvedFiles.FirstOrDefault(), resolvedFiles, errors.Count > 0 ? string.Join("; ", errors) : null);
-        if (resolution.SelectedPath != null)
+        if (resolution.SelectedPath != null && File.Exists(resolution.SelectedPath))
             _resolutionCache[cacheKey] = resolution;
 
         return resolution;
@@ -228,7 +228,12 @@ public sealed class ScriptPathResolver : IScriptPathResolver
                     downloadUrl = info.DownloadUrl;
             }
 
-            string localTarget = Path.Combine(_repositoryRoot, relativePath.Replace('/', Path.DirectorySeparatorChar));
+            string localTarget = Path.GetFullPath(Path.Combine(_repositoryRoot, relativePath.Replace('/', Path.DirectorySeparatorChar)));
+            string repoPrefix = Canonicalize(_repositoryRoot) + Path.DirectorySeparatorChar;
+            StringComparison pathComparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+            if (!localTarget.StartsWith(repoPrefix, pathComparison))
+                return null;
+
             string? existingLocal = ResolveExistingFile(localTarget, out _);
             if (existingLocal is not null)
                 return existingLocal;
@@ -237,16 +242,17 @@ public sealed class ScriptPathResolver : IScriptPathResolver
             if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir))
                 Directory.CreateDirectory(dir);
 
-            using var response = ValidatedHttpExtensions.GetAsync(HttpClients.GitHubRaw, downloadUrl).GetAwaiter().GetResult();
-            byte[] bytes = response.Content.ReadAsByteArrayAsync().GetAwaiter().GetResult();
+            using var response = Task.Run(() => ValidatedHttpExtensions.GetAsync(HttpClients.GitHubRaw, downloadUrl)).GetAwaiter().GetResult();
+            byte[] bytes = Task.Run(() => response.Content.ReadAsByteArrayAsync()).GetAwaiter().GetResult();
             if (bytes.Length > 0)
             {
                 File.WriteAllBytes(localTarget, bytes);
                 return localTarget;
             }
         }
-        catch
+        catch (Exception ex)
         {
+            System.Diagnostics.Trace.WriteLine($"ScriptPathResolver.TryDownloadMissingInclude: {ex.Message}");
         }
 
         return null;
@@ -258,62 +264,77 @@ public sealed class ScriptPathResolver : IScriptPathResolver
         {
             if (_remoteScriptsByPath is not null)
                 return _remoteScriptsByPath;
+        }
 
-            Dictionary<string, ScriptInfo> index = new(StringComparer.OrdinalIgnoreCase);
-            try
+        Dictionary<string, ScriptInfo> index = new(StringComparer.OrdinalIgnoreCase);
+        bool loadedOk = false;
+        try
+        {
+            string cacheFile = ClientFileSources.SkuaScriptsCacheFile;
+            string? json = null;
+
+            if (File.Exists(cacheFile))
             {
-                string cacheFile = ClientFileSources.SkuaScriptsCacheFile;
-                string? json = null;
+                json = File.ReadAllText(cacheFile);
+            }
 
-                if (File.Exists(cacheFile))
-                {
-                    json = File.ReadAllText(cacheFile);
-                }
-
-                if (string.IsNullOrWhiteSpace(json))
-                {
-                    using var response = ValidatedHttpExtensions.GetAsync(
-                        HttpClients.GitHubRaw,
-                        "auqw/Scripts/refs/heads/Skua/scripts.json").GetAwaiter().GetResult();
-                    json = response.Content.ReadAsStringAsync().GetAwaiter().GetResult();
-                    if (!string.IsNullOrWhiteSpace(json))
-                    {
-                        string? dir = Path.GetDirectoryName(cacheFile);
-                        if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir))
-                            Directory.CreateDirectory(dir);
-                        File.WriteAllText(cacheFile, json);
-                    }
-                }
-
+            if (string.IsNullOrWhiteSpace(json))
+            {
+                using var response = Task.Run(() => ValidatedHttpExtensions.GetAsync(
+                    HttpClients.GitHubRaw,
+                    "auqw/Scripts/refs/heads/Skua/scripts.json")).GetAwaiter().GetResult();
+                json = Task.Run(() => response.Content.ReadAsStringAsync()).GetAwaiter().GetResult();
                 if (!string.IsNullOrWhiteSpace(json))
                 {
-                    List<ScriptInfo>? scripts = JsonConvert.DeserializeObject<List<ScriptInfo>>(json);
-                    if (scripts is not null)
-                    {
-                        foreach (ScriptInfo script in scripts)
-                        {
-                            if (!string.IsNullOrWhiteSpace(script.FilePath))
-                            {
-                                string key = script.FilePath.Replace('\\', '/').TrimStart('/');
-                                index[key] = script;
-                            }
-                        }
-                    }
+                    string? dir = Path.GetDirectoryName(cacheFile);
+                    if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir))
+                        Directory.CreateDirectory(dir);
+                    File.WriteAllText(cacheFile, json);
                 }
             }
-            catch
-            {
-            }
 
-            _remoteScriptsByPath = index;
-            return _remoteScriptsByPath;
+            if (!string.IsNullOrWhiteSpace(json))
+            {
+                List<ScriptInfo>? scripts = JsonConvert.DeserializeObject<List<ScriptInfo>>(json);
+                if (scripts is not null)
+                {
+                    foreach (ScriptInfo script in scripts)
+                    {
+                        if (!string.IsNullOrWhiteSpace(script.FilePath))
+                        {
+                            string key = script.FilePath.Replace('\\', '/').TrimStart('/');
+                            index[key] = script;
+                        }
+                    }
+                    loadedOk = true;
+                }
+            }
         }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Trace.WriteLine($"ScriptPathResolver.GetRemoteScriptsIndex: {ex.Message}");
+        }
+
+        if (loadedOk)
+        {
+            lock (_remoteIndexLock)
+            {
+                _remoteScriptsByPath ??= index;
+                return _remoteScriptsByPath;
+            }
+        }
+
+        return index;
     }
 
     private static void AddOwnerRelativeCandidate(List<string> candidates, string? ownerFile, string specifier)
     {
         if (!string.IsNullOrWhiteSpace(ownerFile))
-            candidates.Add(Path.Combine(Path.GetDirectoryName(Canonicalize(ownerFile))!, specifier));
+        {
+            string? dir = Path.GetDirectoryName(Canonicalize(ownerFile));
+            if (!string.IsNullOrEmpty(dir))
+                candidates.Add(Path.Combine(dir, specifier));
+        }
     }
 
     private static string Canonicalize(string path) => Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));

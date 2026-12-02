@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Skua.Core.Models;
 using System.Reflection;
 using System.Runtime.Loader;
@@ -46,8 +47,9 @@ public class ScriptLoadContext : AssemblyLoadContext
                 using FileStream stream = File.OpenRead(knownPath);
                 return LoadFromStream(stream);
             }
-            catch
+            catch (Exception ex)
             {
+                Trace.WriteLine($"ScriptLoadContext.Load({assemblyName.Name}) from {knownPath}: {ex.Message}");
             }
         }
 
@@ -68,8 +70,9 @@ public class ScriptLoadContext : AssemblyLoadContext
                 using FileStream stream = File.OpenRead(latestFile);
                 return LoadFromStream(stream);
             }
-            catch
+            catch (Exception ex)
             {
+                Trace.WriteLine($"ScriptLoadContext.Load({assemblyName.Name}) from cache {latestFile}: {ex.Message}");
                 return null;
             }
         }

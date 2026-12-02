@@ -11,7 +11,7 @@ using System.Reflection;
 
 namespace Skua.Core.Scripts;
 
-public partial class ScriptOption : ObservableRecipient, IScriptOption, IOptionDictionary
+public partial class ScriptOption : ObservableRecipient, IScriptOption, IOptionDictionary, IDisposable
 {
     private ScriptOption(Lazy<IFlashUtil> flash)
     {
@@ -86,8 +86,10 @@ public partial class ScriptOption : ObservableRecipient, IScriptOption, IOptionD
     private bool _isGridTile;
     private bool _manualOrAutoAntiLagDesired;
     private bool _anyAntiLagApplied;
-    private bool _suppressUserLagKillerSave;
+    [ThreadStatic]
+    private static bool _suppressUserLagKillerSave;
     private long _antiLagEpoch;
+    private volatile bool _disposed;
 
     private bool _antiLag;
     public bool AntiLag
@@ -139,11 +141,14 @@ public partial class ScriptOption : ObservableRecipient, IScriptOption, IOptionD
 
     public void SetAutoAntiLagContext(bool isFocusedTab, bool isGridTile)
     {
-        if (_isTabFocused == isFocusedTab && _isGridTile == isGridTile)
-            return;
+        lock (_antiLagSyncLock)
+        {
+            if (_isTabFocused == isFocusedTab && _isGridTile == isGridTile)
+                return;
 
-        _isTabFocused = isFocusedTab;
-        _isGridTile = isGridTile;
+            _isTabFocused = isFocusedTab;
+            _isGridTile = isGridTile;
+        }
         EvaluateAntiLagState();
     }
 
@@ -168,6 +173,8 @@ public partial class ScriptOption : ObservableRecipient, IScriptOption, IOptionD
 
         bool wantManualOrAuto;
         bool wantEffective;
+        bool needCapture = false;
+        bool clearSnapshot = false;
         long epoch;
 
         lock (_antiLagSyncLock)
@@ -179,18 +186,22 @@ public partial class ScriptOption : ObservableRecipient, IScriptOption, IOptionD
 
             _anyAntiLagApplied = wantEffective;
             epoch = ++_antiLagEpoch;
+            if (wantEffective)
+                needCapture = _priorLiteAnimations == null;
+            else
+                clearSnapshot = !_scriptRunning;
         }
 
         if (wantEffective)
         {
-            if (_priorLiteAnimations == null)
+            if (needCapture)
                 CaptureLiteAnimationState();
 
             _ = Task.Run(() => ApplyFullAntiLagBundleWithGuard(epoch, reassertAfterStop: false));
         }
         else
         {
-            _ = Task.Run(() => DisableAntiLagBundle(clearSnapshot: !_scriptRunning));
+            _ = Task.Run(() => DisableAntiLagBundle(clearSnapshot: clearSnapshot));
         }
     }
 
@@ -256,12 +267,14 @@ public partial class ScriptOption : ObservableRecipient, IScriptOption, IOptionD
 
     private void ScriptStarted(ScriptOption recipient, ScriptStartedMessage message)
     {
+        bool needCapture;
         lock (recipient._antiLagSyncLock)
         {
             recipient._scriptRunning = true;
             recipient._scriptAntiLagActive = false;
             if (!recipient._anyAntiLagApplied)
                 recipient._userLagKiller = recipient._lagKiller;
+            needCapture = recipient._priorLiteAnimations == null;
         }
 
         recipient._preScriptOptions = new PreScriptOptionsSnapshot(
@@ -271,7 +284,7 @@ public partial class ScriptOption : ObservableRecipient, IScriptOption, IOptionD
             recipient.Magnetise,
             recipient.HidePlayers);
 
-        if (recipient._priorLiteAnimations == null)
+        if (needCapture)
             recipient.CaptureLiteAnimationState();
 
         if (recipient.StreamerMode)
@@ -281,6 +294,7 @@ public partial class ScriptOption : ObservableRecipient, IScriptOption, IOptionD
     internal void OnLiteAntiLagTriggered()
     {
         long epoch;
+        bool needCapture;
         lock (_antiLagSyncLock)
         {
             if (!_scriptRunning || _scriptAntiLagActive)
@@ -289,9 +303,10 @@ public partial class ScriptOption : ObservableRecipient, IScriptOption, IOptionD
             _scriptAntiLagActive = true;
             _anyAntiLagApplied = true;
             epoch = ++_antiLagEpoch;
+            needCapture = _priorLiteAnimations == null;
         }
 
-        if (_priorLiteAnimations == null)
+        if (needCapture)
             CaptureLiteAnimationState();
 
         _ = Task.Run(() =>
@@ -338,8 +353,11 @@ public partial class ScriptOption : ObservableRecipient, IScriptOption, IOptionD
     {
         if (clearSnapshot)
         {
-            _priorLiteAnimations = null;
-            _scriptAntiLagActive = false;
+            lock (_antiLagSyncLock)
+            {
+                _priorLiteAnimations = null;
+                _scriptAntiLagActive = false;
+            }
         }
 
         try
@@ -374,26 +392,44 @@ public partial class ScriptOption : ObservableRecipient, IScriptOption, IOptionD
         catch { }
     }
 
+    private readonly object _mapQualityLock = new();
     private CancellationTokenSource? _mapQualityCts;
 
     private void MapChanged(ScriptOption recipient, MapChangedMessage message)
     {
-        if (recipient._anyAntiLagApplied && recipient._priorLiteAnimations != null)
+        bool applyCrowd;
+        lock (recipient._antiLagSyncLock)
         {
-            Task.Run(async () =>
+            applyCrowd = recipient._anyAntiLagApplied && recipient._priorLiteAnimations != null;
+        }
+
+        if (applyCrowd)
+        {
+            _ = Task.Run(async () =>
             {
-                await Task.Delay(500);
-                if (recipient._anyAntiLagApplied)
-                    recipient.ApplyCrowdMode(true);
+                try
+                {
+                    await Task.Delay(500).ConfigureAwait(false);
+                    bool stillApplied;
+                    lock (recipient._antiLagSyncLock)
+                        stillApplied = recipient._anyAntiLagApplied;
+                    if (stillApplied)
+                        recipient.ApplyCrowdMode(true);
+                }
+                catch { }
             });
         }
 
         if (recipient.StreamerMode)
         {
-            Task.Run(async () =>
+            _ = Task.Run(async () =>
             {
-                await Task.Delay(1000);
-                recipient.ApplyStreamerMode(true);
+                try
+                {
+                    await Task.Delay(1000).ConfigureAwait(false);
+                    recipient.ApplyStreamerMode(true);
+                }
+                catch { }
             });
         }
 
@@ -407,9 +443,18 @@ public partial class ScriptOption : ObservableRecipient, IScriptOption, IOptionD
             recipient.EnforceRenderState(flushGamePref: false);
 
             var cts = new CancellationTokenSource();
-            var previous = Interlocked.Exchange(ref recipient._mapQualityCts, cts);
-            try { previous?.Cancel(); } catch (ObjectDisposedException) { }
             CancellationToken token = cts.Token;
+            lock (recipient._mapQualityLock)
+            {
+                if (recipient._disposed)
+                {
+                    cts.Dispose();
+                    return;
+                }
+                var previous = recipient._mapQualityCts;
+                recipient._mapQualityCts = cts;
+                try { previous?.Cancel(); } catch (ObjectDisposedException) { }
+            }
 
             _ = Task.Run(async () =>
             {
@@ -443,7 +488,11 @@ public partial class ScriptOption : ObservableRecipient, IScriptOption, IOptionD
                 catch { }
                 finally
                 {
-                    Interlocked.CompareExchange(ref recipient._mapQualityCts, null, cts);
+                    lock (recipient._mapQualityLock)
+                    {
+                        if (ReferenceEquals(recipient._mapQualityCts, cts))
+                            recipient._mapQualityCts = null;
+                    }
                     cts.Dispose();
                 }
             });
@@ -695,7 +744,6 @@ public partial class ScriptOption : ObservableRecipient, IScriptOption, IOptionD
     /// <summary>The accounts on this PC that run the Watch Dog (VibeSkuffle or the plugin) and reported in the last seconds.</summary>
     public IReadOnlyList<RescueAccountInfo> RescueAccounts()
     {
-        DateTime now = DateTime.UtcNow;
         List<RescueAccountInfo> list = new();
         foreach (var a in WatchDog.Shared.RescueAccountHub.ReadAccounts())
         {
@@ -886,7 +934,9 @@ public partial class ScriptOption : ObservableRecipient, IScriptOption, IOptionD
 
             _setFPS = value;
             if (!IsHeadlessNow() && !_isBackgroundThrottled)
-                Flash.SetGameObject("stage.frameRate", value);
+            {
+                try { Flash.SetGameObject("stage.frameRate", value); } catch { }
+            }
             OnPropertyChanged(nameof(SetFPS));
         }
     }
@@ -1170,6 +1220,7 @@ public partial class ScriptOption : ObservableRecipient, IScriptOption, IOptionD
             // Cancel any pending settle debounce or retry sleep so state transitions proceed promptly,
             // while never aborting an already-transmitted TCP request (avoids flooding Mugetsu).
             toCancel = _renderWaitCts;
+            try { toCancel?.Cancel(); } catch (ObjectDisposedException) { }
 
             if (!_renderWorkerRunning)
             {
@@ -1177,8 +1228,6 @@ public partial class ScriptOption : ObservableRecipient, IScriptOption, IOptionD
                 startWorker = true;
             }
         }
-
-        try { toCancel?.Cancel(); } catch (ObjectDisposedException) { }
 
         if (startWorker)
             _ = Task.Run(RunRenderStateSyncLoopAsync);
@@ -1315,11 +1364,24 @@ public partial class ScriptOption : ObservableRecipient, IScriptOption, IOptionD
             }
             catch { }
 
-            if (isReduced && DateTime.UtcNow - _lastWorkingSetTrimUtc >= TimeSpan.FromSeconds(60))
+            bool shouldTrim = false;
+            if (isReduced)
             {
-                _lastWorkingSetTrimUtc = DateTime.UtcNow;
-                _ = Task.Delay(2000).ContinueWith(_ =>
+                lock (_renderLock)
                 {
+                    if (DateTime.UtcNow - _lastWorkingSetTrimUtc >= TimeSpan.FromSeconds(60))
+                    {
+                        _lastWorkingSetTrimUtc = DateTime.UtcNow;
+                        shouldTrim = true;
+                    }
+                }
+            }
+
+            if (shouldTrim)
+            {
+                _ = Task.Run(async () =>
+                {
+                    await Task.Delay(2000).ConfigureAwait(false);
                     bool stillReduced;
                     lock (_renderLock)
                         stillReduced = IsHeadlessNow() || _isBackgroundThrottled;
@@ -1571,7 +1633,8 @@ public partial class ScriptOption : ObservableRecipient, IScriptOption, IOptionD
                 continue;
             string key = pi.Name;
             object? value = pi.GetValue(this);
-            saveOptions.Add($"{key}={value}");
+            string formatted = Convert.ToString(value, System.Globalization.CultureInfo.InvariantCulture) ?? string.Empty;
+            saveOptions.Add($"{key}={formatted}");
         }
         _settingsService.Set("UserOptions", saveOptions);
     }
@@ -1599,12 +1662,16 @@ public partial class ScriptOption : ObservableRecipient, IScriptOption, IOptionD
                 continue;
             if (_userOptions.ContainsKey(pi.Name))
             {
-                if (pi.PropertyType.BaseType == typeof(Enum))
+                try
                 {
-                    pi.SetValue(this, Enum.Parse(pi.PropertyType, _userOptions[pi.Name], true));
-                    continue;
+                    if (pi.PropertyType.BaseType == typeof(Enum))
+                    {
+                        pi.SetValue(this, Enum.Parse(pi.PropertyType, _userOptions[pi.Name], true));
+                        continue;
+                    }
+                    pi.SetValue(this, Convert.ChangeType(_userOptions[pi.Name], pi.PropertyType, System.Globalization.CultureInfo.InvariantCulture));
                 }
-                pi.SetValue(this, Convert.ChangeType(_userOptions[pi.Name], pi.PropertyType));
+                catch { }
             }
         }
     }
@@ -1682,5 +1749,28 @@ public partial class ScriptOption : ObservableRecipient, IScriptOption, IOptionD
             dict.Add(pi.Name, function);
         }
         return dict;
+    }
+
+    public void Dispose()
+    {
+        if (_disposed)
+            return;
+        _disposed = true;
+
+        StrongReferenceMessenger.Default.UnregisterAll(this);
+        if (_rescueSettings is not null)
+            _rescueSettings.Changed -= NotifyRescueSettingsChanged;
+
+        lock (_mapQualityLock)
+        {
+            try { _mapQualityCts?.Cancel(); } catch (ObjectDisposedException) { }
+        }
+
+        lock (_renderLock)
+        {
+            try { _renderWaitCts?.Cancel(); } catch (ObjectDisposedException) { }
+        }
+
+        GC.SuppressFinalize(this);
     }
 }

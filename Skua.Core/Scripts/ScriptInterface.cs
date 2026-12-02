@@ -16,8 +16,10 @@ namespace Skua.Core.Scripts;
 
 public partial class ScriptInterface : IScriptInterface, IScriptInterfaceManager, IDisposable
 {
+    private readonly object _lifecycleLock = new();
     private CancellationTokenSource? ScriptInterfaceCTS;
-    private readonly Thread ScriptInterfaceThread;
+    private Thread? ScriptInterfaceThread;
+    private volatile bool _timerRunning;
     private GameStateChannel? _stateChannel;
     private GameApiThreadSafeWrapper? _apiWrapper;
     private const int _timerDelay = 20;
@@ -149,11 +151,6 @@ public partial class ScriptInterface : IScriptInterface, IScriptInterfaceManager
         Accounts = accounts;
         _settingsService = settingsService;
 
-        string applicationVersion = settingsService.Get("ApplicationVersion", ClientFileSources.AssemblyVersion);
-        int versionSuffix = applicationVersion.IndexOfAny(['-', '+']);
-        if (versionSuffix >= 0)
-            applicationVersion = applicationVersion[..versionSuffix];
-
         // Note (Linux / Community Scripts): Upstream community scripts (CoreBots.cs) include a Windows-only
         // version check (SkuaVersionCheckerAsync) that checks for Windows 10 and downloads .msi installers.
         // It hardcodes an exemption for 1.8.5.0 and 1.4.4.4. We report 1.8.5.0 to scripts so they immediately
@@ -169,18 +166,6 @@ public partial class ScriptInterface : IScriptInterface, IScriptInterfaceManager
         _apiWrapper.Start();
         Flash.FlashCall += HandleFlashCall;
         Messenger.Register<ScriptInterface, LogoutRequestedMessage, int>(this, (int)MessageChannels.GameEvents, (r, m) => r.CancelRelogin());
-
-        ScriptInterfaceThread = new(() =>
-        {
-            ScriptInterfaceCTS = new();
-            ScriptTimer(ScriptInterfaceCTS.Token);
-            ScriptInterfaceCTS?.Dispose();
-            ScriptInterfaceCTS = null;
-        })
-        {
-            Name = "ScriptInterface",
-            IsBackground = true
-        };
 
         IScriptInterface.Instance = this;
     }
@@ -286,14 +271,64 @@ public partial class ScriptInterface : IScriptInterface, IScriptInterfaceManager
 
     public void Initialize()
     {
-        if (!ScriptInterfaceThread.IsAlive)
+        lock (_lifecycleLock)
+        {
+            if (_disposed || _timerRunning)
+                return;
+
+            ScriptInterfaceCTS?.Dispose();
+            CancellationTokenSource cts = new();
+            ScriptInterfaceCTS = cts;
+            _timerRunning = true;
+
+            ScriptInterfaceThread = new(() =>
+            {
+                try
+                {
+                    ScriptTimer(cts.Token);
+                }
+                finally
+                {
+                    _timerRunning = false;
+                }
+            })
+            {
+                Name = "ScriptInterface",
+                IsBackground = true
+            };
             ScriptInterfaceThread.Start();
+        }
     }
 
     public async Task StopTimerAsync()
     {
-        ScriptInterfaceCTS?.Cancel();
-        await Wait.ForTrueAsync(() => ScriptInterfaceCTS == null, 20);
+        CancellationTokenSource? cts;
+        lock (_lifecycleLock)
+        {
+            cts = ScriptInterfaceCTS;
+        }
+
+        if (cts is not null)
+        {
+            try
+            {
+                cts.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
+            }
+        }
+
+        await Wait.ForTrueAsync(() => !_timerRunning, 20).ConfigureAwait(false);
+
+        lock (_lifecycleLock)
+        {
+            if (ReferenceEquals(ScriptInterfaceCTS, cts))
+            {
+                ScriptInterfaceCTS = null;
+                cts?.Dispose();
+            }
+        }
     }
 
     public void Stop(bool runScriptStoppingEvent = true)
@@ -503,6 +538,7 @@ public partial class ScriptInterface : IScriptInterface, IScriptInterfaceManager
                     }
                     Map.Join(Map.LastMap);
                 });
+                return (Environment.TickCount, connDetail);
             }
             else
             {
@@ -523,10 +559,11 @@ public partial class ScriptInterface : IScriptInterface, IScriptInterfaceManager
     /// </summary>
     private void RunScriptHandlers()
     {
-        if (Handlers.CurrentHandlers.ToList().Count == 0)
+        List<IHandler> current = Handlers.CurrentHandlers.ToList();
+        if (current.Count == 0)
             return;
         List<IHandler> rem = [];
-        foreach (IHandler handler in Handlers.CurrentHandlers.ToList())
+        foreach (IHandler handler in current)
         {
             _limit.LimitedRun("handler_" + handler.Name, handler.Ticks * _timerDelay, () =>
             {
@@ -617,21 +654,27 @@ public partial class ScriptInterface : IScriptInterface, IScriptInterfaceManager
                 break;
 
             case "debug":
-                Trace.WriteLine(args[0]);
+                if (args is { Length: > 0 })
+                    Trace.WriteLine(args[0]);
                 break;
 
             case "pext":
-                if (((string)args[0]).Contains("Missing Quest Progress", StringComparison.OrdinalIgnoreCase))
+                if (args is not { Length: > 0 } || args[0] is not string pextRaw)
+                    break;
+                if (pextRaw.Contains("Missing Quest Progress", StringComparison.OrdinalIgnoreCase))
                     OnMissingQuestProgress();
-                if (((string)args[0]).Contains("One Time Quest Only", StringComparison.OrdinalIgnoreCase))
+                if (pextRaw.Contains("One Time Quest Only", StringComparison.OrdinalIgnoreCase))
                     OnOneTimeQuestOnly();
-                if (((string)args[0]).Contains("Already have a full stack", StringComparison.OrdinalIgnoreCase)
-                    || ((string)args[0]).Contains("Item already in your Bank", StringComparison.OrdinalIgnoreCase))
+                if (pextRaw.Contains("Already have a full stack", StringComparison.OrdinalIgnoreCase)
+                    || pextRaw.Contains("Item already in your Bank", StringComparison.OrdinalIgnoreCase))
                     Drops.RejectFullStackDrops();
-                dynamic packet = JsonConvert.DeserializeObject<dynamic>((string)args[0])!;
                 string? pextCmd = null;
+                dynamic? packet = null;
                 try
                 {
+                    packet = JsonConvert.DeserializeObject<dynamic>(pextRaw);
+                    if (packet is null)
+                        break;
                     string type = packet["params"].type;
                     dynamic data = packet["params"].dataObj;
                     if (type is not null and "json")
@@ -731,8 +774,9 @@ public partial class ScriptInterface : IScriptInterface, IScriptInterfaceManager
                             }
                             if (toBank)
                             {
-                                ItemBase bankItem = Bank.GetItem(Convert.ToInt32(data.ItemID))!;
-                                Messenger.Send<ItemAddedToBankMessage, int>(new(bankItem, Convert.ToInt32(data.iQtyNow)), (int)MessageChannels.GameEvents);
+                                ItemBase? bankItem = Bank.GetItem(Convert.ToInt32(data.ItemID));
+                                if (bankItem is not null)
+                                    Messenger.Send<ItemAddedToBankMessage, int>(new(bankItem, Convert.ToInt32(data.iQtyNow)), (int)MessageChannels.GameEvents);
                             }
                             break;
 
@@ -799,13 +843,16 @@ public partial class ScriptInterface : IScriptInterface, IScriptInterfaceManager
                 {
                     _logger.DebugLog($"Error handling extension packet '{pextCmd}': {ex.Message}\n{ex.StackTrace}");
                 }
-                try
+                if (packet is not null)
                 {
-                    Messenger.Send<ExtensionPacketMessage, int>(new(packet), (int)MessageChannels.GameEvents);
-                }
-                catch (Exception ex)
-                {
-                    Debug.WriteLine($"[ExtensionPacket] Script handler exception: {ex.Message}");
+                    try
+                    {
+                        Messenger.Send<ExtensionPacketMessage, int>(new(packet), (int)MessageChannels.GameEvents);
+                    }
+                    catch (Exception ex)
+                    {
+                        Debug.WriteLine($"[ExtensionPacket] Script handler exception: {ex.Message}");
+                    }
                 }
                 break;
 
@@ -816,12 +863,14 @@ public partial class ScriptInterface : IScriptInterface, IScriptInterfaceManager
                 break;
 
             case "packet":
-                if (((string)args[0]).Contains("Already have a full stack", StringComparison.OrdinalIgnoreCase)
-                    || ((string)args[0]).Contains("Item already in your Bank", StringComparison.OrdinalIgnoreCase))
+                if (args is not { Length: > 0 } || args[0] is not string packetRaw)
+                    break;
+                if (packetRaw.Contains("Already have a full stack", StringComparison.OrdinalIgnoreCase)
+                    || packetRaw.Contains("Item already in your Bank", StringComparison.OrdinalIgnoreCase))
                     Drops.RejectFullStackDrops();
                 try
                 {
-                    string[] parts = ((string)args[0]).Split('%', StringSplitOptions.RemoveEmptyEntries);
+                    string[] parts = packetRaw.Split('%', StringSplitOptions.RemoveEmptyEntries);
                     if (parts.Length < 3)
                         break;
                     switch (parts[2])
@@ -896,7 +945,7 @@ public partial class ScriptInterface : IScriptInterface, IScriptInterfaceManager
                 {
                     _logger.DebugLog($"Error handling packet: {ex.Message}");
                 }
-                Messenger.Send<PacketMessage, int>(new((string)args[0]), (int)MessageChannels.GameEvents);
+                Messenger.Send<PacketMessage, int>(new(packetRaw), (int)MessageChannels.GameEvents);
                 break;
         }
     }
@@ -1036,50 +1085,66 @@ public partial class ScriptInterface : IScriptInterface, IScriptInterfaceManager
         Messenger.Send<CounterAttackMessage, int>(new(!active), (int)MessageChannels.GameEvents);
     }
 
+    private readonly object _reloginLock = new();
     private Task? _reloginTask;
     private volatile bool _waitForLogin;
     private CancellationTokenSource? _reloginCTS;
 
     public void CancelRelogin()
     {
-        if (_reloginCTS is not null)
+        CancellationTokenSource? cts;
+        lock (_reloginLock)
+        {
+            cts = _reloginCTS;
+            _reloginCTS = null;
+            _reloginTask = null;
+            _waitForLogin = false;
+        }
+        if (cts is not null)
         {
             try
             {
-                _reloginCTS.Cancel();
+                cts.Cancel();
             }
-            catch { }
-            _reloginCTS = null;
+            catch (ObjectDisposedException)
+            {
+            }
         }
-        _reloginTask = null;
-        _waitForLogin = false;
     }
 
     private async Task OnLogout(bool logoutNotified)
     {
-        if (!Options.AutoRelogin || _waitForLogin || Servers.IsIntentionalLogout)
+        if (!Options.AutoRelogin || Servers.IsIntentionalLogout)
             return;
 
-        if (_reloginTask is { IsCompleted: false })
+        CancellationTokenSource reloginCts;
+        lock (_reloginLock)
         {
-            Log("Re-login task already running.");
-            return;
+            if (_waitForLogin)
+                return;
+
+            if (_reloginTask is { IsCompleted: false })
+            {
+                Log("Re-login task already running.");
+                return;
+            }
+
+            reloginCts = new();
+            _reloginCTS = reloginCts;
+            // Claim the re-login before awaiting the script stop, so the crash recovery doesn't start a
+            // second login meanwhile.
+            _waitForLogin = true;
         }
 
         Log("Auto re-login triggered.");
         bool wasRunning = Manager.ScriptRunning;
         WdLog($" auto re-login started; script running now: {wasRunning}, running recently: {ScriptRanRecently}.");
-        CancellationTokenSource reloginCts = new();
-        _reloginCTS = reloginCts;
         if (wasRunning || _wdScriptWhenInGame || ScriptRanRecently)
         {
             _wdRestartScript = true;
             _wdReloginMarker = Environment.TickCount | 1;
             _wdFallbackSince = 0;
         }
-        // Claim the re-login before awaiting the script stop, so the crash recovery doesn't start a
-        // second login meanwhile.
-        _waitForLogin = true;
         try
         {
             if (!logoutNotified)
@@ -1103,21 +1168,29 @@ public partial class ScriptInterface : IScriptInterface, IScriptInterfaceManager
         }
         catch
         {
-            if (ReferenceEquals(_reloginCTS, reloginCts))
+            lock (_reloginLock)
             {
-                _reloginCTS = null;
-                _waitForLogin = false;
+                if (ReferenceEquals(_reloginCTS, reloginCts))
+                {
+                    _reloginCTS = null;
+                    _waitForLogin = false;
+                }
             }
             reloginCts.Dispose();
             throw;
         }
     }
 
-    private async void BeginLogout(bool logoutNotified = false)
+    private void BeginLogout(bool logoutNotified = false)
+    {
+        _ = BeginLogoutAsync(logoutNotified);
+    }
+
+    private async Task BeginLogoutAsync(bool logoutNotified)
     {
         try
         {
-            await OnLogout(logoutNotified);
+            await OnLogout(logoutNotified).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {
@@ -1137,7 +1210,7 @@ public partial class ScriptInterface : IScriptInterface, IScriptInterfaceManager
         Servers.DisconnectForRelogin();
         Log($"Waiting {delay}ms for re-login.");
         DogNotice.Working(Player.Kicked ? "Kicked from the game: logging back in" : "Logged out: logging back in", (int)Math.Ceiling(delay / 1000.0));
-        _reloginTask = Schedule(delay, async _ =>
+        Task task = Schedule(delay, async _ =>
         {
             try
             {
@@ -1164,19 +1237,26 @@ public partial class ScriptInterface : IScriptInterface, IScriptInterfaceManager
             }
             finally
             {
-                if (ReferenceEquals(_reloginCTS, reloginCts))
+                lock (_reloginLock)
                 {
-                    _reloginCTS = null;
-                    _reloginTask = null;
-                    _waitForLogin = false;
+                    if (ReferenceEquals(_reloginCTS, reloginCts))
+                    {
+                        _reloginCTS = null;
+                        _reloginTask = null;
+                        _waitForLogin = false;
+                    }
                 }
 
                 reloginCts.Dispose();
             }
         });
+        lock (_reloginLock)
+        {
+            _reloginTask = task;
+        }
     }
 
-    private bool _disposed = false;
+    private volatile bool _disposed = false;
 
     public void Dispose()
     {
@@ -1190,37 +1270,57 @@ public partial class ScriptInterface : IScriptInterface, IScriptInterfaceManager
         {
             if (disposing)
             {
+                _disposed = true;
+
                 // Unsubscribe from Flash events
                 Flash.FlashCall -= HandleFlashCall;
                 Messenger.Unregister<LogoutRequestedMessage, int>(this, (int)MessageChannels.GameEvents);
 
+                ClearRescueCall();
+                _rsSession?.Dispose();
+                _rsSession = null;
+
                 // Cancel and clean up the script interface thread
-                ScriptInterfaceCTS?.Cancel();
-                if (ScriptInterfaceThread is { IsAlive: true })
+                CancellationTokenSource? ifaceCts;
+                Thread? ifaceThread;
+                lock (_lifecycleLock)
                 {
-                    // Give the thread time to finish gracefully
-                    if (!ScriptInterfaceThread.Join(1000))
+                    ifaceCts = ScriptInterfaceCTS;
+                    ifaceThread = ScriptInterfaceThread;
+                }
+
+                try { ifaceCts?.Cancel(); } catch (ObjectDisposedException) { }
+                if (ifaceThread is { IsAlive: true })
+                {
+                    if (!ifaceThread.Join(1000))
                     {
-                        // Force abort if it doesn't finish in time
-                        try { ScriptInterfaceThread.Interrupt(); } catch {/* ignored */ }
+                        try { ifaceThread.Interrupt(); } catch { /* ignored */ }
                     }
                 }
-                ScriptInterfaceCTS?.Dispose();
-                ScriptInterfaceCTS = null;
-                _apiWrapper?.StopAsync().GetAwaiter().GetResult();
-                _apiWrapper = null;
 
-                if (_stateChannel != null)
+                lock (_lifecycleLock)
                 {
-                    _stateChannel.StopAsync().GetAwaiter().GetResult();
-                    _stateChannel.Dispose();
-                    _stateChannel = null;
+                    ScriptInterfaceCTS = null;
+                }
+                ifaceCts?.Dispose();
+
+                var apiWrapper = _apiWrapper;
+                _apiWrapper = null;
+                if (apiWrapper != null)
+                {
+                    try { Task.Run(() => apiWrapper.StopAsync()).Wait(TimeSpan.FromSeconds(2)); } catch { }
                 }
 
-                _reloginCTS?.Cancel();
-                _reloginCTS?.Dispose();
-                _reloginCTS = null;
-                _reloginTask = null;
+                var stateChannel = _stateChannel;
+                _stateChannel = null;
+                if (stateChannel != null)
+                {
+                    try { Task.Run(() => stateChannel.StopAsync()).Wait(TimeSpan.FromSeconds(2)); } catch { }
+                    stateChannel.Dispose();
+                }
+
+                CancelRelogin();
+                (Options as IDisposable)?.Dispose();
 
                 // Clear the static instance reference
                 if (IScriptInterface.Instance == this)

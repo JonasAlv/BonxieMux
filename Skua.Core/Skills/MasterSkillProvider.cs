@@ -21,68 +21,82 @@ public enum AdaptiveStance
 
 public static class AdaptiveCombat
 {
+    private static readonly object _sync = new();
     private static int _lastPlayerHP = -1;
     private static int _lastTargetHP = -1;
     private static bool _hadTarget = false;
-    private static DateTime _fightStartTime = DateTime.MinValue;
+    private static long _fightStartTick = 0;
+    private static volatile AdaptiveStance _stance = AdaptiveStance.EvaluatingDefense;
 
-    public static AdaptiveStance Stance { get; private set; } = AdaptiveStance.EvaluatingDefense;
-    public static bool IsHighDpsBoss => Stance == AdaptiveStance.LockedDefense;
+    public static AdaptiveStance Stance => _stance;
+    public static bool IsHighDpsBoss => _stance == AdaptiveStance.LockedDefense;
 
-    public static void Update(IScriptPlayer p)
+    public static void Update(IScriptPlayer? p)
     {
-        if (p == null || !p.Alive || p.MaxHealth <= 0 || !p.HasTarget)
+        lock (_sync)
         {
-            if (p != null && (!p.HasTarget || !p.Alive))
+            if (p == null || !p.Alive || p.MaxHealth <= 0 || !p.HasTarget)
             {
-                Reset();
+                if (p != null && (!p.HasTarget || !p.Alive))
+                {
+                    ResetLocked();
+                }
+                return;
             }
-            return;
-        }
 
-        int currentPHP = p.Health;
-        int maxPHP = p.MaxHealth;
+            int currentPHP = p.Health;
+            int maxPHP = p.MaxHealth;
 
-        if (!_hadTarget)
-        {
-            _hadTarget = true;
-            _fightStartTime = DateTime.Now;
-            Stance = AdaptiveStance.EvaluatingDefense;
+            if (!_hadTarget)
+            {
+                _hadTarget = true;
+                _fightStartTick = Environment.TickCount64;
+                _stance = AdaptiveStance.EvaluatingDefense;
+                _lastPlayerHP = currentPHP;
+                _lastTargetHP = p.Target?.HP ?? -1;
+                return;
+            }
+
+            if (_lastPlayerHP > 0 && (_lastPlayerHP - currentPHP) >= (maxPHP * 0.20))
+            {
+                _stance = AdaptiveStance.LockedDefense;
+            }
+
+            int currentTHP = p.Target?.HP ?? -1;
+            int maxTHP = p.Target?.MaxHP ?? -1;
+            if (_lastTargetHP > 0 && currentTHP > 0 && maxTHP > 0)
+            {
+                if ((_lastTargetHP - currentTHP) >= (maxTHP * 0.40) && _stance != AdaptiveStance.LockedDefense)
+                {
+                    _stance = AdaptiveStance.LockedOffense;
+                }
+            }
+
+            if (_stance == AdaptiveStance.EvaluatingDefense && (Environment.TickCount64 - _fightStartTick) >= 7000)
+            {
+                _stance = AdaptiveStance.LockedOffense;
+            }
+
             _lastPlayerHP = currentPHP;
-            _lastTargetHP = p.Target?.HP ?? -1;
-            return;
+            _lastTargetHP = currentTHP;
         }
-
-        if (_lastPlayerHP > 0 && (_lastPlayerHP - currentPHP) >= (maxPHP * 0.20))
-        {
-            Stance = AdaptiveStance.LockedDefense;
-        }
-
-        int currentTHP = p.Target?.HP ?? -1;
-        int maxTHP = p.Target?.MaxHP ?? -1;
-        if (_lastTargetHP > 0 && currentTHP > 0 && maxTHP > 0)
-        {
-            if ((_lastTargetHP - currentTHP) >= (maxTHP * 0.40) && Stance != AdaptiveStance.LockedDefense)
-            {
-                Stance = AdaptiveStance.LockedOffense;
-            }
-        }
-
-        if (Stance == AdaptiveStance.EvaluatingDefense && (DateTime.Now - _fightStartTime).TotalSeconds >= 7)
-        {
-            Stance = AdaptiveStance.LockedOffense;
-        }
-
-        _lastPlayerHP = currentPHP;
-        _lastTargetHP = currentTHP;
     }
 
     public static void Reset()
     {
+        lock (_sync)
+        {
+            ResetLocked();
+        }
+    }
+
+    private static void ResetLocked()
+    {
         _lastPlayerHP = -1;
         _lastTargetHP = -1;
         _hadTarget = false;
-        Stance = AdaptiveStance.EvaluatingDefense;
+        _fightStartTick = 0;
+        _stance = AdaptiveStance.EvaluatingDefense;
     }
 }
 
@@ -106,13 +120,13 @@ public class DefaultRoutine : IClassRoutine
 
 public class MasterSkillProvider : ISkillProvider
 {
-    private IScriptPlayer P;
-    private IScriptSelfAuras S;
-    private IScriptTargetAuras T;
-    private IScriptCombat C;
+    private IScriptPlayer? P;
+    private IScriptSelfAuras? S;
+    private IScriptTargetAuras? T;
+    private IScriptCombat? C;
     private string N = "";
     private int X = 0;
-    private IClassRoutine _activeRoutine;
+    private IClassRoutine? _activeRoutine;
 
     public bool ResetOnTarget { get; set; } = true;
     public int SkillCount => 4;
@@ -186,9 +200,12 @@ public class MasterSkillProvider : ISkillProvider
 
     public (int, int) GetNextSkill()
     {
+        if (P is null || S is null || T is null)
+            return (0, 0);
+
         var b = IScriptInterface.Instance;
         AdaptiveCombat.Update(P);
-        string currentClassName = P?.CurrentClass?.Name?.ToLower() ?? "";
+        string currentClassName = P.CurrentClass?.Name?.ToLower() ?? "";
         if (!string.IsNullOrEmpty(currentClassName) && currentClassName != N)
         {
             N = currentClassName;
@@ -229,13 +246,14 @@ public class MasterSkillProvider : ISkillProvider
             }
         }
         
-        // If all class skills are on cooldown/denied, return Auto-Attack to prevent thread-sleeping
-        X = (X + 1) % _activeRoutine.Sequence.Length;
+        // If all class skills are on cooldown/denied, return Auto-Attack without skipping the next rotation slot
         return (0, 0);
     }
 
     public bool? ShouldUseSkill(int skillIndex, bool canUse)
     {
+        if (P is null || S is null || T is null)
+            return true;
         return _activeRoutine?.ShouldUse(skillIndex, P, S, T) ?? true;
     }
 }
@@ -284,8 +302,10 @@ public static class ClassRoutineCache
         (n => n.Contains("arachnomancer"), (n, seq) => new ArachnomancerRoutine(seq)),
         (n => n.Contains("vindicator of they") || n.Contains("hollowborn vindicator"), (n, seq) => new VindicatorOfTheyRoutine(seq)),
         (n => n.Contains("necromancer") || n.Contains("pinkomancer"), (n, seq) => new NecromancerRoutine(seq)),
+        (n => n.Contains("archivist of time"), (n, seq) => new ArchivistOfTimeRoutine(seq)),
+        (n => n.Contains("chronomancer"), (n, seq) => new ChronomancerRoutine(n, seq)),
         (n => n.Contains("paladin") || n.Contains("silver paladin"), (n, seq) => new PaladinRoutine(n, seq)),
-        (n => n.Contains("chronomancer") || n.Contains("time"), (n, seq) => new ChronomancerRoutine(n, seq)),
+        (n => n.Contains("time"), (n, seq) => new ChronomancerRoutine(n, seq)),
         (n => n.Contains("chaos slayer") || n.Contains("dark chaos berserker"), (n, seq) => new ChaosSlayerRoutine(seq)),
         (n => n.Contains("rustbucket") || n.Contains("enforcer") || n.Contains("protosartorium"), (n, seq) => new RustbucketRoutine(seq)),
         (n => n.Contains("naval commander") || n.Contains("highseas commander") || n.Contains("pirate") || n.Contains("alpha pirate"), (n, seq) => new NavalCommanderRoutine(seq)),
@@ -303,7 +323,6 @@ public static class ClassRoutineCache
         (n => n.Contains("master ranger"), (n, seq) => new MasterRangerRoutine(seq)),
         (n => n.Contains("artifact hunter"), (n, seq) => new ArtifactHunterRoutine(seq)),
         (n => n.Contains("darkblood stormking"), (n, seq) => new DarkbloodStormKingRoutine(seq)),
-        (n => n.Contains("archivist of time"), (n, seq) => new ArchivistOfTimeRoutine(seq)),
         (n => n.Contains("northlands monk"), (n, seq) => new NorthlandsMonkRoutine(seq)),
         (n => n.Contains("sentinel"), (n, seq) => new SentinelRoutine(seq)),
         (n => n.Contains("undead goat"), (n, seq) => new UndeadGoatRoutine(seq))
@@ -332,8 +351,10 @@ public class VoidHighlordRoutine : DefaultRoutine {
         if (I == 3 && isHighDps)
             return false;
 
-        if (I == 1) return isHighDps || isEvaluating || (H <= 0.65) || (S.GetAura("Unshackled") != null) || (S.GetAura("Shackled") == null || S.GetAura("Shackled").RemainingTime <= 2);
-        if (I == 3) return !isHighDps && !isEvaluating && ((H >= 0.90 && S.GetAura("Shackled") != null) || (H >= 0.80 && S.GetAura("Shackled") == null && (S.GetAura("Unshackled") == null || S.GetAura("Unshackled").RemainingTime <= 2)));
+        var shackled = S.GetAura("Shackled");
+        var unshackled = S.GetAura("Unshackled");
+        if (I == 1) return isHighDps || isEvaluating || (H <= 0.65) || unshackled != null || (shackled == null || shackled.RemainingTime <= 2);
+        if (I == 3) return !isHighDps && !isEvaluating && ((H >= 0.90 && shackled != null) || (H >= 0.80 && shackled == null && (unshackled == null || unshackled.RemainingTime <= 2)));
         return true;
     }
 }
@@ -447,7 +468,11 @@ public class ChronoAssassinRoutine : DefaultRoutine {
     public ChronoAssassinRoutine(int[] sequence) : base(sequence) {}
     public override bool IsEmergency(int I, IScriptPlayer P, IScriptSelfAuras S, IScriptTargetAuras T) {
         bool isDefensive = AdaptiveCombat.IsHighDpsBoss || AdaptiveCombat.Stance == AdaptiveStance.EvaluatingDefense;
-        if (I == 4) return isDefensive || S.GetAura("Temporal Dodge") == null || S.GetAura("Temporal Dodge").RemainingTime <= 2;
+        if (I == 4)
+        {
+            var td = S.GetAura("Temporal Dodge");
+            return isDefensive || td == null || td.RemainingTime <= 2;
+        }
         if (I == 2) return isDefensive || (P.MaxHealth > 0 && P.Health < P.MaxHealth * 0.85);
         return false;
     }
@@ -455,7 +480,11 @@ public class ChronoAssassinRoutine : DefaultRoutine {
         double H = P.MaxHealth > 0 ? (P.Health / (double)P.MaxHealth) : 0;
         double M = P.MaxMana > 0 ? (P.Mana / (double)P.MaxMana) : 0;
         bool isDefensive = AdaptiveCombat.IsHighDpsBoss || AdaptiveCombat.Stance == AdaptiveStance.EvaluatingDefense;
-        if (I == 4) return isDefensive || S.GetAura("Temporal Dodge") == null || S.GetAura("Temporal Dodge").RemainingTime <= 2;
+        if (I == 4)
+        {
+            var td = S.GetAura("Temporal Dodge");
+            return isDefensive || td == null || td.RemainingTime <= 2;
+        }
         if (I == 2) return isDefensive || H < 0.85 || M >= 0.3;
         return true;
     }
@@ -465,7 +494,11 @@ public class ShamanRoutine : DefaultRoutine {
     public override bool? ShouldUse(int I, IScriptPlayer P, IScriptSelfAuras S, IScriptTargetAuras T) {
         double H = P.MaxHealth > 0 ? (P.Health / (double)P.MaxHealth) : 0;
         bool isDefensive = AdaptiveCombat.IsHighDpsBoss || AdaptiveCombat.Stance == AdaptiveStance.EvaluatingDefense;
-        if (I == 4) return S.GetAura("Elemental Embrace") == null || S.GetAura("Elemental Embrace").RemainingTime <= 2;
+        if (I == 4)
+        {
+            var ee = S.GetAura("Elemental Embrace");
+            return ee == null || ee.RemainingTime <= 2;
+        }
         if (I == 2) return isDefensive ? H < 0.95 : H < 0.70;
         return true;
     }
@@ -475,7 +508,11 @@ public class ScarletSorceressRoutine : DefaultRoutine {
     public override bool? ShouldUse(int I, IScriptPlayer P, IScriptSelfAuras S, IScriptTargetAuras T) {
         double H = P.MaxHealth > 0 ? (P.Health / (double)P.MaxHealth) : 0;
         bool isDefensive = AdaptiveCombat.IsHighDpsBoss || AdaptiveCombat.Stance == AdaptiveStance.EvaluatingDefense;
-        if (I == 4) return S.GetAura("Crimson Ritual") == null || S.GetAura("Crimson Ritual").Value < 5 || S.GetAura("Crimson Ritual").RemainingTime <= 2;
+        if (I == 4)
+        {
+            var cr = S.GetAura("Crimson Ritual");
+            return cr == null || cr.Value < 5 || cr.RemainingTime <= 2;
+        }
         if (I == 3) return isDefensive ? H < 0.85 : H < 0.60;
         return true;
     }

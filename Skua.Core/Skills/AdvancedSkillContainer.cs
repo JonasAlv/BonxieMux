@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.DependencyInjection;
 using Skua.Core.Interfaces;
@@ -9,6 +10,8 @@ namespace Skua.Core.Skills;
 
 public class AdvancedSkillContainer : ObservableRecipient, IAdvancedSkillContainer, IDisposable
 {
+    private readonly object _sync = new();
+    private readonly SemaphoreSlim _ioGate = new(1, 1);
     private List<AdvancedSkill> _loadedSkills = new();
     private readonly string _defaultSkillsSetsPath;
     private readonly string _userSkillsSetsPath;
@@ -38,27 +41,36 @@ public class AdvancedSkillContainer : ObservableRecipient, IAdvancedSkillContain
 
     public void Add(AdvancedSkill skill)
     {
-        _loadedSkills.Add(skill);
+        lock (_sync)
+        {
+            _loadedSkills.Add(skill);
+        }
         Save();
     }
 
     public void Remove(AdvancedSkill skill)
     {
-        _loadedSkills.Remove(skill);
+        lock (_sync)
+        {
+            _loadedSkills.Remove(skill);
+        }
         Save();
     }
 
     public void TryOverride(AdvancedSkill skill)
     {
-        if (!_loadedSkills.Contains(skill))
+        lock (_sync)
         {
-            _loadedSkills.Add(skill);
-            Save();
-            return;
+            if (!_loadedSkills.Contains(skill))
+            {
+                _loadedSkills.Add(skill);
+            }
+            else
+            {
+                int index = _loadedSkills.IndexOf(skill);
+                _loadedSkills[index] = skill;
+            }
         }
-
-        int index = _loadedSkills.IndexOf(skill);
-        _loadedSkills[index] = skill;
         Save();
     }
 
@@ -66,38 +78,45 @@ public class AdvancedSkillContainer : ObservableRecipient, IAdvancedSkillContain
     {
         IGetScriptsService getScripts = Ioc.Default.GetRequiredService<IGetScriptsService>();
         if (!File.Exists(_defaultSkillsSetsPath))
-            getScripts.UpdateSkillSetsFile().GetAwaiter().GetResult();
+            Task.Run(() => getScripts.UpdateSkillSetsFile()).GetAwaiter().GetResult();
 
         if (File.Exists(_userSkillsSetsPath))
             File.Delete(_userSkillsSetsPath);
 
-        File.Copy(_defaultSkillsSetsPath, _userSkillsSetsPath);
+        if (File.Exists(_defaultSkillsSetsPath))
+            File.Copy(_defaultSkillsSetsPath, _userSkillsSetsPath, true);
     }
 
-    public async void SyncSkills()
+    public void SyncSkills()
     {
-        try
+        CancellationTokenSource cts;
+        lock (_sync)
         {
+            if (_disposed)
+                return;
             _saveCts?.Cancel();
-            await (_saveTask ?? Task.CompletedTask);
-            _saveCts?.Dispose();
-            _saveCts = new CancellationTokenSource();
-
-            await Task.Factory.StartNew(() =>
+            cts = new CancellationTokenSource();
+            _saveCts = cts;
+            _saveTask = RunSerializedAsync(async ct =>
             {
                 _CopyDefaultSkills();
-                LoadSkills();
-            }, _saveCts.Token);
+                await Task.CompletedTask;
+                LoadSkillsInternal(ct);
+            }, cts);
         }
-        catch {/* ignored */}
     }
 
-    public void LoadSkills()
+    public void LoadSkills() => LoadSkillsInternal(CancellationToken.None);
+
+    private void LoadSkillsInternal(CancellationToken ct)
     {
-        LoadedSkills.Clear();
-        _jsonConfig = null;
+        if (ct.IsCancellationRequested)
+            return;
 
         _loadedFilePath = _userSkillsSetsPath;
+
+        if (!File.Exists(_userSkillsSetsPath))
+            _CopyDefaultSkills();
 
         if (File.Exists(_userSkillsSetsPath))
         {
@@ -106,11 +125,10 @@ public class AdvancedSkillContainer : ObservableRecipient, IAdvancedSkillContain
         }
         else
         {
-            _CopyDefaultSkills();
-            if (File.Exists(_userSkillsSetsPath))
+            lock (_sync)
             {
-                string fileContent = File.ReadAllText(_userSkillsSetsPath);
-                LoadFromJson(fileContent);
+                _loadedSkills.Clear();
+                _jsonConfig = null;
             }
         }
 
@@ -122,11 +140,12 @@ public class AdvancedSkillContainer : ObservableRecipient, IAdvancedSkillContain
     {
         try
         {
-            _jsonConfig = JsonSerializer.Deserialize<AdvancedSkillsConfigJson>(jsonContent);
-            if (_jsonConfig == null)
+            AdvancedSkillsConfigJson? parsed = JsonSerializer.Deserialize<AdvancedSkillsConfigJson>(jsonContent);
+            if (parsed == null)
                 return;
 
-            foreach (KeyValuePair<string, Dictionary<string, SkillModeJson>> classEntry in _jsonConfig)
+            List<AdvancedSkill> loadedList = new();
+            foreach (KeyValuePair<string, Dictionary<string, SkillModeJson>> classEntry in parsed)
             {
                 string className = classEntry.Key;
                 foreach (KeyValuePair<string, SkillModeJson> modeEntry in classEntry.Value)
@@ -146,11 +165,21 @@ public class AdvancedSkillContainer : ObservableRecipient, IAdvancedSkillContain
                     );
                     if (skillMode.SkillTimeoutMs is int timeoutMs)
                         loaded.SkillTimeoutMs = timeoutMs;
-                    _loadedSkills.Add(loaded);
+                    loadedList.Add(loaded);
                 }
             }
+
+            lock (_sync)
+            {
+                _jsonConfig = parsed;
+                _loadedSkills.Clear();
+                _loadedSkills.AddRange(loadedList);
+            }
         }
-        catch { /* ignored */ }
+        catch (Exception ex)
+        {
+            Trace.WriteLine($"AdvancedSkillContainer.LoadFromJson: {ex.Message}");
+        }
     }
 
     private string ConvertSkillsToString(List<AdvancedSkillJson> skills)
@@ -261,30 +290,36 @@ public class AdvancedSkillContainer : ObservableRecipient, IAdvancedSkillContain
 
     public Dictionary<string, List<string>> GetAvailableClassModes()
     {
-        if (_jsonConfig == null)
+        lock (_sync)
         {
-            string jsonPath = Path.ChangeExtension(_userSkillsSetsPath, ".json");
-            if (File.Exists(jsonPath))
+            if (_jsonConfig == null)
             {
-                string fileContent = File.ReadAllText(jsonPath);
-                _jsonConfig = JsonSerializer.Deserialize<AdvancedSkillsConfigJson>(fileContent);
+                string jsonPath = Path.ChangeExtension(_userSkillsSetsPath, ".json");
+                if (File.Exists(jsonPath))
+                {
+                    string fileContent = File.ReadAllText(jsonPath);
+                    _jsonConfig = JsonSerializer.Deserialize<AdvancedSkillsConfigJson>(fileContent);
+                }
             }
-        }
 
-        Dictionary<string, List<string>> result = new();
-        if (_jsonConfig != null)
-        {
-            foreach (KeyValuePair<string, Dictionary<string, SkillModeJson>> classEntry in _jsonConfig)
+            Dictionary<string, List<string>> result = new();
+            if (_jsonConfig != null)
             {
-                result[classEntry.Key] = new List<string>(classEntry.Value.Keys);
+                foreach (KeyValuePair<string, Dictionary<string, SkillModeJson>> classEntry in _jsonConfig)
+                {
+                    result[classEntry.Key] = new List<string>(classEntry.Value.Keys);
+                }
             }
+            return result;
         }
-        return result;
     }
 
     public AdvancedSkill? GetClassModeSkills(string className, string mode)
     {
-        return _loadedSkills.FirstOrDefault(s => s.ClassName == className && s.ClassUseMode.ToString() == mode);
+        lock (_sync)
+        {
+            return _loadedSkills.FirstOrDefault(s => s.ClassName == className && s.ClassUseMode.ToString() == mode);
+        }
     }
 
     public void ResetSkillsSets()
@@ -292,38 +327,66 @@ public class AdvancedSkillContainer : ObservableRecipient, IAdvancedSkillContain
         SyncSkills();
     }
 
-    public async void Save()
+    public void Save()
     {
-        _saveCts?.Cancel();
-        await (_saveTask ?? Task.CompletedTask);
-        _saveCts?.Dispose();
-        _saveCts = new CancellationTokenSource();
-
-        _saveTask = Task.Factory.StartNew(() =>
+        CancellationTokenSource cts;
+        List<AdvancedSkill> snapshot;
+        string jsonPath;
+        lock (_sync)
         {
-            try
-            {
-                string jsonPath = _loadedFilePath ?? Path.ChangeExtension(_userSkillsSetsPath, ".json");
-                if (!jsonPath.EndsWith(".json"))
-                    jsonPath = Path.ChangeExtension(jsonPath, ".json");
-                SaveToJson(jsonPath);
+            if (_disposed)
+                return;
+            _saveCts?.Cancel();
+            cts = new CancellationTokenSource();
+            _saveCts = cts;
+            snapshot = new List<AdvancedSkill>(_loadedSkills);
+            jsonPath = _loadedFilePath ?? Path.ChangeExtension(_userSkillsSetsPath, ".json");
+            if (!jsonPath.EndsWith(".json"))
+                jsonPath = Path.ChangeExtension(jsonPath, ".json");
 
-                if (!_saveCts.Token.IsCancellationRequested)
-                {
-                    LoadSkills();
-                }
-            }
-            catch
+            _saveTask = RunSerializedAsync(ct =>
             {
-            }
-        }, _saveCts.Token);
+                SaveToJson(jsonPath, snapshot);
+                return Task.CompletedTask;
+            }, cts);
+        }
     }
 
-    private void SaveToJson(string filePath)
+    private async Task RunSerializedAsync(Func<CancellationToken, Task> work, CancellationTokenSource cts)
+    {
+        bool acquired = false;
+        try
+        {
+            await _ioGate.WaitAsync(cts.Token).ConfigureAwait(false);
+            acquired = true;
+            if (!cts.IsCancellationRequested)
+                await work(cts.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception ex)
+        {
+            Trace.WriteLine($"AdvancedSkillContainer: {ex.Message}");
+        }
+        finally
+        {
+            if (acquired)
+                _ioGate.Release();
+            lock (_sync)
+            {
+                if (ReferenceEquals(_saveCts, cts))
+                    _saveCts = null;
+            }
+            cts.Dispose();
+        }
+    }
+
+    private static void SaveToJson(string filePath, List<AdvancedSkill> skills)
     {
         AdvancedSkillsConfigJson config = new();
 
-        foreach (AdvancedSkill skill in _loadedSkills)
+        foreach (AdvancedSkill skill in skills)
         {
             if (!config.ContainsKey(skill.ClassName))
                 config[skill.ClassName] = new Dictionary<string, SkillModeJson>();
@@ -348,7 +411,9 @@ public class AdvancedSkillContainer : ObservableRecipient, IAdvancedSkillContain
         };
 
         string json = JsonSerializer.Serialize(config, options);
-        File.WriteAllText(filePath, json);
+        string tmp = filePath + ".tmp";
+        File.WriteAllText(tmp, json);
+        File.Move(tmp, filePath, overwrite: true);
     }
 
     private bool _disposed = false;
@@ -362,27 +427,30 @@ public class AdvancedSkillContainer : ObservableRecipient, IAdvancedSkillContain
     protected virtual void Dispose(bool disposing)
     {
         if (_disposed)
-        {
             return;
-        }
 
         if (disposing)
         {
-            _saveCts?.Cancel();
-            try
+            CancellationTokenSource? cts;
+            Task? saveTask;
+            lock (_sync)
             {
-                _saveTask?.Wait(1000);
+                _disposed = true;
+                cts = _saveCts;
+                saveTask = _saveTask;
             }
-            catch { }
-            _saveCts?.Dispose();
-            _loadedSkills.Clear();
+
+            try { cts?.Cancel(); } catch (ObjectDisposedException) { }
+            try { saveTask?.Wait(1000); } catch { }
+            _ioGate.Dispose();
+            lock (_sync)
+            {
+                _loadedSkills.Clear();
+            }
         }
-
-        _disposed = true;
-    }
-
-    ~AdvancedSkillContainer()
-    {
-        Dispose(false);
+        else
+        {
+            _disposed = true;
+        }
     }
 }

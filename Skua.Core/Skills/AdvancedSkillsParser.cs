@@ -1,4 +1,5 @@
 
+using System.Globalization;
 using Skua.Core.Models.Skills;
 using System.Text.Json;
 
@@ -113,7 +114,6 @@ public static class AdvancedSkillsParser
     {
         List<SkillRuleJson> rules = new();
         multiAuraOperator = "AND";
-        bool skipOnMatch = rulesPart.EndsWith('S') || rulesPart.EndsWith('s');
 
         int pos = 0;
         List<SkillRuleJson> singleAuraRules = new();
@@ -127,9 +127,8 @@ public static class AdvancedSkillsParser
                 while (pos < rulesPart.Length && char.IsDigit(rulesPart[pos]))
                     pos++;
 
-                if (pos > numStart)
+                if (pos > numStart && int.TryParse(rulesPart[numStart..pos], NumberStyles.Integer, CultureInfo.InvariantCulture, out int timeout))
                 {
-                    int timeout = int.Parse(rulesPart[numStart..pos]);
                     SkillRuleJson waitRule = new()
                     {
                         Type = "Wait"
@@ -160,9 +159,8 @@ public static class AdvancedSkillsParser
                 while (pos < rulesPart.Length && char.IsDigit(rulesPart[pos]))
                     pos++;
 
-                if (pos > numStart)
+                if (pos > numStart && int.TryParse(rulesPart[numStart..pos], NumberStyles.Integer, CultureInfo.InvariantCulture, out int value))
                 {
-                    int value = int.Parse(rulesPart[numStart..pos]);
                     bool isPercentage = true;
                     if (pos < rulesPart.Length && rulesPart[pos] == '#')
                     {
@@ -203,9 +201,8 @@ public static class AdvancedSkillsParser
                 while (pos < rulesPart.Length && char.IsDigit(rulesPart[pos]))
                     pos++;
 
-                if (pos > numStart)
+                if (pos > numStart && int.TryParse(rulesPart[numStart..pos], NumberStyles.Integer, CultureInfo.InvariantCulture, out int value))
                 {
-                    int value = int.Parse(rulesPart[numStart..pos]);
                     bool isPercentage = true;
                     if (pos < rulesPart.Length && rulesPart[pos] == '#')
                     {
@@ -268,7 +265,7 @@ public static class AdvancedSkillsParser
                 int valueStart = pos;
                 while (pos < rulesPart.Length && (char.IsDigit(rulesPart[pos]) || rulesPart[pos] == '.'))
                     pos++;
-                if (valueStart < pos && float.TryParse(rulesPart[valueStart..pos], out float parsedValue))
+                if (valueStart < pos && float.TryParse(rulesPart[valueStart..pos], NumberStyles.Float, CultureInfo.InvariantCulture, out float parsedValue))
                     auraValue = parsedValue;
 
                 while (pos < rulesPart.Length && rulesPart[pos] == ' ')
@@ -332,9 +329,8 @@ public static class AdvancedSkillsParser
                 while (pos < rulesPart.Length && char.IsDigit(rulesPart[pos]))
                     pos++;
 
-                if (pos > numStart)
+                if (pos > numStart && int.TryParse(rulesPart[numStart..pos], NumberStyles.Integer, CultureInfo.InvariantCulture, out int value))
                 {
-                    int value = int.Parse(rulesPart[numStart..pos]);
                     bool isPercentage = true;
                     if (pos < rulesPart.Length && rulesPart[pos] == '#')
                     {
@@ -396,7 +392,7 @@ public static class AdvancedSkillsParser
                     int valueStart = pos;
                     while (pos < rulesPart.Length && (char.IsDigit(rulesPart[pos]) || rulesPart[pos] == '.'))
                         pos++;
-                    if (valueStart < pos && float.TryParse(rulesPart[valueStart..pos], out float parsedValue))
+                    if (valueStart < pos && float.TryParse(rulesPart[valueStart..pos], NumberStyles.Float, CultureInfo.InvariantCulture, out float parsedValue))
                         auraValue = parsedValue;
                 }
                 else
@@ -430,10 +426,10 @@ public static class AdvancedSkillsParser
                     if (lastDigitStart >= 0 && lastDigitEnd > lastDigitStart)
                     {
                         auraName = rulesPart[nameStart..lastDigitStart].Trim();
-                        if (float.TryParse(rulesPart[lastDigitStart..lastDigitEnd], out float val1))
+                        if (float.TryParse(rulesPart[lastDigitStart..lastDigitEnd], NumberStyles.Float, CultureInfo.InvariantCulture, out float val1))
                             auraValue = val1;
                     }
-                    else if (valueStart < pos && float.TryParse(rulesPart[valueStart..pos], out float val2))
+                    else if (valueStart < pos && float.TryParse(rulesPart[valueStart..pos], NumberStyles.Float, CultureInfo.InvariantCulture, out float val2))
                     {
                         auraName = rulesPart[nameStart..valueStart].Trim();
                         auraValue = val2;

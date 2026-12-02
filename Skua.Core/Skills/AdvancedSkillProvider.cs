@@ -1,3 +1,4 @@
+using System.Globalization;
 using Skua.Core.Interfaces;
 using Skua.Core.Models.Monsters;
 using Skua.Core.Models.Skills;
@@ -36,6 +37,12 @@ public class AdvancedSkillProvider : ISkillProvider
 
     public void Load(string skills)
     {
+        _currentCommand.Skills.Clear();
+        _currentCommand.UseRules.Clear();
+        _currentCommand.MatchAny.Clear();
+        _currentCommand.Reset();
+        _lastTargetKey = null;
+
         int index = 0;
         foreach (string command in skills.ToLower().Split('|'))
         {
@@ -109,7 +116,7 @@ public class AdvancedSkillProvider : ISkillProvider
                 int numStart = pos;
                 while (pos < useRule.Length && (char.IsDigit(useRule[pos]) || useRule[pos] == '.'))
                     pos++;
-                if (pos > numStart && float.TryParse(useRule[numStart..pos], out float parsed))
+                if (pos > numStart && float.TryParse(useRule[numStart..pos], NumberStyles.Float, CultureInfo.InvariantCulture, out float parsed))
                     auraValue = parsed;
 
                 while (pos < useRule.Length && useRule[pos] == ' ')
@@ -160,9 +167,8 @@ public class AdvancedSkillProvider : ISkillProvider
                 int numStart = pos;
                 while (pos < useRule.Length && char.IsDigit(useRule[pos]))
                     pos++;
-                if (pos > numStart)
+                if (pos > numStart && int.TryParse(useRule[numStart..pos], NumberStyles.Integer, CultureInfo.InvariantCulture, out int value))
                 {
-                    int value = int.Parse(useRule[numStart..pos]);
                     bool isPercentage = true;
                     if (pos < useRule.Length && useRule[pos] == '#')
                     {
@@ -187,9 +193,8 @@ public class AdvancedSkillProvider : ISkillProvider
                 int numStart = pos;
                 while (pos < useRule.Length && char.IsDigit(useRule[pos]))
                     pos++;
-                if (pos > numStart)
+                if (pos > numStart && int.TryParse(useRule[numStart..pos], NumberStyles.Integer, CultureInfo.InvariantCulture, out int value))
                 {
-                    int value = int.Parse(useRule[numStart..pos]);
                     bool isPercentage = true;
                     if (pos < useRule.Length && useRule[pos] == '#')
                     {
@@ -214,9 +219,8 @@ public class AdvancedSkillProvider : ISkillProvider
                 int numStart = pos;
                 while (pos < useRule.Length && char.IsDigit(useRule[pos]))
                     pos++;
-                if (pos > numStart)
+                if (pos > numStart && int.TryParse(useRule[numStart..pos], NumberStyles.Integer, CultureInfo.InvariantCulture, out int value))
                 {
-                    int value = int.Parse(useRule[numStart..pos]);
                     bool isPercentage = true;
                     if (pos < useRule.Length && useRule[pos] == '#')
                     {
@@ -279,7 +283,7 @@ public class AdvancedSkillProvider : ISkillProvider
                 int numStart = pos;
                 while (pos < useRule.Length && (char.IsDigit(useRule[pos]) || useRule[pos] == '.'))
                     pos++;
-                if (pos > numStart && float.TryParse(useRule[numStart..pos], out float parsed))
+                if (pos > numStart && float.TryParse(useRule[numStart..pos], NumberStyles.Float, CultureInfo.InvariantCulture, out float parsed))
                     auraValue = parsed;
 
                 while (pos < useRule.Length && useRule[pos] == ' ')
@@ -310,8 +314,8 @@ public class AdvancedSkillProvider : ISkillProvider
                 int numStart = pos;
                 while (pos < useRule.Length && char.IsDigit(useRule[pos]))
                     pos++;
-                if (pos > numStart)
-                    rules.Add(new UseRule(SkillRule.Wait, true, int.Parse(useRule[numStart..pos]), shouldSkip));
+                if (pos > numStart && int.TryParse(useRule[numStart..pos], NumberStyles.Integer, CultureInfo.InvariantCulture, out int waitVal))
+                    rules.Add(new UseRule(SkillRule.Wait, true, waitVal, shouldSkip));
                 continue;
             }
 

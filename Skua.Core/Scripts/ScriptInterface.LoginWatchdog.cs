@@ -322,13 +322,23 @@ public partial class ScriptInterface
         return true;
     }
 
+    private readonly object _wdEntryLock = new();
+
+    /// <summary>
+    /// Starts a recovery attempt if one is not already running.
+    /// </summary>
     /// <param name="why">What happened, for the log (starts with a space).</param>
     /// <param name="minLevel">2 = restart the game window straight away instead of resetting the login screen first.</param>
     private void StartRecovery(string why, int minLevel = 1)
     {
-        _wdBusy = true;
-        _wdStalls++;
-        _wdLastAction = Environment.TickCount;
+        lock (_wdEntryLock)
+        {
+            if (_wdBusy)
+                return;
+            _wdBusy = true;
+            _wdStalls++;
+            _wdLastAction = Environment.TickCount;
+        }
         if (_wdStalls == WatchdogBackoffAfter)
             Alert("can't get back in game", $"{WatchdogBackoffAfter} recoveries in a row without getting back in game (last: {why.Trim()}). Still trying, once a minute now.", VibeAlerts.Level.Warning);
         if (_wdStalls == WatchdogSlowAfter)
@@ -348,12 +358,14 @@ public partial class ScriptInterface
         try
         {
             string path = Path.Combine(AppContext.BaseDirectory, "login-watchdog.log");
-            var info = new FileInfo(path);
-            if (info.Exists && info.Length > 1_000_000)
-                info.Delete();
             string who = Servers.CachedUsername ?? "?";
             lock (WdFileLock)
+            {
+                var info = new FileInfo(path);
+                if (info.Exists && info.Length > 1_000_000)
+                    info.Delete();
                 File.AppendAllText(path, $"{DateTime.Now:yyyy-MM-dd HH:mm:ss} [{who}]{message}{Environment.NewLine}");
+            }
         }
         catch { }
     }
@@ -370,15 +382,26 @@ public partial class ScriptInterface
     private void WatchdogRelogin(int delay)
     {
         CancellationTokenSource cts = new();
-        _reloginCTS = cts;
-        _waitForLogin = true;
+        lock (_reloginLock)
+        {
+            _reloginCTS = cts;
+            _waitForLogin = true;
+        }
         try
         {
             Relogin(delay, false, cts);
         }
-        catch (OperationCanceledException)
+        catch (Exception)
         {
-            _waitForLogin = false;
+            lock (_reloginLock)
+            {
+                if (ReferenceEquals(_reloginCTS, cts))
+                {
+                    _reloginCTS = null;
+                    _waitForLogin = false;
+                }
+            }
+            cts.Dispose();
         }
     }
 
@@ -483,12 +506,15 @@ public partial class ScriptInterface
         _ = Task.Run(async () =>
         {
             await Task.Delay(1500);
+            if (_disposed)
+                return;
             // With Auto Relogin on, VibeSkua's own re-login takes care of it; give it a moment to start.
-            for (int i = 0; i < 20 && Options.AutoRelogin && !_waitForLogin; i++)
+            for (int i = 0; i < 20 && Options.AutoRelogin && !_waitForLogin && !_disposed; i++)
                 await Task.Delay(500);
-            if (_waitForLogin || _wdBusy || (Player.Playing && Flash.IsWorldLoaded))
+            if (_disposed || _waitForLogin || _wdBusy || (Player.Playing && Flash.IsWorldLoaded))
             {
-                WdLog(" the game window restarted while in game (crash, freeze, memory limit or graphics switch); auto relogin is logging back in.");
+                if (!_disposed)
+                    WdLog(" the game window restarted while in game (crash, freeze, memory limit or graphics switch); auto relogin is logging back in.");
                 return;
             }
             WdLog(" the game window restarted while in game (crash, freeze, memory limit or graphics switch); logging back in.");
@@ -693,11 +719,14 @@ public partial class ScriptInterface
                 return;
             times.Clear();
         }
-        if (_wdBusy || _waitForLogin || !Manager.ScriptRunning || !Player.LoggedIn)
-            return;
-        if (_lastQuestRelog != 0 && now - _lastQuestRelog < QuestErrorCooldownMs)
-            return;
-        _lastQuestRelog = now | 1;
+        lock (_wdEntryLock)
+        {
+            if (_wdBusy || _waitForLogin || !Manager.ScriptRunning || !Player.LoggedIn)
+                return;
+            if (_lastQuestRelog != 0 && now - _lastQuestRelog < QuestErrorCooldownMs)
+                return;
+            _lastQuestRelog = now | 1;
+        }
         StartFixRecovery($" {what} {needed} times in {QuestErrorWindowMs / 60000} minutes while farming (an AQW bug a relog usually fixes)");
     }
 
@@ -727,8 +756,14 @@ public partial class ScriptInterface
                 return;
             _oneTimeQuest.Clear();
         }
-        bool again = _lastOneTimeQuestFix != 0 && now - _lastOneTimeQuestFix < OneTimeQuestAgainMs;
-        _lastOneTimeQuestFix = now | 1;
+        bool again;
+        lock (_wdEntryLock)
+        {
+            if (_wdBusy || _waitForLogin || !Player.LoggedIn)
+                return;
+            again = _lastOneTimeQuestFix != 0 && now - _lastOneTimeQuestFix < OneTimeQuestAgainMs;
+            _lastOneTimeQuestFix = now | 1;
+        }
         StartFixRecovery($" \"One Time Quest Only\" came {OneTimeQuestCount} times in {OneTimeQuestWindowMs / 1000} seconds", restartClientNow: again);
     }
 
@@ -780,7 +815,8 @@ public partial class ScriptInterface
                 WdLog(attempt == 1 ? " back in game; starting the script again." : $" starting the script again (try {attempt} of 3).");
                 // Started by recovery with nobody there: use the script's saved options. (VibeSkua 2.0.6 waits for
                 // the options window before starting a script; it would sit there until someone clicked it.)
-                IScriptManager scriptManager = CommunityToolkit.Mvvm.DependencyInjection.Ioc.Default.GetRequiredService<IScriptManager>();
+                IScriptManager scriptManager = Manager as IScriptManager
+                    ?? CommunityToolkit.Mvvm.DependencyInjection.Ioc.Default.GetRequiredService<IScriptManager>();
                 bool silent = scriptManager.SilentConfig;
                 scriptManager.SilentConfig = true;
                 Exception? error;
@@ -857,12 +893,17 @@ public partial class ScriptInterface
         }
         if ((count >= 3 || restartClientNow) && Flash is IRestartableGamePlayer player && player.CanRestartClient && ClientRestartAllowed())
         {
+            lock (_wdEntryLock)
+            {
+                if (_wdBusy)
+                    return;
+                _wdBusy = true;
+            }
             lock (_wdFixTimes)
                 _wdFixTimes.Clear();
             string reason = restartClientNow ? "it came back right after the relog" : $"logging out and back in hasn't fixed it ({count} times in 45 minutes)";
             WdLog($"{why}; {reason}. Restarting the whole client (same as closing the tab and starting it again).");
             Alert("whole client restarted", $"{why.Trim()}; {reason}, so the whole client was restarted (it comes back with its script).", VibeAlerts.Level.Warning);
-            _wdBusy = true;
             _ = Task.Run(async () =>
             {
                 try
@@ -899,7 +940,10 @@ public partial class ScriptInterface
             if (File.Exists(file) && long.TryParse(File.ReadAllText(file).Trim(), out long ticks)
                 && DateTime.UtcNow - new DateTime(ticks, DateTimeKind.Utc) < TimeSpan.FromHours(2))
                 return false;
-            File.WriteAllText(file, DateTime.UtcNow.Ticks.ToString());
+            string tmp = file + ".tmp";
+            File.WriteAllText(tmp, DateTime.UtcNow.Ticks.ToString());
+            ClientFileSources.RestrictFilePermissions(tmp);
+            File.Move(tmp, file, true);
             ClientFileSources.RestrictFilePermissions(file);
             return true;
         }

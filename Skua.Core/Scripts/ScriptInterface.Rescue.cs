@@ -289,7 +289,7 @@ public partial class ScriptInterface
                 ScanForRescueCalls();
             }
         }
-        catch { }
+        catch (Exception ex) { WdLog($" rescue tick error: {ex.Message}"); }
         finally { PublishRescueStatus(); }
     }
 
@@ -355,7 +355,7 @@ public partial class ScriptInterface
             {
                 if (RescueStatus.Latest is { } latest)
                 {
-                    RescueStatusSnapshot refreshed = latest with { UpdatedUtc = DateTime.UtcNow, Calling = true };
+                    RescueStatusSnapshot refreshed = latest with { UpdatedUtc = DateTime.UtcNow, Calling = _rsCalling || _rsHoldingHelpers };
                     RescueStatus.Publish(refreshed);
                     RescueCall? call = ReadRescueCall(RescueFile(OwnName));
                     RescueAccountHub.Publish(OwnName, RescueSession.ServerName(Flash),
@@ -406,7 +406,7 @@ public partial class ScriptInterface
             File.Move(tmp, file, true);
             ClientFileSources.RestrictFilePermissions(file);
         }
-        catch { }
+        catch (Exception ex) { WdLog($" failed to write rescue call: {ex.Message}"); }
     }
 
     /// <summary>The call's six fixed lines, then this account's quest progress (field=value lines).</summary>
@@ -485,7 +485,9 @@ public partial class ScriptInterface
                     if (_rsLastHelped.TryGetValue(call.User, out int last) && now - last < cooldownMs)
                         continue;
             }
-            _rsHelping = call.User; _rsPhase = "Joining rescue"; _rsOutcome = "";
+            if (Interlocked.CompareExchange(ref _rsHelping, call.User, null) is not null)
+                return;
+            _rsPhase = "Joining rescue"; _rsOutcome = "";
             _ = Task.Run(() => RescueAsync(call, file));
             return;
         }

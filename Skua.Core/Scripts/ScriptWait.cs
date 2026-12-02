@@ -8,7 +8,7 @@ using Skua.Core.Models.Items;
 
 namespace Skua.Core.Scripts;
 
-public class ScriptWait : IScriptWait
+public class ScriptWait : IScriptWait, IDisposable
 {
     private readonly Lazy<IFlashUtil> _lazyFlash;
     private readonly Lazy<IScriptPlayer> _lazyPlayer;
@@ -81,6 +81,7 @@ public class ScriptWait : IScriptWait
     private readonly AutoResetEvent _itemBuyEvent = new(false);
     private readonly AutoResetEvent _itemSellEvent = new(false);
     private readonly AutoResetEvent _bankLoadEvent = new(false);
+    private volatile bool _disposed;
 
     public bool OverrideTimeout { get; set; } = false;
     public int PlayerActionTimeout { get; set; } = 15;
@@ -127,9 +128,11 @@ public class ScriptWait : IScriptWait
 
     public bool ForMapLoad(string name, int timeout = 20)
     {
+        if (string.IsNullOrEmpty(name))
+            return false;
         int dashIndex = name.IndexOf('-');
         string cleanName = (dashIndex >= 0 ? name.Substring(0, dashIndex) : name).ToLower();
-        bool mapNameWait = ForTrue(() => Map.Name == cleanName, OverrideTimeout ? MapActionTimeout : timeout);
+        bool mapNameWait = ForTrue(() => !Player.Playing || Map.Name == cleanName, OverrideTimeout ? MapActionTimeout : timeout);
         return mapNameWait && ForTrue(() => !Player.Playing || Map.Loaded, OverrideTimeout ? MapActionTimeout : timeout);
     }
 
@@ -160,12 +163,12 @@ public class ScriptWait : IScriptWait
 
     public bool ForItemBuy(int timeout = 10)
     {
-        return _itemBuyEvent.WaitOne((OverrideTimeout ? ItemActionTimeout : timeout) * WAIT_SLEEP);
+        return WaitEventWithScriptCancel(_itemBuyEvent, (OverrideTimeout ? ItemActionTimeout : timeout) * WAIT_SLEEP);
     }
 
     public bool ForItemSell(int timeout = 10)
     {
-        return _itemSellEvent.WaitOne((OverrideTimeout ? ItemActionTimeout : timeout) * WAIT_SLEEP);
+        return WaitEventWithScriptCancel(_itemSellEvent, (OverrideTimeout ? ItemActionTimeout : timeout) * WAIT_SLEEP);
     }
 
     public bool ForItemEquip(int id, int timeout = 10)
@@ -220,7 +223,26 @@ public class ScriptWait : IScriptWait
 
     public bool ForBankLoad(int timeout = 20)
     {
-        return _bankLoadEvent.WaitOne(timeout * WAIT_SLEEP);
+        return WaitEventWithScriptCancel(_bankLoadEvent, timeout * WAIT_SLEEP);
+    }
+
+    private bool WaitEventWithScriptCancel(AutoResetEvent ev, int timeoutMs)
+    {
+        if (_disposed || timeoutMs < 0)
+            return false;
+
+        try
+        {
+            CancellationToken token = Manager.ScriptCts?.Token ?? CancellationToken.None;
+            if (token.CanBeCanceled)
+                return WaitHandle.WaitAny(new WaitHandle[] { ev, token.WaitHandle }, timeoutMs) == 0;
+
+            return ev.WaitOne(timeoutMs);
+        }
+        catch (ObjectDisposedException)
+        {
+            return false;
+        }
     }
 
     public bool ForQuestAccept(int id, int timeout = 14)
@@ -257,12 +279,12 @@ public class ScriptWait : IScriptWait
 
     public bool For(Func<object> function, object value, int timeout = 10)
     {
-        return ForTrue(() => function() == value, timeout);
+        return ForTrue(() => Equals(function(), value), timeout);
     }
 
     public async ValueTask<bool> ForAsync(Func<object> function, object value, int timeout = 10, CancellationToken token = default)
     {
-        return await ForTrueAsync(() => function() == value, timeout, token: token);
+        return await ForTrueAsync(() => Equals(function(), value), timeout, token: token);
     }
 
     public bool ForTrue(Func<bool> predicate, int timeout, int sleepOverride = -1)
@@ -289,12 +311,14 @@ public class ScriptWait : IScriptWait
     public bool ForTrue(Func<bool> predicate, Action? loopFunction, int sleepOverride, CancellationToken token)
     {
         WaitIfScriptThreadPaused();
-        while (!SafeEvaluate(predicate) && !Manager.ShouldExit && !token.IsCancellationRequested)
+        while (!SafeEvaluate(predicate))
         {
+            if (Manager.ShouldExit || token.IsCancellationRequested)
+                return false;
             WaitIfScriptThreadPaused();
             loopFunction?.Invoke();
-            if (token.IsCancellationRequested)
-                break;
+            if (Manager.ShouldExit || token.IsCancellationRequested)
+                return false;
             Thread.Sleep(sleepOverride == -1 ? WAIT_SLEEP : sleepOverride);
         }
         return true;
@@ -313,8 +337,10 @@ public class ScriptWait : IScriptWait
         bool completed = false;
         try
         {
-            while (!SafeEvaluate(predicate) && !Manager.ShouldExit)
+            while (!SafeEvaluate(predicate))
             {
+                if (Manager.ShouldExit)
+                    return false;
                 WaitIfScriptThreadPaused();
                 if (timeout > 0 && counter >= timeout)
                     return false;
@@ -339,8 +365,10 @@ public class ScriptWait : IScriptWait
         bool completed = false;
         try
         {
-            while (!SafeEvaluate(predicate) && !Manager.ShouldExit && !token.IsCancellationRequested)
+            while (!SafeEvaluate(predicate))
             {
+                if (Manager.ShouldExit || token.IsCancellationRequested)
+                    return false;
                 WaitIfScriptThreadPaused();
                 if (timeout > 0 && counter >= timeout)
                     return false;
@@ -370,6 +398,9 @@ public class ScriptWait : IScriptWait
                 Manager.ScriptPauseEvent.Wait(Manager.ScriptCts?.Token ?? CancellationToken.None);
             }
             catch (OperationCanceledException)
+            {
+            }
+            catch (ObjectDisposedException)
             {
             }
         }
@@ -413,7 +444,7 @@ public class ScriptWait : IScriptWait
     }
     public bool ForActionCooldown(GameActions action, int timeout = 40)
     {
-        return ForActionCooldown(lockedActions[action], OverrideTimeout ? GameActionTimeout : timeout);
+        return lockedActions.TryGetValue(action, out string? key) && ForActionCooldown(key, OverrideTimeout ? GameActionTimeout : timeout);
     }
 
     public bool ForActionCooldown(string action, int timeout = 40)
@@ -423,23 +454,38 @@ public class ScriptWait : IScriptWait
 
     public bool IsActionAvailable(GameActions action)
     {
-        return IsActionAvailable(lockedActions[action]);
+        return lockedActions.TryGetValue(action, out string? key) && IsActionAvailable(key);
     }
 
     public bool IsActionAvailable(string action)
     {
         if (!Player.Playing)
             return false;
-        long time = new DateTimeOffset(DateTime.Now).ToUnixTimeMilliseconds();
+        long time = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         try
         {
-            GameActionLock locked = JsonConvert.DeserializeObject<GameActionLock>(Flash.GetGameObject($"world.lock.{action}")!);
+            string? raw = Flash.GetGameObject($"world.lock.{action}");
+            if (string.IsNullOrEmpty(raw))
+                return false;
+            GameActionLock locked = JsonConvert.DeserializeObject<GameActionLock>(raw);
             return time - locked.TS >= locked.CD;
         }
         catch
         {
             return false;
         }
+    }
+
+    public void Dispose()
+    {
+        if (_disposed)
+            return;
+        _disposed = true;
+        StrongReferenceMessenger.Default.UnregisterAll(this);
+        _itemBuyEvent.Dispose();
+        _itemSellEvent.Dispose();
+        _bankLoadEvent.Dispose();
+        GC.SuppressFinalize(this);
     }
 
     private readonly Dictionary<GameActions, string> lockedActions = new()
