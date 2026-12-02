@@ -20,7 +20,6 @@ internal sealed class SharedRescueSettings : IDisposable
     private readonly string _path;
     private readonly Mutex _writer;
     private readonly FileSystemWatcher _watcher;
-    private readonly Timer _fallback;
     private readonly object _gate = new();
     private State _state = new(false, [], 0);
     private bool _disposed;
@@ -39,7 +38,6 @@ internal sealed class SharedRescueSettings : IDisposable
         _watcher.Changed += OnFileChanged; _watcher.Created += OnFileChanged;
         _watcher.Deleted += OnFileChanged; _watcher.Renamed += OnFileChanged;
         _watcher.EnableRaisingEvents = true;
-        _fallback = new Timer(_ => Reload(), null, 500, 500);
     }
     internal bool Enabled { get { lock (_gate) return _state.Enabled; } }
     internal int DelayMinutes { get { lock (_gate) return _state.DelayMinutes; } }
@@ -161,6 +159,6 @@ internal sealed class SharedRescueSettings : IDisposable
     public void Dispose()
     {
         lock (_gate) { if (_disposed) return; _disposed = true; }
-        _watcher.Dispose(); _fallback.Dispose(); _writer.Dispose(); Changed = null;
+        _watcher.Dispose(); _writer.Dispose(); Changed = null;
     }
 }

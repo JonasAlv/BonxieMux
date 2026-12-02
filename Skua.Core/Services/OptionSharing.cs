@@ -104,9 +104,12 @@ public static class OptionSharing
                 {
                     if (JsonSerializer.Deserialize<SharedOptionCommand>(File.ReadAllText(file)) is { } command)
                         commands.Add(command);
-                    File.Delete(file);
                 }
                 catch { }
+                finally
+                {
+                    try { File.Delete(file); } catch { }
+                }
             }
         }
         catch { }
@@ -134,8 +137,21 @@ public static class OptionSharing
                 PropertyInfo? p = SharedProperties(options).FirstOrDefault(x => x.Name == name);
                 if (p is null)
                     break;
-                object value = p.PropertyType == typeof(bool) ? bool.Parse(text)
-                    : p.PropertyType == typeof(int) ? int.Parse(text, System.Globalization.CultureInfo.InvariantCulture) : text;
+                object? value;
+                if (p.PropertyType == typeof(bool))
+                {
+                    if (!bool.TryParse(text, out bool b)) break;
+                    value = b;
+                }
+                else if (p.PropertyType == typeof(int))
+                {
+                    if (!int.TryParse(text, System.Globalization.CultureInfo.InvariantCulture, out int n)) break;
+                    value = n;
+                }
+                else
+                {
+                    value = text;
+                }
                 if (!Equals(p.GetValue(options), value))
                 {
                     using (Skua.Core.Scripts.ScriptOption.BeginSharedOptionApply())

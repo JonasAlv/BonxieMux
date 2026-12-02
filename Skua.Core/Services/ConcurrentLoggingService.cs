@@ -1,15 +1,15 @@
-using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Threading.Channels;
 
 namespace Skua.Core.Services;
 
 public class ConcurrentLoggingService : IDisposable
 {
-    private readonly ConcurrentQueue<LogEntry> _logQueue = new();
-    private readonly SemaphoreSlim _queueSemaphore = new(0);
+    private readonly Channel<LogEntry> _logChannel = Channel.CreateUnbounded<LogEntry>(new UnboundedChannelOptions { SingleReader = true });
     private readonly CancellationTokenSource _cts = new();
     private readonly Action<LogEntry> _logAction;
-    private Task? _processingTask;
+    private readonly Task _processingTask;
+    private int _disposed;
 
     public ConcurrentLoggingService(Action<LogEntry> logAction)
     {
@@ -19,6 +19,9 @@ public class ConcurrentLoggingService : IDisposable
 
     public void Log(string message, LogLevel level = LogLevel.Info, string? category = null)
     {
+        if (Volatile.Read(ref _disposed) == 1)
+            return;
+
         LogEntry entry = new()
         {
             Message = message,
@@ -28,28 +31,22 @@ public class ConcurrentLoggingService : IDisposable
             ThreadId = Thread.CurrentThread.ManagedThreadId
         };
 
-        _logQueue.Enqueue(entry);
-        _queueSemaphore.Release();
+        _logChannel.Writer.TryWrite(entry);
     }
 
     private async Task ProcessLogsAsync(CancellationToken ct)
     {
         try
         {
-            while (!ct.IsCancellationRequested)
+            await foreach (LogEntry entry in _logChannel.Reader.ReadAllAsync(ct).ConfigureAwait(false))
             {
-                await _queueSemaphore.WaitAsync(ct);
-
-                while (_logQueue.TryDequeue(out LogEntry? entry))
+                try
                 {
-                    try
-                    {
-                        _logAction(entry);
-                    }
-                    catch (Exception ex)
-                    {
-                        Trace.WriteLine($"Error processing log: {ex.Message}");
-                    }
+                    _logAction(entry);
+                }
+                catch (Exception ex)
+                {
+                    Trace.WriteLine($"Error processing log: {ex.Message}");
                 }
             }
         }
@@ -60,10 +57,12 @@ public class ConcurrentLoggingService : IDisposable
 
     public void Dispose()
     {
+        if (Interlocked.Exchange(ref _disposed, 1) == 1)
+            return;
+
+        _logChannel.Writer.TryComplete();
         _cts.Cancel();
-        _processingTask?.Wait(TimeSpan.FromSeconds(5));
-        _cts.Dispose();
-        _queueSemaphore?.Dispose();
+        _ = _processingTask.ContinueWith(_ => _cts.Dispose(), TaskScheduler.Default);
     }
 }
 

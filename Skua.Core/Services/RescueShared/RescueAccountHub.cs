@@ -73,8 +73,18 @@ internal static class RescueAccountHub
             Directory.CreateDirectory(Root);
             ClientFileSources.RestrictDirectoryPermissions(Root);
             string reqPath = RequestPath(account);
-            File.WriteAllText(reqPath, JsonSerializer.Serialize(new ManualRequest(Guid.NewGuid().ToString("N"), DateTime.UtcNow)), new UTF8Encoding(false));
-            ClientFileSources.RestrictFilePermissions(reqPath);
+            string tempPath = $"{reqPath}.{Guid.NewGuid():N}.tmp";
+            try
+            {
+                File.WriteAllText(tempPath, JsonSerializer.Serialize(new ManualRequest(Guid.NewGuid().ToString("N"), DateTime.UtcNow)), new UTF8Encoding(false));
+                ClientFileSources.RestrictFilePermissions(tempPath);
+                File.Move(tempPath, reqPath, true);
+                ClientFileSources.RestrictFilePermissions(reqPath);
+            }
+            finally
+            {
+                try { if (File.Exists(tempPath)) File.Delete(tempPath); } catch { }
+            }
             return $"Manual help request sent to {account}.";
         }
         catch (Exception ex) { return $"Couldn't send the request to {account}: {ex.Message}"; }

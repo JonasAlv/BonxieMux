@@ -1,5 +1,4 @@
-﻿using CommunityToolkit.Mvvm.DependencyInjection;
-using Skua.Core.Interfaces;
+﻿using Skua.Core.Interfaces;
 using Skua.Core.Interfaces.ViewModels;
 using Skua.Core.Models;
 using Skua.Core.Models.Items;
@@ -19,7 +18,10 @@ public class GrabberService : IGrabberService
         IScriptHouseInv house,
         IScriptTempInv tempInv,
         IScriptMonster monsters,
-        IScriptMap map)
+        IScriptMap map,
+        IDialogService dialogService,
+        IScriptPlayer player,
+        IScriptKill kill)
     {
         _shops = shops;
         _quests = quests;
@@ -29,6 +31,9 @@ public class GrabberService : IGrabberService
         _tempInv = tempInv;
         _monsters = monsters;
         _map = map;
+        _dialogService = dialogService;
+        _player = player;
+        _kill = kill;
     }
 
     private readonly IScriptShop _shops;
@@ -39,6 +44,9 @@ public class GrabberService : IGrabberService
     private readonly IScriptTempInv _tempInv;
     private readonly IScriptMonster _monsters;
     private readonly IScriptMap _map;
+    private readonly IDialogService _dialogService;
+    private readonly IScriptPlayer _player;
+    private readonly IScriptKill _kill;
 
     public List<object> Grab(GrabberTypes grabType)
     {
@@ -99,17 +107,20 @@ public class GrabberService : IGrabberService
             return;
         }
 
-        List<MapItem> mapItems = objects.Cast<MapItem>().ToList();
-        IScriptMap map = Ioc.Default.GetService<IScriptMap>()!;
-        IDialogService dialogService = Ioc.Default.GetService<IDialogService>()!;
+        List<MapItem> mapItems = objects.OfType<MapItem>().ToList();
+        if (mapItems.Count == 0)
+        {
+            progress.Report("No valid map items selected.");
+            return;
+        }
         progress.Report(mapItems.Count == 1
             ? $"Getting Map Item [{mapItems[0].ID}, input quantity..."
             : $"Getting {mapItems.Count} Map Items, input quantity...");
 
-        var dialog = dialogService.CreateInputDialog(
+        var dialog = _dialogService.CreateInputDialog(
             $"{(mapItems.Count == 1 ? $"Getting {mapItems[0].ID}" : $"Getting {mapItems.Count} Map Items")}",
             (string)$"Quantity:");
-        if (dialogService.ShowDialog(dialog) != true)
+        if (_dialogService.ShowDialog(dialog) != true)
         {
             progress.Report("Cancelled.");
             return;
@@ -121,7 +132,7 @@ public class GrabberService : IGrabberService
         {
             if (mapItems.Count == 1)
             {
-                await Task.Run(() => map.GetMapItem(mapItems[0].ID, result), token);
+                await Task.Run(() => _map.GetMapItem(mapItems[0].ID, result), token);
                 progress.Report("Map item acquired.");
                 return;
             }
@@ -129,7 +140,7 @@ public class GrabberService : IGrabberService
             for (int index = 0; index < mapItems.Count; index++)
             {
                 progress.Report($"Getting {mapItems[index].ID} x{result}");
-                await Task.Run(() => map.GetMapItem(mapItems[index].ID, result), token);
+                await Task.Run(() => _map.GetMapItem(mapItems[index].ID, result), token);
                 if (index != mapItems.Count - 1)
                     await Task.Delay(1000, token);
             }
@@ -152,11 +163,15 @@ public class GrabberService : IGrabberService
             return;
         }
 
-        Monster monster = objects.Cast<Monster>().ToList()[0];
-        IScriptMap map = Ioc.Default.GetService<IScriptMap>()!;
+        Monster? monster = objects.OfType<Monster>().FirstOrDefault();
+        if (monster is null)
+        {
+            progress.Report("No valid monsters selected.");
+            return;
+        }
         try
         {
-            await Task.Run(() => map.Jump(monster.Cell, "Left"), token);
+            await Task.Run(() => _map.Jump(monster.Cell, "Left"), token);
         }
         catch (Exception ex)
         {
@@ -174,7 +189,12 @@ public class GrabberService : IGrabberService
             progress.Report("No monsters found/selected.");
             return;
         }
-        List<Monster> monsters = objects.Cast<Monster>().ToList();
+        List<Monster> monsters = objects.OfType<Monster>().ToList();
+        if (monsters.Count == 0)
+        {
+            progress.Report("No valid monsters selected.");
+            return;
+        }
         try
         {
             await Task.Run(async () =>
@@ -207,38 +227,38 @@ public class GrabberService : IGrabberService
 
         return;
 
-        static void Kill(Monster monster, CancellationToken token)
+        void Kill(Monster monster, CancellationToken token)
         {
-            if (monster.Cell != Ioc.Default.GetService<IScriptPlayer>()!.Cell)
-                Ioc.Default.GetService<IScriptMap>()!.Jump(monster.Cell, "Left");
+            if (monster.Cell != _player.Cell)
+                _map.Jump(monster.Cell, "Left");
 
-            Ioc.Default.GetService<IScriptKill>()!.Monster(monster, token);
+            _kill.Monster(monster, token);
         }
     }
 
     public async Task BankToInv(IList<object>? objects, IProgress<string> progress, CancellationToken token)
     {
-        await DefaultItemBaseTask("Unbanking", id => Ioc.Default.GetService<IScriptBank>()!.ToInventory(id), objects, progress, token);
+        await DefaultItemBaseTask("Unbanking", id => _bank.ToInventory(id), objects, progress, token);
     }
 
     public async Task HouseInvToBank(IList<object>? objects, IProgress<string> progress, CancellationToken token)
     {
-        await DefaultItemBaseTask("Banking", id => Ioc.Default.GetService<IScriptHouseInv>()!.ToBank(id), objects, progress, token);
+        await DefaultItemBaseTask("Banking", id => _house.ToBank(id), objects, progress, token);
     }
 
     public async Task RegisterQuests(IList<object>? objects, IProgress<string> progress, CancellationToken token)
     {
-        await DefaultQuestTask("Registering", Ioc.Default.GetService<IScriptQuest>()!.RegisterQuests, objects, progress, token);
+        await DefaultQuestTask("Registering", _quests.RegisterQuests, objects, progress, token);
     }
 
     public async Task AcceptQuests(IList<object>? objects, IProgress<string> progress, CancellationToken token)
     {
-        await DefaultQuestTask("Accepting", Ioc.Default.GetService<IScriptQuest>()!.EnsureAccept, objects, progress, token);
+        await DefaultQuestTask("Accepting", _quests.EnsureAccept, objects, progress, token);
     }
 
     public async Task OpenQuests(IList<object>? objects, IProgress<string> progress, CancellationToken token)
     {
-        await DefaultQuestTask("Showing", Ioc.Default.GetService<IScriptQuest>()!.Load, objects, progress, token);
+        await DefaultQuestTask("Showing", _quests.Load, objects, progress, token);
     }
 
     public async Task UpdateQuest(IList<object>? objects, IProgress<string> progress, CancellationToken token)
@@ -278,15 +298,15 @@ public class GrabberService : IGrabberService
         try
         {
             progress.Report($"Fake completing {questName}...");
-            await Task.Run(() => Ioc.Default.GetService<IScriptQuest>()!.UpdateQuest(questId), token);
+            await Task.Run(() => _quests.UpdateQuest(questId), token);
             progress.Report($"Fake completed {questName}.");
         }
-        catch
+        catch (Exception ex)
         {
             if (token.IsCancellationRequested)
-            progress.Report("Task cancelled.");
+                progress.Report("Task cancelled.");
             else
-                progress.Report("Failed to complete quest.");
+                progress.Report($"Failed to complete quest: {ex.Message}");
         }
     }
 
@@ -300,17 +320,17 @@ public class GrabberService : IGrabberService
 
         IEnumerable<int>? questIds = objects.First() switch
         {
-            Quest => objects.Cast<Quest>().Select(q => q.ID),
-            MapItem => objects.Cast<MapItem>().Select(m => m.QuestID),
+            Quest => objects.OfType<Quest>().Select(q => q.ID),
+            MapItem => objects.OfType<MapItem>().Select(m => m.QuestID),
             _ => null
         };
         try
         {
             if (questIds is not null)
             {
-                IEnumerable<int> enumerable = questIds as int[] ?? questIds.ToArray();
-                progress.Report($"{identifier} {enumerable.Count()} quests...");
-                await Task.Run(() => action(enumerable.ToArray()), token);
+                int[] ids = questIds as int[] ?? questIds.ToArray();
+                progress.Report($"{identifier} {ids.Length} quests...");
+                await Task.Run(() => action(ids), token);
                 progress.Report("Finished.");
             }
         }
@@ -331,10 +351,15 @@ public class GrabberService : IGrabberService
             return;
         }
 
-        ShopInfo shopInfo = objects.Cast<ShopInfo>().First();
+        ShopInfo? shopInfo = objects.OfType<ShopInfo>().FirstOrDefault();
+        if (shopInfo is null)
+        {
+            progress.Report("No valid shop selected.");
+            return;
+        }
         try
         {
-            await Task.Run(() => Ioc.Default.GetService<IScriptShop>()!.Load(shopInfo.ID), token);
+            await Task.Run(() => _shops.Load(shopInfo.ID), token);
             progress.Report($"Shop {shopInfo.Name} [{shopInfo.ID}] loaded.");
         }
         catch (Exception ex)
@@ -356,7 +381,7 @@ public class GrabberService : IGrabberService
         return SellItemImpl(objects, progress, token);
     }
 
-    private static async Task BuyItemsImpl(IList<object>? objects, IProgress<string> progress, CancellationToken token)
+    private async Task BuyItemsImpl(IList<object>? objects, IProgress<string> progress, CancellationToken token)
     {
         if (objects is null || objects.Count == 0)
         {
@@ -364,23 +389,24 @@ public class GrabberService : IGrabberService
             return;
         }
 
-        IDialogService dialogService = Ioc.Default.GetService<IDialogService>()!;
-        IScriptShop shop = Ioc.Default.GetService<IScriptShop>()!;
-        IScriptPlayer player = Ioc.Default.GetService<IScriptPlayer>()!;
-
-        List<ShopItem> items = objects.Cast<ShopItem>().ToList();
+        List<ShopItem> items = objects.OfType<ShopItem>().ToList();
+        if (items.Count == 0)
+        {
+            progress.Report("No valid shop items selected.");
+            return;
+        }
         if (items.Count == 1)
         {
             ShopItem item = items[0];
             if (item is { Coins: true, Cost: > 0 })
             {
-                WarnAcPurchase(progress, dialogService);
+                WarnAcPurchase(progress, _dialogService);
                 return;
             }
 
             progress.Report($"Buying {item.Name}, input quantity...");
-            IInputDialogViewModel dialog = dialogService.CreateInputDialog($"Buying {item.Name}", $"Buy quantity (Cost: {item.Cost} {(item.Coins ? "AC" : "Gold")})");
-            if (dialogService.ShowDialog(dialog) != true)
+            IInputDialogViewModel dialog = _dialogService.CreateInputDialog($"Buying {item.Name}", $"Buy quantity (Cost: {item.Cost} {(item.Coins ? "AC" : "Gold")})");
+            if (_dialogService.ShowDialog(dialog) != true)
             {
                 progress.Report("Cancelled.");
                 return;
@@ -390,19 +416,19 @@ public class GrabberService : IGrabberService
                 return;
 
             quantity = Math.Clamp(quantity, 1, item.MaxStack);
-            int totalCost = item.Cost * quantity;
-            if (!item.Coins && totalCost > player.Gold)
+            long totalCost = (long)item.Cost * quantity;
+            if (!item.Coins && totalCost > _player.Gold)
             {
                 progress.Report($"Not enough gold. Total: {totalCost:#,0}");
-                dialogService.ShowMessageBox(
-                    $"Not enough gold to buy {quantity} {item.Name}.\r\nTotal: {totalCost:#,0}\r\nNeeded: {totalCost - player.Gold:#,0}",
+                _dialogService.ShowMessageBox(
+                    $"Not enough gold to buy {quantity} {item.Name}.\r\nTotal: {totalCost:#,0}\r\nNeeded: {totalCost - _player.Gold:#,0}",
                     "Not enough gold");
                 return;
             }
 
             try
             {
-                await Task.Run(() => shop.BuyItem(item.ID, item.ShopItemID, quantity), token);
+                await Task.Run(() => _shops.BuyItem(item.ID, item.ShopItemID, quantity), token);
                 progress.Report($"Bought {quantity} {item.Name}");
             }
             catch (Exception ex)
@@ -418,16 +444,16 @@ public class GrabberService : IGrabberService
 
         if (items.Any(i => i.Coins && i.Cost > 0))
         {
-            WarnAcPurchase(progress, dialogService);
+            WarnAcPurchase(progress, _dialogService);
             return;
         }
 
-        int totalGoldCost = items.Where(i => !i.Coins).Sum(i => i.Cost);
-        if (totalGoldCost > player.Gold)
+        long totalGoldCost = items.Where(i => !i.Coins).Sum(i => (long)i.Cost);
+        if (totalGoldCost > _player.Gold)
         {
             progress.Report($"Not enough gold. Total: {totalGoldCost:#,0}");
-            dialogService.ShowMessageBox(
-                $"Not enough gold to buy the {items.Count} items.\r\nTotal: {totalGoldCost:#,0}\r\nNeeded: {totalGoldCost - player.Gold:#,0}",
+            _dialogService.ShowMessageBox(
+                $"Not enough gold to buy the {items.Count} items.\r\nTotal: {totalGoldCost:#,0}\r\nNeeded: {totalGoldCost - _player.Gold:#,0}",
                 "Not enough gold");
             return;
         }
@@ -437,7 +463,7 @@ public class GrabberService : IGrabberService
             for (int index = 0; index < items.Count; index++)
             {
                 ShopItem item = items[index];
-                await Task.Run(() => shop.BuyItem(item.ID), token);
+                await Task.Run(() => _shops.BuyItem(item.ID), token);
                 progress.Report($"Bought {item.Name}");
                 if (index != items.Count - 1)
                     await Task.Delay(1000, token);
@@ -452,9 +478,8 @@ public class GrabberService : IGrabberService
         }
     }
 
-    private static async Task SellItemImpl(IList<object>? objects, IProgress<string> progress, CancellationToken token)
+    private async Task SellItemImpl(IList<object>? objects, IProgress<string> progress, CancellationToken token)
     {
-        IDialogService dialogService = Ioc.Default.GetService<IDialogService>()!;
         if (objects is null || objects.Count == 0)
         {
             progress.Report("No items found/selected.");
@@ -464,24 +489,28 @@ public class GrabberService : IGrabberService
         if (objects.Count > 1)
         {
             progress.Report("Warning");
-            dialogService.ShowMessageBox($"ATTENTION - {objects.Count} items selected!\nPlease sell 1 item at a time to prevent losses.", "Selling item - Warning");
+            _dialogService.ShowMessageBox($"ATTENTION - {objects.Count} items selected!\nPlease sell 1 item at a time to prevent losses.", "Selling item - Warning");
             return;
         }
 
-        InventoryItem item = objects.Cast<InventoryItem>().First();
+        InventoryItem? item = objects.OfType<InventoryItem>().FirstOrDefault();
+        if (item is null)
+        {
+            progress.Report("No valid inventory item selected.");
+            return;
+        }
         if (item.Equipped)
         {
-            dialogService.ShowMessageBox("Cannot sell equipped item.", "Sell item");
+            _dialogService.ShowMessageBox("Cannot sell equipped item.", "Sell item");
             return;
         }
 
         progress.Report($"Selling {item.Name}, input quantity...");
-        IScriptShop shop = Ioc.Default.GetService<IScriptShop>()!;
         try
         {
             int maxQty = item.Category == ItemCategory.Class ? 1 : item.Quantity;
-            IInputDialogViewModel dialog = dialogService.CreateInputDialog($"Selling {item.Name}", $"Sell quantity (Currently has: {maxQty})");
-            if (dialogService.ShowDialog(dialog) != true)
+            IInputDialogViewModel dialog = _dialogService.CreateInputDialog($"Selling {item.Name}", $"Sell quantity (Currently has: {maxQty})");
+            if (_dialogService.ShowDialog(dialog) != true)
             {
                 progress.Report("Cancelled.");
                 return;
@@ -491,7 +520,7 @@ public class GrabberService : IGrabberService
                 return;
 
             quantity = Math.Clamp(quantity, 1, maxQty);
-            await Task.Run(() => shop.SellItem(item.ID, quantity), token);
+            await Task.Run(() => _shops.SellItem(item.ID, quantity), token);
             progress.Report($"Sold {quantity} {item.Name}");
         }
         catch (Exception ex)
@@ -509,159 +538,9 @@ public class GrabberService : IGrabberService
         dialogService.ShowMessageBox("Don't use this to buy AC items that aren't 0 AC.", "AC Item");
     }
 
-    /*public async Task BuyItems(IList<object>? objects, IProgress<string> progress, CancellationToken token)
-    {
-        if (objects is null || objects.Count == 0)
-        {
-            progress.Report("No items found/selected.");
-            return;
-        }
-        IDialogService dialogService = Ioc.Default.GetService<IDialogService>()!;
-        IScriptShop shop = Ioc.Default.GetService<IScriptShop>()!;
-        IScriptPlayer player = Ioc.Default.GetService<IScriptPlayer>()!;
-
-        List<ShopItem> items = objects.Cast<ShopItem>().ToList();
-        if (items.Count == 1)
-        {
-            ShopItem item = items[0];
-            if (item is { Coins: true, Cost: > 0 })
-            {
-                ACWarning(progress, dialogService);
-                return;
-            }
-            progress.Report($"Buying {item.Name}, input quantity...");
-            InputDialogViewModel dialog = new((string)$"Buying {item.Name}", (string)$"Buy quantity (Cost: {item.Cost} {(item.Coins ? "AC" : "Gold")})");
-            if (dialogService.ShowDialog(dialog) != true)
-            {
-                progress.Report("Cancelled.");
-                return;
-            }
-
-            if (!int.TryParse(dialog.DialogTextInput, out int result))
-                return;
-
-            if (result > item.MaxStack)
-                result = item.MaxStack;
-            int totalCost = item.Cost * result;
-            if (!item.Coins && totalCost > player.Gold)
-            {
-                progress.Report($"Not enough gold. Total: {totalCost:#,0}");
-                dialogService.ShowMessageBox($"Not enough gold to buy {result} {item.Name}.\r\nTotal: {totalCost:#,0}\r\nNeeded: {totalCost - player.Gold:#,0}", "Not enough gold");
-                return;
-            }
-            try
-            {
-                await Task.Run(() => shop.BuyItem(item.ID, item.ShopItemID, result), token);
-                progress.Report($"Bought {result} {item.Name}");
-                return;
-            }
-            catch (Exception ex)
-            {
-                if (token.IsCancellationRequested)
-                    progress.Report("Task cancelled.");
-                else
-                    progress.Report($"Operation failed: {ex.Message}");
-            }
-        }
-
-        List<ShopItem> coinItems = new();
-        List<ShopItem> goldItems = new();
-        foreach (ShopItem item in items)
-        {
-            if (item.Coins)
-                coinItems.Add(item);
-            else
-                goldItems.Add(item);
-        }
-
-        if (coinItems.Count > 0 && coinItems.Sum(item => item.Cost) > 0)
-        {
-            ACWarning(progress, dialogService);
-            return;
-        }
-        int totalGoldCost = 0;
-        if (goldItems.Count > 0 && (totalGoldCost = goldItems.Sum(i => i.Cost)) > player.Gold)
-        {
-            progress.Report($"Not enough gold. Total: {totalGoldCost}");
-            dialogService.ShowMessageBox($"Not enough gold to buy the {items.Count} items.\r\nTotal: {totalGoldCost:#,0}\r\nNeeded: {totalGoldCost - player.Gold:#,0}", "Not enough gold");
-            return;
-        }
-        try
-        {
-            for (int index = 0; index < items.Count; index++)
-            {
-                await Task.Run(() => shop.BuyItem(items[index].ID), token);
-                progress.Report($"Bought {items[index].Name}");
-                if (index != items.Count - 1)
-                    await Task.Delay(1000, token);
-            }
-        }
-        catch (Exception ex)
-        {
-            if (token.IsCancellationRequested)
-                progress.Report("Task cancelled.");
-            else
-                progress.Report($"Operation failed: {ex.Message}");
-        }
-
-        return;
-
-        static void ACWarning(IProgress<string> p, IDialogService dialogService)
-        {
-            p.Report("AC item - Cancelled");
-            dialogService.ShowMessageBox("Don't use this to buy AC items that aren't 0 AC.", "AC Item");
-        }
-    }*/
-
-    /*public async Task SellItem(IList<object>? objects, IProgress<string> progress, CancellationToken token)
-    {
-        IDialogService dialogService = Ioc.Default.GetService<IDialogService>()!;
-        if (objects is null || objects.Count == 0)
-        {
-            progress.Report("No items found/selected.");
-            return;
-        }
-        if (objects.Count > 1)
-        {
-            progress.Report("Warning");
-            dialogService.ShowMessageBox($"ATTENTION - {objects.Count} items selected!\nPlease sell 1 item at a time to prevent losses.", "Selling item - Warning");
-            return;
-        }
-        InventoryItem item = objects.Cast<InventoryItem>().First();
-        if (item.Equipped)
-        {
-            dialogService.ShowMessageBox("Cannot sell equipped item.", "Sell item");
-            return;
-        }
-        progress.Report($"Selling {item.Name}, input quantity...");
-        IScriptShop shop = Ioc.Default.GetService<IScriptShop>()!;
-        try
-        {
-            InputDialogViewModel dialog = new((string)$"Selling {item.Name}", (string)$"Sell quantity (Currently has: {(item.Category == ItemCategory.Class ? 1 : item.Quantity)})");
-            if (dialogService.ShowDialog(dialog) != true)
-            {
-                progress.Report("Cancelled.");
-                return;
-            }
-
-            if (!int.TryParse(dialog.DialogTextInput, out int result))
-                return;
-
-            await Task.Run(() => shop.SellItem(item.ID, result), token);
-            progress.Report($"Sold {result} {item.Name}");
-        }
-        catch (Exception ex)
-        {
-            if (token.IsCancellationRequested)
-                progress.Report("Task cancelled.");
-            else
-                progress.Report($"Operation failed: {ex.Message}");
-        }
-    }*/
 
     public async Task SellAllItems(IList<object>? objects, IProgress<string> progress, CancellationToken token)
     {
-        IDialogService dialogService = Ioc.Default.GetService<IDialogService>()!;
         if (objects is null || objects.Count == 0)
         {
             progress.Report("No items found/selected.");
@@ -670,21 +549,25 @@ public class GrabberService : IGrabberService
         if (objects.Count > 1)
         {
             progress.Report("Warning");
-            dialogService.ShowMessageBox($"ATTENTION - {objects.Count} items selected!\nPlease sell 1 item at a time to prevent losses.", "Selling item - Warning");
+            _dialogService.ShowMessageBox($"ATTENTION - {objects.Count} items selected!\nPlease sell 1 item at a time to prevent losses.", "Selling item - Warning");
             return;
         }
-        InventoryItem item = objects.Cast<InventoryItem>().First();
+        InventoryItem? item = objects.OfType<InventoryItem>().FirstOrDefault();
+        if (item is null)
+        {
+            progress.Report("No valid inventory item selected.");
+            return;
+        }
         if (item.Equipped)
         {
-            dialogService.ShowMessageBox("Cannot sell equipped item.", "Sell item");
+            _dialogService.ShowMessageBox("Cannot sell equipped item.", "Sell item");
             return;
         }
-        IScriptShop shop = Ioc.Default.GetService<IScriptShop>()!;
         try
         {
             int quantity = item.Category == ItemCategory.Class ? 1 : item.Quantity;
             progress.Report($"Selling all {quantity} {item.Name}");
-            await Task.Run(() => shop.SellItem(item.ID), token);
+            await Task.Run(() => _shops.SellItem(item.ID), token);
             progress.Report($"Sold {quantity} {item.Name}");
         }
         catch (Exception ex)
@@ -698,12 +581,12 @@ public class GrabberService : IGrabberService
 
     public async Task EquipItems(IList<object>? objects, IProgress<string> progress, CancellationToken token)
     {
-        await DefaultItemBaseTask("Equipping", Ioc.Default.GetService<IScriptInventory>()!.EquipItem, objects, progress, token);
+        await DefaultItemBaseTask("Equipping", _inventory.EquipItem, objects, progress, token);
     }
 
     public async Task InvToBank(IList<object>? objects, IProgress<string> progress, CancellationToken token)
     {
-        await DefaultItemBaseTask("Banking", id => Ioc.Default.GetService<IScriptInventory>()!.ToBank(id), objects, progress, token);
+        await DefaultItemBaseTask("Banking", id => _inventory.ToBank(id), objects, progress, token);
     }
 
     public async Task DefaultItemBaseTask(string identifier, Action<int> action, IList<object>? objects, IProgress<string> progress, CancellationToken token)
@@ -713,7 +596,12 @@ public class GrabberService : IGrabberService
             progress.Report("No items found/selected.");
             return;
         }
-        List<ItemBase> items = objects.Cast<ItemBase>().ToList();
+        List<ItemBase> items = objects.OfType<ItemBase>().ToList();
+        if (items.Count == 0)
+        {
+            progress.Report("No valid items selected.");
+            return;
+        }
         progress.Report($"{identifier} items...");
         try
         {

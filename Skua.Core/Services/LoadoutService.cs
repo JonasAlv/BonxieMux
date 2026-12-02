@@ -9,12 +9,13 @@ using System.Threading.Tasks;
 
 namespace Skua.Core.Services;
 
-public class LoadoutService : ILoadoutService
+public class LoadoutService : ILoadoutService, IDisposable
 {
     private readonly IScriptInterface _bot;
     private readonly ILogService _logger;
     private readonly IScriptManager _manager;
     private readonly IDispatcherService _dispatcherService;
+    private readonly object _loadoutsLock = new();
     private List<LoadoutProfile> _loadouts = new();
     private string _currentUsername = string.Empty;
     private string? _profile;
@@ -24,37 +25,72 @@ public class LoadoutService : ILoadoutService
 
     public string? Profile
     {
-        get => _profile;
+        get
+        {
+            lock (_loadoutsLock)
+                return _profile;
+        }
         set
         {
-            _profile = value;
+            lock (_loadoutsLock)
+                _profile = value;
             Refresh();
         }
     }
 
-    private string Account => string.IsNullOrEmpty(_profile) ? _bot.Player.Username : _profile;
+    private string Account
+    {
+        get
+        {
+            lock (_loadoutsLock)
+                return string.IsNullOrEmpty(_profile) ? _bot.Player.Username : _profile;
+        }
+    }
 
     public List<LoadoutProfile> Loadouts
     {
         get
         {
-            EnsureLoaded();
-            return _loadouts;
+            lock (_loadoutsLock)
+            {
+                EnsureLoaded();
+                return new List<LoadoutProfile>(_loadouts);
+            }
         }
+    }
+
+    private static string SanitizeFileNameSegment(string name)
+    {
+        char[] invalid = Path.GetInvalidFileNameChars();
+        var sb = new System.Text.StringBuilder(name.Length);
+        foreach (char ch in name)
+        {
+            if (ch == '/' || ch == '\\' || Array.IndexOf(invalid, ch) >= 0)
+                sb.Append('_');
+            else
+                sb.Append(ch);
+        }
+        string cleaned = sb.ToString().Trim('.', ' ');
+        return string.IsNullOrEmpty(cleaned) ? "Guest" : cleaned;
     }
 
     private string LoadoutsFile
     {
         get
         {
-            if (!_bot.Player.LoggedIn || string.IsNullOrWhiteSpace(_bot.Player.Username))
-                return Path.Combine(ClientFileSources.SkuaDIR, "Loadouts", "Guest.json");
-            
-            string dir = Path.Combine(ClientFileSources.SkuaDIR, "Loadouts");
+            string dir = Path.GetFullPath(Path.Combine(ClientFileSources.SkuaDIR, "Loadouts"));
             if (!Directory.Exists(dir))
                 Directory.CreateDirectory(dir);
-            
-            return Path.Combine(dir, $"{Account}.json");
+
+            if (!_bot.Player.LoggedIn || string.IsNullOrWhiteSpace(_bot.Player.Username))
+                return Path.Combine(dir, "Guest.json");
+
+            string safeAccount = SanitizeFileNameSegment(Account);
+            string fullPath = Path.GetFullPath(Path.Combine(dir, $"{safeAccount}.json"));
+            if (!fullPath.StartsWith(dir + Path.DirectorySeparatorChar, StringComparison.Ordinal))
+                return Path.Combine(dir, "Guest.json");
+
+            return fullPath;
         }
     }
 
@@ -74,7 +110,11 @@ public class LoadoutService : ILoadoutService
 
     private void Events_ExtensionPacketReceived(dynamic packet)
     {
-        if (string.IsNullOrWhiteSpace(_currentUsername))
+        bool empty;
+        lock (_loadoutsLock)
+            empty = string.IsNullOrWhiteSpace(_currentUsername);
+
+        if (empty)
         {
             _dispatcherService.Invoke(() =>
             {
@@ -84,6 +124,13 @@ public class LoadoutService : ILoadoutService
                 }
             });
         }
+    }
+
+    public void Dispose()
+    {
+        _bot.Events.MapChanged -= Events_MapChanged;
+        _bot.Events.Logout -= Events_PlayerLoggedOut;
+        _bot.Events.ExtensionPacketReceived -= Events_ExtensionPacketReceived;
     }
 
     private void Events_MapChanged(string map)
@@ -96,21 +143,25 @@ public class LoadoutService : ILoadoutService
 
     private void EnsureLoaded()
     {
-        if (!_bot.Player.LoggedIn || string.IsNullOrWhiteSpace(_bot.Player.Username))
+        lock (_loadoutsLock)
         {
-            if (_loadouts.Count > 0 || !string.IsNullOrEmpty(_currentUsername))
+            if (!_bot.Player.LoggedIn || string.IsNullOrWhiteSpace(_bot.Player.Username))
             {
-                _currentUsername = string.Empty;
-                _loadouts.Clear();
-                LoadoutsChanged?.Invoke();
+                if (_loadouts.Count > 0 || !string.IsNullOrEmpty(_currentUsername))
+                {
+                    _currentUsername = string.Empty;
+                    _loadouts.Clear();
+                    LoadoutsChanged?.Invoke();
+                }
+                return;
             }
-            return;
-        }
-            
-        if (_currentUsername != Account)
-        {
-            _currentUsername = Account;
-            LoadFromFile();
+
+            string account = Account;
+            if (_currentUsername != account)
+            {
+                _currentUsername = account;
+                LoadFromFile();
+            }
         }
     }
 
@@ -118,9 +169,12 @@ public class LoadoutService : ILoadoutService
     {
         _dispatcherService.Invoke(() =>
         {
-            _profile = null;
-            _currentUsername = string.Empty;
-            _loadouts.Clear();
+            lock (_loadoutsLock)
+            {
+                _profile = null;
+                _currentUsername = string.Empty;
+                _loadouts.Clear();
+            }
             LoadoutsChanged?.Invoke();
         });
     }
@@ -131,34 +185,43 @@ public class LoadoutService : ILoadoutService
         {
             _dispatcherService.Invoke(() =>
             {
-                _currentUsername = string.Empty;
-                _loadouts.Clear();
+                lock (_loadoutsLock)
+                {
+                    _currentUsername = string.Empty;
+                    _loadouts.Clear();
+                }
                 LoadoutsChanged?.Invoke();
             });
             return;
         }
 
-        _currentUsername = Account;
-        LoadFromFile();
+        lock (_loadoutsLock)
+        {
+            _currentUsername = Account;
+            LoadFromFile();
+        }
     }
 
     private void LoadFromFile()
     {
-        _loadouts.Clear();
-        
-        if (File.Exists(LoadoutsFile))
+        lock (_loadoutsLock)
         {
-            try
+            _loadouts.Clear();
+
+            if (File.Exists(LoadoutsFile))
             {
-                var content = File.ReadAllText(LoadoutsFile);
-                _loadouts = Newtonsoft.Json.JsonConvert.DeserializeObject<List<LoadoutProfile>>(content) ?? new List<LoadoutProfile>();
-            }
-            catch (System.Exception ex)
-            {
-                _logger.ScriptLog($"[Loadouts] Failed to load loadouts from file: {ex.Message}");
+                try
+                {
+                    var content = File.ReadAllText(LoadoutsFile);
+                    _loadouts = Newtonsoft.Json.JsonConvert.DeserializeObject<List<LoadoutProfile>>(content) ?? new List<LoadoutProfile>();
+                }
+                catch (System.Exception ex)
+                {
+                    _logger.ScriptLog($"[Loadouts] Failed to load loadouts from file: {ex.Message}");
+                }
             }
         }
-        
+
         LoadoutsChanged?.Invoke();
     }
 
@@ -167,7 +230,10 @@ public class LoadoutService : ILoadoutService
         if (!_bot.Player.LoggedIn) return;
         try
         {
-            File.WriteAllText(LoadoutsFile, Newtonsoft.Json.JsonConvert.SerializeObject(_loadouts, Newtonsoft.Json.Formatting.Indented));
+            string json;
+            lock (_loadoutsLock)
+                json = Newtonsoft.Json.JsonConvert.SerializeObject(_loadouts, Newtonsoft.Json.Formatting.Indented);
+            File.WriteAllText(LoadoutsFile, json);
         }
         catch (System.Exception ex)
         {
@@ -180,12 +246,15 @@ public class LoadoutService : ILoadoutService
         EnsureLoaded();
         if (!_bot.Player.LoggedIn) return false;
 
-        var existing = _loadouts.FirstOrDefault(l => l.Name == loadout.Name);
-        if (existing != null)
+        lock (_loadoutsLock)
         {
-            _loadouts.Remove(existing);
+            var existing = _loadouts.FirstOrDefault(l => l.Name == loadout.Name);
+            if (existing != null)
+            {
+                _loadouts.Remove(existing);
+            }
+            _loadouts.Add(loadout);
         }
-        _loadouts.Add(loadout);
         SaveToFile();
         LoadoutsChanged?.Invoke();
         return true;
@@ -194,7 +263,8 @@ public class LoadoutService : ILoadoutService
     public void DeleteLoadout(LoadoutProfile loadout)
     {
         EnsureLoaded();
-        _loadouts.Remove(loadout);
+        lock (_loadoutsLock)
+            _loadouts.Remove(loadout);
         SaveToFile();
         LoadoutsChanged?.Invoke();
     }
@@ -297,7 +367,7 @@ public class LoadoutService : ILoadoutService
                 var classItem = _bot.Inventory.Items.FirstOrDefault(i => i.Equipped && i.Name.Replace("&amp;", "&").Equals(loadout.Class, StringComparison.OrdinalIgnoreCase));
                 if (classItem != null && (classItem.EnhancementPatternID != cPattern || classItem.ProcID != cProc))
                 {
-                    scriptBody.AppendLine($@"        adv.EnhanceItem(""{loadout.Class}"", (EnhancementType){cPattern}, CapeSpecial.None, HelmSpecial.None, WeaponSpecial.None);");
+                    scriptBody.AppendLine($@"        adv.EnhanceItem(""{EscapeCSharpStringLiteral(loadout.Class)}"", (EnhancementType){cPattern}, CapeSpecial.None, HelmSpecial.None, WeaponSpecial.None);");
                     needsEnhancement = true;
                 }
 
@@ -305,7 +375,7 @@ public class LoadoutService : ILoadoutService
                 if (weaponItem != null && (weaponItem.EnhancementPatternID != wPattern || weaponItem.ProcID != wProc))
                 {
                     int wBaseEnh = wPattern > 9 ? 9 : wPattern;
-                    scriptBody.AppendLine($@"        adv.EnhanceItem(""{loadout.Weapon}"", (EnhancementType){wBaseEnh}, CapeSpecial.None, HelmSpecial.None, {MapWeaponSpecial(wPattern, wProc)});");
+                    scriptBody.AppendLine($@"        adv.EnhanceItem(""{EscapeCSharpStringLiteral(loadout.Weapon)}"", (EnhancementType){wBaseEnh}, CapeSpecial.None, HelmSpecial.None, {MapWeaponSpecial(wPattern, wProc)});");
                     needsEnhancement = true;
                 }
 
@@ -313,7 +383,7 @@ public class LoadoutService : ILoadoutService
                 if (helmItem != null && (helmItem.EnhancementPatternID != hPattern || helmItem.ProcID != hProc))
                 {
                     int hBaseEnh = hPattern > 9 ? 9 : hPattern;
-                    scriptBody.AppendLine($@"        adv.EnhanceItem(""{loadout.Helm}"", (EnhancementType){hBaseEnh}, CapeSpecial.None, {MapHelmSpecial(hPattern)}, WeaponSpecial.None);");
+                    scriptBody.AppendLine($@"        adv.EnhanceItem(""{EscapeCSharpStringLiteral(loadout.Helm)}"", (EnhancementType){hBaseEnh}, CapeSpecial.None, {MapHelmSpecial(hPattern)}, WeaponSpecial.None);");
                     needsEnhancement = true;
                 }
 
@@ -321,7 +391,7 @@ public class LoadoutService : ILoadoutService
                 if (capeItem != null && (capeItem.EnhancementPatternID != capePattern || capeItem.ProcID != capeProc))
                 {
                     int capeBaseEnh = capePattern > 9 ? 9 : capePattern;
-                    scriptBody.AppendLine($@"        adv.EnhanceItem(""{loadout.Cape}"", (EnhancementType){capeBaseEnh}, {MapCapeSpecial(capePattern)}, HelmSpecial.None, WeaponSpecial.None);");
+                    scriptBody.AppendLine($@"        adv.EnhanceItem(""{EscapeCSharpStringLiteral(loadout.Cape)}"", (EnhancementType){capeBaseEnh}, {MapCapeSpecial(capePattern)}, HelmSpecial.None, WeaponSpecial.None);");
                     needsEnhancement = true;
                 }
 
@@ -346,7 +416,7 @@ public class LoadoutService : ILoadoutService
                 }
                 else
                 {
-                    returnJoin = $"core.Join(\"{currentMapName}\");";
+                    returnJoin = $"core.Join(\"{EscapeCSharpStringLiteral(currentMapName)}\");";
                 }
 
                 string scriptPath = Path.Combine(ClientFileSources.SkuaScriptsDIR, "LoadoutEnhancerTemp.cs");
@@ -367,22 +437,30 @@ public class LoadoutEnhancerTemp
         {returnJoin}
     }}
 }}";
-                File.WriteAllText(scriptPath, scriptContent);
-                _manager.SetLoadedScript(scriptPath);
-                if (await _manager.StartScript() is System.Exception error)
+                try
                 {
-                    _logger.ScriptLog($"[Loadouts] The enhance script could not start: {error.Message}");
+                    File.WriteAllText(scriptPath, scriptContent);
+                    _manager.SetLoadedScript(scriptPath);
+                    if (await _manager.StartScript() is System.Exception error)
+                    {
+                        _logger.ScriptLog($"[Loadouts] The enhance script could not start: {error.Message}");
+                        return missingItems;
+                    }
+
+                    // Wait for the script to completely finish running before letting the task resolve
+                    DateTime deadline = DateTime.UtcNow.AddMinutes(5);
+                    while (_manager.ScriptRunning && DateTime.UtcNow < deadline)
+                    {
+                        await Task.Delay(500);
+                    }
+
+                    _logger.ScriptLog($"[Loadouts] Enhancements successfully applied for {loadout.Name}!");
                     return missingItems;
                 }
-
-                // Wait for the script to completely finish running before letting the task resolve
-                while (_manager.ScriptRunning)
+                finally
                 {
-                    await Task.Delay(500);
+                    try { if (File.Exists(scriptPath)) File.Delete(scriptPath); } catch { }
                 }
-                
-                _logger.ScriptLog($"[Loadouts] Enhancements successfully applied for {loadout.Name}!");
-                return missingItems;
             }
             catch (System.Exception ex)
             {
@@ -390,6 +468,16 @@ public class LoadoutEnhancerTemp
                 return missingItems;
             }
         });
+    }
+
+    private static string EscapeCSharpStringLiteral(string? value)
+    {
+        return (value ?? string.Empty)
+            .Replace("\\", "\\\\")
+            .Replace("\"", "\\\"")
+            .Replace("\r", "\\r")
+            .Replace("\n", "\\n")
+            .Replace("\t", "\\t");
     }
 
     private bool EquipItemSafe(string itemName, List<string> loadoutItems)

@@ -6,6 +6,7 @@ using Skua.Core.Models.GitHub;
 using Skua.Core.Utils;
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Net;
@@ -18,6 +19,8 @@ namespace Skua.Core.Services;
 public partial class GetScriptsService : ObservableObject, IGetScriptsService
 {
     private readonly IDialogService _dialogService;
+    private readonly IDispatcherService _dispatcherService;
+    private readonly SemaphoreSlim _fetchGate = new(1, 1);
     private const string _rawScriptsJsonUrl = "auqw/Scripts/refs/heads/Skua/scripts.json";
     private const string _skillsSetsRawUrl = "auqw/Scripts/refs/heads/Skua/Skills/AdvancedSkills.json";
     private const string _questDataRawUrl = "auqw/Scripts/refs/heads/Skua/QuestData.json";
@@ -29,9 +32,10 @@ public partial class GetScriptsService : ObservableObject, IGetScriptsService
     [ObservableProperty]
     private RangedObservableCollection<ScriptInfo> _scripts = new();
 
-    public GetScriptsService(IDialogService dialogService)
+    public GetScriptsService(IDialogService dialogService, IDispatcherService dispatcherService)
     {
         _dialogService = dialogService;
+        _dispatcherService = dispatcherService;
     }
 
     public async ValueTask<List<ScriptInfo>> GetScriptsAsync(IProgress<string>? progress, CancellationToken token)
@@ -49,15 +53,20 @@ public partial class GetScriptsService : ObservableObject, IGetScriptsService
         await GetScripts(progress, true, token);
     }
 
-    private Task? _fetchTask;
-
-    private Task GetScripts(IProgress<string>? progress, bool refresh, CancellationToken token)
+    private async Task GetScripts(IProgress<string>? progress, bool refresh, CancellationToken token)
     {
-        if (_fetchTask != null)
-            return _fetchTask;
+        await _fetchGate.WaitAsync(token);
+        try
+        {
+            if (!refresh && _scripts.Any())
+                return;
 
-        _fetchTask = GetScriptsInternal(progress, refresh, token);
-        return _fetchTask;
+            await GetScriptsInternal(progress, refresh, token);
+        }
+        finally
+        {
+            _fetchGate.Release();
+        }
     }
 
     private async Task GetScriptsInternal(IProgress<string>? progress, bool refresh, CancellationToken token)
@@ -68,12 +77,15 @@ public partial class GetScriptsService : ObservableObject, IGetScriptsService
             List<ScriptInfo> scripts = await Task.Run(() => GetScriptsInfo(refresh, token), token).ConfigureAwait(false);
 
             progress?.Report($"Found {scripts.Count} scripts.");
-            
-            _scripts.ReplaceRange(scripts);
+
+            _dispatcherService.Invoke(() =>
+            {
+                _scripts.ReplaceRange(scripts);
+                OnPropertyChanged(nameof(Scripts));
+            });
             progress?.Report($"Loaded {scripts.Count} scripts.");
-            OnPropertyChanged(nameof(Scripts));
         }
-        catch (TaskCanceledException)
+        catch (OperationCanceledException)
         {
             progress?.Report("Task Cancelled.");
         }
@@ -88,10 +100,6 @@ public partial class GetScriptsService : ObservableObject, IGetScriptsService
         catch (Exception ex)
         {
             _dialogService.ShowMessageBox($"Something went wrong when retrieving scripts.\r\nPlease, try again later.\r\n Error: {ex}", "Search Scripts Error");
-        }
-        finally
-        {
-            _fetchTask = null;
         }
     }
 
@@ -170,12 +178,18 @@ public partial class GetScriptsService : ObservableObject, IGetScriptsService
                             string dir = Path.GetDirectoryName(cacheFile)!;
                             if (!Directory.Exists(dir)) Directory.CreateDirectory(dir);
                             await File.WriteAllTextAsync(cacheFile, content).ConfigureAwait(false);
-                            _scripts.ReplaceRange(freshScripts);
-                            OnPropertyChanged(nameof(Scripts));
+                            _dispatcherService.Invoke(() =>
+                            {
+                                _scripts.ReplaceRange(freshScripts);
+                                OnPropertyChanged(nameof(Scripts));
+                            });
                         }
                     }
                 }
-                catch { }
+                catch (Exception ex)
+                {
+                    Trace.WriteLine($"Background script refresh failed: {ex.Message}");
+                }
             });
         }
 
@@ -185,30 +199,10 @@ public partial class GetScriptsService : ObservableObject, IGetScriptsService
             if (_cachedDates == null)
             {
                 string primaryDatesFile = ClientFileSources.SkuaScriptDatesFile;
-                string fallbackDatesFile = Path.Combine(AppContext.BaseDirectory, "ScriptDates.json");
-                string bundledFile = Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "Skua.Core", "ScriptDates.json");
-
-                string fileToRead = File.Exists(primaryDatesFile)
-                    ? primaryDatesFile
-                    : File.Exists(fallbackDatesFile)
-                        ? fallbackDatesFile
-                        : File.Exists(bundledFile) ? bundledFile : string.Empty;
-
-                if (!string.IsNullOrEmpty(fileToRead))
+                if (File.Exists(primaryDatesFile))
                 {
-                    string datesJson = await File.ReadAllTextAsync(fileToRead, token).ConfigureAwait(false);
+                    string datesJson = await File.ReadAllTextAsync(primaryDatesFile, token).ConfigureAwait(false);
                     _cachedDates = ParseScriptDates(datesJson);
-
-                    if (!File.Exists(primaryDatesFile))
-                    {
-                        try
-                        {
-                            string dir = Path.GetDirectoryName(primaryDatesFile)!;
-                            if (!Directory.Exists(dir)) Directory.CreateDirectory(dir);
-                            File.Copy(fileToRead, primaryDatesFile, overwrite: true);
-                        }
-                        catch { }
-                    }
                 }
             }
 
@@ -442,7 +436,9 @@ public partial class GetScriptsService : ObservableObject, IGetScriptsService
         }
 
         if (completed > 0)
-            OnPropertyChanged(nameof(Scripts));
+            _dispatcherService.Invoke(() => OnPropertyChanged(nameof(Scripts)));
+        if (failed > 0)
+            progress?.Report($"Completed with {failed} download failure(s).");
 
         return completed;
     }
@@ -709,7 +705,7 @@ public partial class GetScriptsService : ObservableObject, IGetScriptsService
 
                 try
                 {
-                    await DownloadScriptAsync(script);
+                    await DownloadScriptAsync(script, token);
                     updated++;
                     progress?.Report($"Updated {updated}/{scriptsToUpdate.Count}: {script.Name}");
                 }

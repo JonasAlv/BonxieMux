@@ -30,7 +30,6 @@ public class ScriptWatchdogService : IScriptWatchdogService, IDisposable
     private CancellationTokenSource? _timerCts;
     private Task? _monitorTask;
     private long _lastProgressTimestamp;
-    private long _lastPacketTimestamp;
     private int _currentTier;
     private bool _isRunning;
     private bool _disposed;
@@ -93,9 +92,6 @@ public class ScriptWatchdogService : IScriptWatchdogService, IDisposable
         StrongReferenceMessenger.Default.Register<ScriptWatchdogService, BankLoadedMessage, int>(this, (int)MessageChannels.GameEvents, (r, _) => r.Heartbeat());
         StrongReferenceMessenger.Default.Register<ScriptWatchdogService, CellChangedMessage, int>(this, (int)MessageChannels.GameEvents, (r, _) => r.Heartbeat());
         StrongReferenceMessenger.Default.Register<ScriptWatchdogService, MapChangedMessage, int>(this, (int)MessageChannels.GameEvents, (r, _) => r.Heartbeat());
-
-        StrongReferenceMessenger.Default.Register<ScriptWatchdogService, PacketMessage, int>(this, (int)MessageChannels.GameEvents, (r, _) => r.OnPacketReceived());
-        StrongReferenceMessenger.Default.Register<ScriptWatchdogService, ExtensionPacketMessage, int>(this, (int)MessageChannels.GameEvents, (r, _) => r.OnPacketReceived());
     }
 
     public void Heartbeat()
@@ -104,13 +100,9 @@ public class ScriptWatchdogService : IScriptWatchdogService, IDisposable
         Volatile.Write(ref _currentTier, 0);
     }
 
-    private void OnPacketReceived() =>
-        Volatile.Write(ref _lastPacketTimestamp, Stopwatch.GetTimestamp());
-
     public void Reset()
     {
         Volatile.Write(ref _lastProgressTimestamp, Stopwatch.GetTimestamp());
-        Volatile.Write(ref _lastPacketTimestamp, Stopwatch.GetTimestamp());
         Volatile.Write(ref _currentTier, 0);
     }
 
@@ -126,15 +118,25 @@ public class ScriptWatchdogService : IScriptWatchdogService, IDisposable
 
     public void Start()
     {
+        Task? previousTask;
+        lock (_stateLock)
+        {
+            if (_isRunning || _disposed)
+                return;
+            previousTask = _monitorTask;
+        }
+
+        if (previousTask is not null && !previousTask.IsCompleted)
+            previousTask.GetAwaiter().GetResult();
+
         lock (_stateLock)
         {
             if (_isRunning || _disposed)
                 return;
 
             _isRunning = true;
-            _currentTier = 0;
-            _lastProgressTimestamp = Stopwatch.GetTimestamp();
-            _lastPacketTimestamp = Stopwatch.GetTimestamp();
+            Volatile.Write(ref _currentTier, 0);
+            Volatile.Write(ref _lastProgressTimestamp, Stopwatch.GetTimestamp());
 
             _timerCts?.Cancel();
             _timerCts?.Dispose();
@@ -146,18 +148,20 @@ public class ScriptWatchdogService : IScriptWatchdogService, IDisposable
 
     public void Stop()
     {
+        CancellationTokenSource? cts;
         lock (_stateLock)
         {
             if (!_isRunning)
                 return;
 
             _isRunning = false;
-            _currentTier = 0;
-
-            _timerCts?.Cancel();
-            _timerCts?.Dispose();
+            Volatile.Write(ref _currentTier, 0);
+            cts = _timerCts;
             _timerCts = null;
         }
+
+        try { cts?.Cancel(); } catch { }
+        try { cts?.Dispose(); } catch { }
     }
 
     private async Task MonitorLoopAsync(CancellationToken token)
@@ -206,11 +210,12 @@ public class ScriptWatchdogService : IScriptWatchdogService, IDisposable
         int tier2Threshold = baseTimeout + 60;
         int tier3Threshold = baseTimeout + 120;
 
-        if (elapsedSeconds >= baseTimeout && _currentTier < 1)
+        int tier = Volatile.Read(ref _currentTier);
+        if (elapsedSeconds >= baseTimeout && tier < 1 && Interlocked.CompareExchange(ref _currentTier, 1, tier) == tier)
             ExecuteTier1Rescue(elapsedSeconds, baseTimeout);
-        else if (elapsedSeconds >= tier2Threshold && _currentTier < 2)
+        else if (elapsedSeconds >= tier2Threshold && tier < 2 && Interlocked.CompareExchange(ref _currentTier, 2, tier) == tier)
             ExecuteTier2Rescue(elapsedSeconds);
-        else if (elapsedSeconds >= tier3Threshold && _currentTier < 3)
+        else if (elapsedSeconds >= tier3Threshold && tier < 3 && Interlocked.CompareExchange(ref _currentTier, 3, tier) == tier)
             ExecuteTier3Recovery(elapsedSeconds);
     }
 

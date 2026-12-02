@@ -37,7 +37,8 @@ internal sealed class RescueSession : IDisposable
     private bool _oldResetComboOnTargetChange;
     private PropertyInfo? _resetComboProperty;
     private bool _bossSetupApplied;
-    private bool _ownChange, _begun, _finished, _finishing, _ownsCombat;
+    private volatile bool _ownChange, _begun, _finished, _ownsCombat;
+    private int _finishingState;
     private volatile bool _interrupted;
     internal string Room { get; }
     internal string Cell { get; }
@@ -362,17 +363,21 @@ internal sealed class RescueSession : IDisposable
         for (int skill = 1; skill <= 4 && CanContinue; skill++)
             if (_skills.CanUseSkill(skill)) _skills.UseSkill(skill);
     }
+    private bool OtherScriptOwnsState()
+    {
+        bool sameRun = ReferenceEquals(_scriptToken, _manager.ScriptCts) &&
+            string.Equals(_script, _manager.LoadedScript, StringComparison.OrdinalIgnoreCase);
+        return (!sameRun && _manager.ScriptRunning) || (Interrupted && _manager.ScriptRunning && !IsPaused(_manager));
+    }
+
     internal async Task CompleteAsync()
     {
-        if (_finished || _finishing) return;
-        _finishing = true;
+        if (_finished || Interlocked.CompareExchange(ref _finishingState, 1, 0) != 0) return;
         try
         {
             if (!_begun || !InOriginalSession) return;
-            bool sameRun = ReferenceEquals(_scriptToken, _manager.ScriptCts) &&
-                string.Equals(_script, _manager.LoadedScript, StringComparison.OrdinalIgnoreCase);
             // A new script owns its combat/options; a manually stopped script only needs attack cleanup.
-            if ((!sameRun && _manager.ScriptRunning) || (Interrupted && _manager.ScriptRunning && !IsPaused(_manager))) return;
+            if (OtherScriptOwnsState()) return;
 
             bool readyToRestore = _player.Playing && _flash.IsWorldLoaded;
             if (!readyToRestore)
@@ -383,19 +388,11 @@ internal sealed class RescueSession : IDisposable
                 long deadline = Environment.TickCount64 + 120_000;
                 while (!readyToRestore && Environment.TickCount64 < deadline)
                 {
-                    bool currentRun = ReferenceEquals(_scriptToken, _manager.ScriptCts) &&
-                        string.Equals(_script, _manager.LoadedScript, StringComparison.OrdinalIgnoreCase);
-                    bool otherScriptOwnsState = (!currentRun && _manager.ScriptRunning) ||
-                        (Interrupted && _manager.ScriptRunning && !IsPaused(_manager));
-                    if (!_player.LoggedIn || !InOriginalSession || otherScriptOwnsState) break;
+                    if (!_player.LoggedIn || !InOriginalSession || OtherScriptOwnsState()) break;
                     await Task.Delay(500);
                     readyToRestore = _player.Playing && _flash.IsWorldLoaded;
                 }
-                bool currentRunAfterWait = ReferenceEquals(_scriptToken, _manager.ScriptCts) &&
-                    string.Equals(_script, _manager.LoadedScript, StringComparison.OrdinalIgnoreCase);
-                bool otherScriptOwnsStateAfterWait = (!currentRunAfterWait && _manager.ScriptRunning) ||
-                    (Interrupted && _manager.ScriptRunning && !IsPaused(_manager));
-                if (!_player.LoggedIn || !InOriginalSession || otherScriptOwnsStateAfterWait)
+                if (!_player.LoggedIn || !InOriginalSession || OtherScriptOwnsState())
                 {
                     Log.Write(_account, " skipped rescue restoration because the account logged out, changed session, or another script took control.");
                     return;
@@ -469,7 +466,8 @@ internal sealed class RescueSession : IDisposable
         }
         finally
         {
-            _finished = true; _finishing = false;
+            _finished = true;
+            Volatile.Write(ref _finishingState, 0);
             _manager.PropertyChanged -= OnManagerChanged;
         }
     }

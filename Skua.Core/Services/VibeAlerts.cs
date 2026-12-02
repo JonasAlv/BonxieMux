@@ -33,56 +33,47 @@ public static class VibeAlerts
 
     public enum Level { Info, Warning, Problem }
 
-    private static void ReadConfig()
+    private static (string? Webhook, int SummaryHour) ReadConfig()
     {
         lock (CfgLock)
         {
             if (DateTime.UtcNow - _cfgRead < TimeSpan.FromSeconds(60))
-                return;
+                return (_webhook, _summaryHour);
             _cfgRead = DateTime.UtcNow;
-            _webhook = null;
-            _summaryHour = 8;
+            string? webhook = null;
+            int summaryHour = 8;
             try
             {
-                if (!File.Exists(ConfigPath))
-                    return;
-                foreach (string raw in File.ReadAllLines(ConfigPath))
+                if (File.Exists(ConfigPath))
                 {
-                    string line = raw.Trim();
-                    if (line.Length == 0 || line.StartsWith('#'))
-                        continue;
-                    int eq = line.IndexOf('=');
-                    if (eq <= 0)
-                        continue;
-                    string key = line[..eq].Trim().ToLowerInvariant(), value = line[(eq + 1)..].Trim();
-                    if (key == "webhook" && value.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
-                        _webhook = value;
-                    else if (key == "summary_hour" && int.TryParse(value, out int h))
-                        _summaryHour = h;
+                    foreach (string raw in File.ReadAllLines(ConfigPath))
+                    {
+                        string line = raw.Trim();
+                        if (line.Length == 0 || line.StartsWith('#'))
+                            continue;
+                        int eq = line.IndexOf('=');
+                        if (eq <= 0)
+                            continue;
+                        string key = line[..eq].Trim().ToLowerInvariant(), value = line[(eq + 1)..].Trim();
+                        if (key == "webhook" && value.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+                            webhook = value;
+                        else if (key == "summary_hour" && int.TryParse(value, out int h))
+                            summaryHour = h;
+                    }
                 }
             }
             catch { }
+
+            _webhook = webhook;
+            _summaryHour = summaryHour;
+            return (webhook, summaryHour);
         }
     }
 
-    public static bool Enabled
-    {
-        get
-        {
-            ReadConfig();
-            return _webhook is not null;
-        }
-    }
+    public static bool Enabled => ReadConfig().Webhook is not null;
 
     /// <summary>Hour (0-23, local time) to post the daily summary; -1 = no daily summary.</summary>
-    public static int SummaryHour
-    {
-        get
-        {
-            ReadConfig();
-            return _summaryHour;
-        }
-    }
+    public static int SummaryHour => ReadConfig().SummaryHour;
 
     /// <summary>Queues an alert. Never throws, never blocks the caller.</summary>
     public static void Send(string account, string title, string text, Level level = Level.Problem)
@@ -109,8 +100,7 @@ public static class VibeAlerts
 
     private static async Task<bool> PostCoreAsync(string title, string text, Level level)
     {
-        ReadConfig();
-        string? url = _webhook;
+        string? url = ReadConfig().Webhook;
         if (url is null)
             return false;
         await SendGate.WaitAsync();
@@ -170,12 +160,7 @@ public static class VibeAlerts
     /// <summary>One line in login-watchdog.log (never the webhook itself).</summary>
     private static void LogResult(string message)
     {
-        try
-        {
-            string path = Path.Combine(AppContext.BaseDirectory, "login-watchdog.log");
-            File.AppendAllText(path, $"{DateTime.Now:yyyy-MM-dd HH:mm:ss} [alerts] {message}{Environment.NewLine}");
-        }
-        catch { }
+        WatchDog.Log.Write("alerts", " " + message);
     }
 
     private static string Trim(string s, int max) => s.Length <= max ? s : s[..(max - 1)] + "…";

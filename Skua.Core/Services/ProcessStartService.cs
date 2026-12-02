@@ -6,53 +6,50 @@ namespace Skua.Core.Services;
 
 public class ProcessStartService : IProcessService
 {
-    public ProcessStartService(ISettingsService settingsService, IDialogService dialogService)
+    public ProcessStartService(ISettingsService settingsService, IDialogService dialogService, IDispatcherService dispatcherService)
     {
         _settingsService = settingsService;
         _dialogService = dialogService;
+        _dispatcherService = dispatcherService;
     }
 
     private readonly string _vscPath = Path.Combine(AppContext.BaseDirectory, "VSCode", "code");
     private readonly string _scriptsPath = ClientFileSources.SkuaScriptsDIR;
     private readonly ISettingsService _settingsService;
     private readonly IDialogService _dialogService;
+    private readonly IDispatcherService _dispatcherService;
+
+    private void ShowMessageOnUi(string message, string title)
+    {
+        _dispatcherService.Invoke(() => _dialogService.ShowMessageBox(message, title));
+    }
 
     public void OpenLink(string link)
     {
-        if (OperatingSystem.IsLinux())
-        {
-            if (string.IsNullOrWhiteSpace(link)
-                || !Uri.TryCreate(link, UriKind.Absolute, out Uri? uri)
-                || (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
-                return;
-
-            _ = System.Threading.Tasks.Task.Run(() =>
-            {
-                try
-                {
-                    ProcessStartInfo psi = new("xdg-open")
-                    {
-                        UseShellExecute = false,
-                        CreateNoWindow = true
-                    };
-                    psi.ArgumentList.Add(uri.AbsoluteUri);
-                    if (Process.Start(psi) is { } proc && proc.WaitForExit(1500) && proc.ExitCode != 0)
-                        _dialogService.ShowMessageBox($"Could not open link (xdg-open exited with code {proc.ExitCode}).", "Open Link Error");
-                }
-                catch (Exception ex)
-                {
-                    _dialogService.ShowMessageBox($"Could not open link:\r\n{ex.Message}", "Open Link Error");
-                }
-            });
+        if (string.IsNullOrWhiteSpace(link)
+            || !Uri.TryCreate(link, UriKind.Absolute, out Uri? uri)
+            || (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
             return;
-        }
 
-        ProcessStartInfo ps = new(link)
+        _ = System.Threading.Tasks.Task.Run(() =>
         {
-            UseShellExecute = true,
-            Verb = "open"
-        };
-        Process.Start(ps);
+            try
+            {
+                ProcessStartInfo psi = new("xdg-open")
+                {
+                    UseShellExecute = false,
+                    CreateNoWindow = true
+                };
+                psi.ArgumentList.Add(uri.AbsoluteUri);
+                using Process? proc = Process.Start(psi);
+                if (proc is not null && proc.WaitForExit(1500) && proc.ExitCode != 0)
+                    ShowMessageOnUi($"Could not open link (xdg-open exited with code {proc.ExitCode}).", "Open Link Error");
+            }
+            catch (Exception ex)
+            {
+                ShowMessageOnUi($"Could not open link:\r\n{ex.Message}", "Open Link Error");
+            }
+        });
     }
 
     public void OpenFolder(string path)
@@ -71,90 +68,27 @@ public class ProcessStartService : IProcessService
                 CreateNoWindow = true
             };
             psi.ArgumentList.Add(path);
-            Process.Start(psi);
+            using Process? proc = Process.Start(psi);
+            if (proc is not null && (!proc.WaitForExit(1500) || proc.ExitCode == 0))
+                return;
+        }
+        catch (Exception ex)
+        {
+            ShowMessageOnUi($"Could not open folder '{path}':\r\n{ex.Message}", "File Manager Error");
             return;
         }
-        catch { }
 
-        // Distro fallback if xdg-open fails
-        string[] fileManagers = { "nautilus", "dolphin", "thunar", "nemo", "pcmanfm", "caja" };
-        foreach (string fm in fileManagers)
-        {
-            if (FindInPath(fm) is { } exe)
-            {
-                try
-                {
-                    ProcessStartInfo psi = new(exe)
-                    {
-                        UseShellExecute = false,
-                        CreateNoWindow = true
-                    };
-                    psi.ArgumentList.Add(path);
-                    Process.Start(psi);
-                    return;
-                }
-                catch { }
-            }
-        }
-
-        _dialogService.ShowMessageBox($"Could not open file manager for folder:\r\n{path}", "File Manager Error");
+        ShowMessageOnUi($"Could not open file manager for folder:\r\n{path}", "File Manager Error");
     }
 
     public void OpenVSC()
     {
-        if (OperatingSystem.IsLinux())
-        {
-            _ = System.Threading.Tasks.Task.Run(OpenVSCLinux);
-            return;
-        }
-
-        if (_settingsService.Get("UseLocalVSC", false))
-        {
-            Process.Start(_vscPath, _scriptsPath);
-            return;
-        }
-        try
-        {
-            VSCode(string.Empty);
-        }
-        catch
-        {
-            _dialogService.ShowMessageBox("VSCode was not found. If you have VSCode, reinstall it and be sure to check it to install in you PATH folder.", "VSCode not found");
-        }
+        _ = System.Threading.Tasks.Task.Run(OpenVSCLinux);
     }
 
     public void OpenVSC(string path)
     {
-        if (OperatingSystem.IsLinux())
-        {
-            _ = System.Threading.Tasks.Task.Run(() => OpenVSCLinux(path));
-            return;
-        }
-
-        if (_settingsService.Get("UseLocalVSC", false))
-        {
-            Process.Start(_vscPath, new[] { _scriptsPath, path, "--reuse-window" });
-            return;
-        }
-        try
-        {
-            VSCode(path);
-        }
-        catch
-        {
-            Process.Start("notepad", path);
-        }
-    }
-
-    private void VSCode(string path)
-    {
-        ProcessStartInfo psi = new("code", $"{_scriptsPath} {path}")
-        {
-            UseShellExecute = true,
-            CreateNoWindow = true
-        };
-
-        Process.Start(psi);
+        _ = System.Threading.Tasks.Task.Run(() => OpenVSCLinux(path));
     }
 
     private void OpenVSCLinux()
@@ -166,7 +100,7 @@ public class ProcessStartService : IProcessService
         }
         catch (Exception ex)
         {
-            _dialogService.ShowMessageBox($"Could not create scripts directory:\r\n{ex.Message}", "Directory Error");
+            ShowMessageOnUi($"Could not create scripts directory:\r\n{ex.Message}", "Directory Error");
             return;
         }
 
@@ -174,21 +108,25 @@ public class ProcessStartService : IProcessService
         {
             try
             {
-                Process.Start(new ProcessStartInfo(_vscPath)
+                using Process? proc = Process.Start(new ProcessStartInfo(_vscPath)
                 {
                     UseShellExecute = false,
                     CreateNoWindow = true,
                     ArgumentList = { _scriptsPath }
                 });
-                return;
+                if (proc is not null)
+                    return;
             }
-            catch { }
+            catch (Exception ex)
+            {
+                Trace.WriteLine($"Failed to start local VSCode '{_vscPath}': {ex.Message}");
+            }
         }
 
         var vsc = FindVSCode();
         if (vsc == null)
         {
-            _dialogService.ShowMessageBox(
+            ShowMessageOnUi(
                 "Visual Studio Code is not installed on this system or 'code' was not found in your PATH.",
                 "VSCode Not Found");
             return;
@@ -207,11 +145,11 @@ public class ProcessStartService : IProcessService
                     psi.ArgumentList.Add(arg);
             }
             psi.ArgumentList.Add(_scriptsPath);
-            Process.Start(psi);
+            using Process? proc = Process.Start(psi);
         }
         catch (Exception ex)
         {
-            _dialogService.ShowMessageBox($"Failed to launch VSCode:\r\n{ex.Message}", "VSCode Launch Error");
+            ShowMessageOnUi($"Failed to launch VSCode:\r\n{ex.Message}", "VSCode Launch Error");
         }
     }
 
@@ -224,15 +162,19 @@ public class ProcessStartService : IProcessService
         {
             try
             {
-                Process.Start(new ProcessStartInfo(_vscPath)
+                using Process? proc = Process.Start(new ProcessStartInfo(_vscPath)
                 {
                     UseShellExecute = false,
                     CreateNoWindow = true,
                     ArgumentList = { _scriptsPath, path, "--reuse-window" }
                 });
-                return;
+                if (proc is not null)
+                    return;
             }
-            catch { }
+            catch (Exception ex)
+            {
+                Trace.WriteLine($"Failed to start local VSCode '{_vscPath}': {ex.Message}");
+            }
         }
 
         var vsc = FindVSCode();
@@ -252,10 +194,14 @@ public class ProcessStartService : IProcessService
                 }
                 psi.ArgumentList.Add("--reuse-window");
                 psi.ArgumentList.Add(path);
-                Process.Start(psi);
-                return;
+                using Process? proc = Process.Start(psi);
+                if (proc is not null)
+                    return;
             }
-            catch { }
+            catch (Exception ex)
+            {
+                Trace.WriteLine($"Failed to launch VSCode: {ex.Message}");
+            }
         }
 
         OpenFileInTextEditor(path);
@@ -271,32 +217,16 @@ public class ProcessStartService : IProcessService
                 CreateNoWindow = true
             };
             psi.ArgumentList.Add(path);
-            if (Process.Start(psi) is { } proc && (!proc.WaitForExit(1500) || proc.ExitCode == 0))
+            using Process? proc = Process.Start(psi);
+            if (proc is not null && (!proc.WaitForExit(1500) || proc.ExitCode == 0))
                 return;
         }
-        catch { }
-
-        string[] editors = { "gedit", "gnome-text-editor", "kate", "kwrite", "mousepad", "xed", "pluma", "geany", "leafpad" };
-        foreach (string editor in editors)
+        catch (Exception ex)
         {
-            if (FindInPath(editor) is { } exe)
-            {
-                try
-                {
-                    ProcessStartInfo psi = new(exe)
-                    {
-                        UseShellExecute = false,
-                        CreateNoWindow = true
-                    };
-                    psi.ArgumentList.Add(path);
-                    Process.Start(psi);
-                    return;
-                }
-                catch { }
-            }
+            Trace.WriteLine($"xdg-open failed for '{path}': {ex.Message}");
         }
 
-        _dialogService.ShowMessageBox(
+        ShowMessageOnUi(
             $"Neither Visual Studio Code nor a system text editor could be opened for:\r\n{path}",
             "Editor Not Found");
     }

@@ -23,10 +23,17 @@ public static class ArmyOptionFeedback
     public static void Publish(IScriptOption options, int processId)
     {
         var values = Options.ToDictionary(o => o.Name, o => (bool)(options.GetType().GetProperty(o.Name)?.GetValue(options) ?? false));
-        string file = StatePath(processId), temporary = file + ".tmp";
+        string file = StatePath(processId), temporary = $"{file}.{Guid.NewGuid():N}.tmp";
         Directory.CreateDirectory(Path.GetDirectoryName(file)!);
-        File.WriteAllText(temporary, JsonSerializer.Serialize(new ArmyOptionSnapshot(DateTime.UtcNow, values)));
-        File.Move(temporary, file, true);
+        try
+        {
+            File.WriteAllText(temporary, JsonSerializer.Serialize(new ArmyOptionSnapshot(DateTime.UtcNow, values)));
+            File.Move(temporary, file, true);
+        }
+        finally
+        {
+            try { if (File.Exists(temporary)) File.Delete(temporary); } catch { }
+        }
     }
     public static ArmyOptionSnapshot? Read(int processId)
     {

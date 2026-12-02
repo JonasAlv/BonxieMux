@@ -2,6 +2,7 @@
 using Skua.Core.Interfaces;
 using Skua.Core.Models;
 using Skua.Core.Models.Quests;
+using System.Collections.Concurrent;
 using System.Dynamic;
 
 namespace Skua.Core.Services;
@@ -20,7 +21,7 @@ public class QuestDataLoaderService : IQuestDataLoaderService
     private readonly IFlashUtil _flash;
     private readonly IScriptPlayer _player;
     private readonly IScriptWait _wait;
-    private readonly Dictionary<string, List<QuestData>?> _cachedQuests = new();
+    private readonly ConcurrentDictionary<string, List<QuestData>?> _cachedQuests = new();
 
     public void ClearCache()
     {
@@ -33,13 +34,58 @@ public class QuestDataLoaderService : IQuestDataLoaderService
         if (!File.Exists(fileName))
             return new();
 
-        if (_cachedQuests.TryGetValue($"CachedQuests_{fileName}", out List<QuestData>? quests))
+        string key = $"CachedQuests_{fileName}";
+        if (_cachedQuests.TryGetValue(key, out List<QuestData>? quests))
             return quests ?? new();
 
         string text = await File.ReadAllTextAsync(fileName);
         quests = JsonConvert.DeserializeObject<List<QuestData>>(text);
-        _cachedQuests.Add($"CachedQuests_{fileName}", quests);
+        _cachedQuests[key] = quests;
         return quests ?? new();
+    }
+
+    private async Task<List<QuestData>> LoadQuestRangeAsync(int startId, int endId, IProgress<string>? progress, CancellationToken token)
+    {
+        List<QuestData> quests = new();
+        for (int i = startId; i <= endId; i += 29)
+        {
+            if (token.IsCancellationRequested)
+                break;
+
+            _flash.SetGameObject("world.questTree", new ExpandoObject());
+            int questCount = Math.Min(29, endId - i + 1);
+            int rangeEnd = i + questCount - 1;
+            progress?.Report($"Loading Quests {i}-{rangeEnd}...");
+
+            _quests.Load(Enumerable.Range(i, questCount).ToArray());
+
+            if (!_wait.ForQuestLoad(i, rangeEnd, 100))
+            {
+                progress?.Report("No more quests found.");
+                break;
+            }
+
+            List<Quest> loadedQuests = _quests.Tree.Where(q => q.ID >= i && q.ID <= rangeEnd).ToList();
+            if (loadedQuests.Count == 0)
+            {
+                progress?.Report("No more quests found.");
+                break;
+            }
+
+            quests.AddRange(loadedQuests.Select(q => ConvertToQuestData(q)));
+            if (!token.IsCancellationRequested)
+            {
+                try
+                {
+                    await Task.Delay(1500, token);
+                }
+                catch (OperationCanceledException)
+                {
+                    break;
+                }
+            }
+        }
+        return quests;
     }
 
     public async Task<List<QuestData>> UpdateAsync(string fileName, bool all, IProgress<string>? progress, CancellationToken token)
@@ -49,11 +95,10 @@ public class QuestDataLoaderService : IQuestDataLoaderService
             if (!_player.LoggedIn)
                 return _quests.Cached = await GetFromFileAsync(fileName);
 
-            // Clear cache to ensure we get fresh data during updates
-            string cacheKey = $"CachedQuests_{Path.Combine(ClientFileSources.SkuaDIR, fileName)}";
-            _cachedQuests.Remove(cacheKey);
+            string fullPath = Path.Combine(ClientFileSources.SkuaDIR, fileName);
+            string cacheKey = $"CachedQuests_{fullPath}";
+            _cachedQuests.TryRemove(cacheKey, out _);
 
-            // Load existing data first - we'll use this for incremental updates or if cancellation happens
             List<QuestData> existingQuestData = await GetFromFileAsync(fileName);
             _quests.Cached = all ? new List<QuestData>() : existingQuestData;
 
@@ -61,46 +106,16 @@ public class QuestDataLoaderService : IQuestDataLoaderService
             if (!all && (_quests.Cached.Count > 0))
                 start = _quests.Cached.Last().ID + 1;
 
-            List<QuestData> quests = new();
-            for (int i = start; i < 13000; i += 29)
-            {
-                if (token.IsCancellationRequested)
-                    break;
+            List<QuestData> quests = await LoadQuestRangeAsync(start, 12999, progress, token);
 
-                _flash.SetGameObject("world.questTree", new ExpandoObject());
-                progress?.Report($"Loading Quests {i}-{i + 29}...");
-
-                _quests.Load(Enumerable.Range(i, 29).ToArray());
-
-                if (!_wait.ForQuestLoad(i, i + 28, 100))
-                {
-                    progress?.Report("No more quests found.");
-                    break;
-                }
-
-                List<Quest> loadedQuests = _quests.Tree.Where(q => q.ID >= i && q.ID <= i + 28).ToList();
-                if (loadedQuests.Count == 0)
-                {
-                    progress?.Report("No more quests found.");
-                    break;
-                }
-
-                quests.AddRange(loadedQuests.Select(q => ConvertToQuestData(q)));
-                if (!token.IsCancellationRequested)
-                    await Task.Delay(1500);
-            }
-
-            // Handle cancellation gracefully and merge data appropriately
             if (!all)
             {
-                // For incremental updates, merge with existing cached data
                 quests.AddRange(_quests.Cached);
             }
             else if (token.IsCancellationRequested)
             {
                 if (quests.Count == 0)
                 {
-                    // If cancelled early in full update with no new data, keep existing data
                     if (existingQuestData.Count > 0)
                     {
                         progress?.Report("Update cancelled - keeping existing quest data");
@@ -109,38 +124,23 @@ public class QuestDataLoaderService : IQuestDataLoaderService
                 }
                 else
                 {
-                    // If we got some new data before cancellation, merge it with existing data
-                    // Keep newer data (higher IDs) from new fetch, older data from existing
-                    if (quests.Any())
-                    {
-                        int maxNewId = quests.Max(q => q.ID);
-                        IEnumerable<QuestData> olderExistingData = existingQuestData.Where(q => q.ID > maxNewId);
-                        quests.AddRange(olderExistingData);
-                        progress?.Report($"Update cancelled - saved {quests.Count} quests (partial data + existing)");
-                    }
-                    else
-                    {
-                        // No new data was fetched, just keep existing data
-                        progress?.Report("Update cancelled - keeping existing quest data");
-                        return _quests.Cached = existingQuestData;
-                    }
+                    int maxNewId = quests.Max(q => q.ID);
+                    quests.AddRange(existingQuestData.Where(q => q.ID > maxNewId));
+                    progress?.Report($"Update cancelled - saved {quests.Count} quests (partial data + existing)");
                 }
             }
 
-            // Don't pass cancelled token to file write operation
-            CancellationToken writeToken = token.IsCancellationRequested ? CancellationToken.None : token;
-            await File.WriteAllTextAsync(Path.Combine(ClientFileSources.SkuaDIR, fileName), JsonConvert.SerializeObject(quests.Distinct().OrderBy(q => q.ID), Formatting.Indented), writeToken);
-            progress?.Report($"Getting quests from file {fileName}");
-
-            // Clear cache again to force reading the newly written file
-            _cachedQuests.Remove(cacheKey);
-
             HashSet<int> existingQuestIds = quests.Select(q => q.ID).ToHashSet();
             quests.AddRange(_quests.Cached.Where(q => !existingQuestIds.Contains(q.ID)));
-            await File.WriteAllTextAsync(Path.Combine(ClientFileSources.SkuaDIR, fileName), JsonConvert.SerializeObject(quests.OrderBy(q => q.ID), Formatting.Indented), token);
+
+            CancellationToken writeToken = token.IsCancellationRequested ? CancellationToken.None : token;
+            await File.WriteAllTextAsync(
+                fullPath,
+                JsonConvert.SerializeObject(quests.DistinctBy(q => q.ID).OrderBy(q => q.ID), Formatting.Indented),
+                writeToken);
             progress?.Report($"Getting quests from file {fileName}");
 
-            _cachedQuests.Remove($"CachedQuests_{Path.Combine(ClientFileSources.SkuaDIR, fileName)}");
+            _cachedQuests.TryRemove(cacheKey, out _);
             return _quests.Cached = await GetFromFileAsync(fileName);
         });
     }
@@ -153,44 +153,19 @@ public class QuestDataLoaderService : IQuestDataLoaderService
                 return _quests.Cached = await GetFromFileAsync(fileName);
 
             _quests.Cached = await GetFromFileAsync(fileName);
-
-            List<QuestData> quests = new();
-            for (int i = startId; i <= endId; i += 29)
-            {
-                if (token.IsCancellationRequested)
-                    break;
-
-                _flash.SetGameObject("world.questTree", new ExpandoObject());
-                int questCount = Math.Min(29, endId - i + 1);
-                int rangeEnd = i + questCount - 1;
-                progress?.Report($"Loading Quests {i}-{rangeEnd}...");
-
-                _quests.Load(Enumerable.Range(i, questCount).ToArray());
-
-                if (!_wait.ForQuestLoad(i, rangeEnd, 100))
-                {
-                    progress?.Report("No more quests found.");
-                    break;
-                }
-
-                List<Quest> loadedQuests = _quests.Tree.Where(q => q.ID >= i && q.ID <= rangeEnd).ToList();
-                if (loadedQuests.Count == 0)
-                {
-                    progress?.Report("No more quests found.");
-                    break;
-                }
-
-                quests.AddRange(loadedQuests.Select(q => ConvertToQuestData(q)));
-                if (!token.IsCancellationRequested)
-                    await Task.Delay(1500);
-            }
+            List<QuestData> quests = await LoadQuestRangeAsync(startId, endId, progress, token);
 
             HashSet<int> existingQuestIds = quests.Select(q => q.ID).ToHashSet();
             quests.AddRange(_quests.Cached.Where(q => !existingQuestIds.Contains(q.ID)));
-            await File.WriteAllTextAsync(Path.Combine(ClientFileSources.SkuaDIR, fileName), JsonConvert.SerializeObject(quests.OrderBy(q => q.ID), Formatting.Indented), token);
+
+            string fullPath = Path.Combine(ClientFileSources.SkuaDIR, fileName);
+            await File.WriteAllTextAsync(
+                fullPath,
+                JsonConvert.SerializeObject(quests.DistinctBy(q => q.ID).OrderBy(q => q.ID), Formatting.Indented),
+                token);
             progress?.Report($"Getting quests from file {fileName}");
 
-            _cachedQuests.Remove($"CachedQuests_{Path.Combine(ClientFileSources.SkuaDIR, fileName)}");
+            _cachedQuests.TryRemove($"CachedQuests_{fullPath}", out _);
 
             return _quests.Cached = await GetFromFileAsync(fileName);
         });

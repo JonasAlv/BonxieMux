@@ -2,6 +2,7 @@ using Skua.Core.Interfaces;
 using Skua.Core.Interfaces.Services;
 using Skua.Core.Models.Auras;
 using System.Collections.Concurrent;
+using System.Diagnostics;
 
 namespace Skua.Core.Services;
 
@@ -15,8 +16,12 @@ public class AuraMonitorService : IAuraMonitorService, IDisposable, IAsyncDispos
     private readonly Timer _pollTimer;
     private readonly ConcurrentDictionary<string, AuraState> _selfAuraStates = new();
     private readonly ConcurrentDictionary<string, AuraState> _targetAuraStates = new();
+    private readonly HashSet<string> _scratchAuraNames = new(StringComparer.Ordinal);
+    private readonly List<string> _scratchKeysToRemove = new();
     private readonly object _lockObject = new();
-    private bool _disposed;
+    private volatile bool _disposed;
+    private volatile bool _isMonitoring;
+    private int _polling;
 
 
     public event Action<string, DateTimeOffset, float, float, SubjectType>? AuraActivated;
@@ -27,7 +32,11 @@ public class AuraMonitorService : IAuraMonitorService, IDisposable, IAsyncDispos
 
     public event Action<string, float, float, SubjectType>? AuraStackChanged;
 
-    public bool IsMonitoring { get; private set; }
+    public bool IsMonitoring
+    {
+        get => _isMonitoring;
+        private set => _isMonitoring = value;
+    }
 
     public int SubscriberCount =>
         (AuraActivated?.GetInvocationList().Length ?? 0) +
@@ -96,7 +105,8 @@ public class AuraMonitorService : IAuraMonitorService, IDisposable, IAsyncDispos
 
     private void PollAuras(object? state)
     {
-        if (_disposed) return;
+        if (_disposed || !_isMonitoring)
+            return;
 
         if (SubscriberCount == 0)
         {
@@ -104,16 +114,24 @@ public class AuraMonitorService : IAuraMonitorService, IDisposable, IAsyncDispos
             return;
         }
 
-        if (!IsMonitoring) return;
+        if (Interlocked.Exchange(ref _polling, 1) != 0)
+            return;
 
         try
         {
-            CheckAuras(_selfAuras.Auras, _selfAuraStates, SubjectType.Self);
+            if (_disposed || !_isMonitoring)
+                return;
 
+            CheckAuras(_selfAuras.Auras, _selfAuraStates, SubjectType.Self);
             CheckAuras(_targetAuras.Auras, _targetAuraStates, SubjectType.Target);
         }
-        catch
+        catch (Exception ex)
         {
+            Trace.WriteLine($"AuraMonitorService.PollAuras error: {ex.Message}");
+        }
+        finally
+        {
+            Volatile.Write(ref _polling, 0);
         }
     }
 
@@ -121,20 +139,18 @@ public class AuraMonitorService : IAuraMonitorService, IDisposable, IAsyncDispos
     {
         if (currentAuras == null) return;
 
-        HashSet<string> currentAuraNames = new(currentAuras.Select(a => a.Name ?? string.Empty));
-
+        _scratchAuraNames.Clear();
         foreach (Aura aura in currentAuras)
         {
             if (string.IsNullOrEmpty(aura.Name)) continue;
+            _scratchAuraNames.Add(aura.Name);
 
             float stackValue = aura.Value;
 
             if (stateDict.TryGetValue(aura.Name, out AuraState? existingState))
             {
                 if (existingState.StackValue == stackValue)
-                {
                     continue;
-                }
 
                 float oldValue = existingState.StackValue;
                 existingState.StackValue = stackValue;
@@ -164,14 +180,14 @@ public class AuraMonitorService : IAuraMonitorService, IDisposable, IAsyncDispos
             }
         }
 
-        List<string> keysToRemove = new();
+        _scratchKeysToRemove.Clear();
         foreach (KeyValuePair<string, AuraState> kvp in stateDict)
         {
-            if (!currentAuraNames.Contains(kvp.Key))
-                keysToRemove.Add(kvp.Key);
+            if (!_scratchAuraNames.Contains(kvp.Key))
+                _scratchKeysToRemove.Add(kvp.Key);
         }
 
-        foreach (string key in keysToRemove)
+        foreach (string key in _scratchKeysToRemove)
         {
             if (stateDict.TryRemove(key, out AuraState? removedState))
             {
@@ -186,7 +202,7 @@ public class AuraMonitorService : IAuraMonitorService, IDisposable, IAsyncDispos
         _disposed = true;
 
         StopMonitoring();
-        _pollTimer?.Dispose();
+        _pollTimer.Dispose();
         _selfAuraStates.Clear();
         _targetAuraStates.Clear();
         GC.SuppressFinalize(this);
@@ -196,10 +212,5 @@ public class AuraMonitorService : IAuraMonitorService, IDisposable, IAsyncDispos
     {
         Dispose();
         return default;
-    }
-
-    ~AuraMonitorService()
-    {
-        Dispose();
     }
 }

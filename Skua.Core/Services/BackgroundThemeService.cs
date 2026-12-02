@@ -50,7 +50,13 @@ public class BackgroundThemeService : ObservableObject
             string sBG = _settingsService.Get<string>("sBG", "Generic2.swf");
             string? customPath = _settingsService.Get<string?>("CustomBackgroundPath", null);
 
-            return !string.IsNullOrEmpty(customPath) ? Path.GetFileName(customPath.Replace("file:///", "").Replace("/", "\\")) : sBG;
+            if (string.IsNullOrEmpty(customPath))
+                return sBG;
+
+            string resolvedPath = Uri.TryCreate(customPath, UriKind.Absolute, out Uri? uri) && uri.IsFile
+                ? uri.LocalPath
+                : customPath;
+            return Path.GetFileName(resolvedPath);
         }
         set
         {

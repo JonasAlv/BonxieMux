@@ -42,14 +42,20 @@ public sealed class DiagnosticsService : IDiagnosticsService
 
     public void Start()
     {
-        if (!Enabled || Volatile.Read(ref _disposed) == 1)
-            return;
-
-        if (Interlocked.Exchange(ref _started, 1) == 0)
+        lock (_sync)
         {
-            CaptureSnapshot();
+            if (!Enabled || Volatile.Read(ref _disposed) == 1 || _started != 0)
+                return;
+
+            _started = 1;
             _samplingTask = SampleLoopAsync(_shutdown.Token);
         }
+
+        _ = Task.Run(() =>
+        {
+            if (Volatile.Read(ref _disposed) == 0)
+                CaptureSnapshot();
+        });
     }
 
     public void SetEnabled(bool enabled)
@@ -120,17 +126,22 @@ public sealed class DiagnosticsService : IDiagnosticsService
 
     public async ValueTask DisposeAsync()
     {
-        if (Interlocked.Exchange(ref _disposed, 1) == 1)
-            return;
+        Task? samplingTask;
+        lock (_sync)
+        {
+            if (Interlocked.Exchange(ref _disposed, 1) == 1)
+                return;
 
-        _shutdown.Cancel();
-        _timer.Dispose();
+            samplingTask = _samplingTask;
+            _shutdown.Cancel();
+            _timer.Dispose();
+        }
 
-        if (_samplingTask is not null)
+        if (samplingTask is not null)
         {
             try
             {
-                await _samplingTask.ConfigureAwait(false);
+                await samplingTask.ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (_shutdown.IsCancellationRequested)
             {

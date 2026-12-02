@@ -11,7 +11,7 @@ public sealed class JunkService : IJunkService
     private readonly IScriptShop _shop;
     private readonly object _lock = new();
     private List<JunkItemConfig> _junkItems = new();
-    private bool _loaded;
+    private volatile bool _loaded;
 
     public JunkService(IScriptInventory inventory, IScriptShop shop)
     {
@@ -41,14 +41,24 @@ public sealed class JunkService : IJunkService
         EnsureLoaded();
         lock (_lock)
         {
+            string target = ClientFileSources.SkuaJunkItemsFile;
+            string temp = $"{target}.{Guid.NewGuid():N}.tmp";
             try
             {
+                string? dir = Path.GetDirectoryName(target);
+                if (!string.IsNullOrEmpty(dir))
+                    Directory.CreateDirectory(dir);
                 string json = JsonSerializer.Serialize(_junkItems, GetJsonOptions());
-                File.WriteAllText(ClientFileSources.SkuaJunkItemsFile, json);
+                File.WriteAllText(temp, json);
+                File.Move(temp, target, overwrite: true);
             }
-            catch
+            catch (Exception ex)
             {
-                // ignored
+                System.Diagnostics.Trace.WriteLine($"Failed to save junk items: {ex.Message}");
+            }
+            finally
+            {
+                try { if (File.Exists(temp)) File.Delete(temp); } catch { }
             }
         }
     }

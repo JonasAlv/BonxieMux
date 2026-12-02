@@ -38,22 +38,25 @@ public class LogService : ObservableRecipient, ILogService, IDisposable
         recipient.FlashLog($"{message.Function} Args[{message.Args.Length}] {formattedArgs}");
     }
 
-    private readonly List<string> _debugLogs = new();
-    private readonly List<string> _scriptLogs = new();
-    private readonly List<string> _flashLogs = new();
-    private readonly List<string> _mugetsuLogs = new();
+    private readonly Queue<string> _debugLogs = new();
+    private readonly Queue<string> _scriptLogs = new();
+    private readonly Queue<string> _flashLogs = new();
+    private readonly Queue<string> _mugetsuLogs = new();
+
+    private static void EnqueueBounded(Queue<string> queue, string entry)
+    {
+        if (queue.Count >= MaxLogEntries)
+            queue.Dequeue();
+        queue.Enqueue(entry);
+    }
 
     public void DebugLog(string message)
     {
-        if (string.IsNullOrWhiteSpace(message) || message.Contains("PlatformImpl is null"))
+        if (_disposed || string.IsNullOrWhiteSpace(message) || message.Contains("PlatformImpl is null"))
             return;
 
         lock (_debugLock)
-        {
-            if (_debugLogs.Count >= MaxLogEntries)
-                _debugLogs.RemoveAt(0);
-            _debugLogs.Add(message);
-        }
+            EnqueueBounded(_debugLogs, message);
         Messenger.Send(new LogsChangedMessage(LogType.Debug));
         Messenger.Send(new AddLogMessage(LogType.Debug, message));
         _fileWriter.Add(LogType.Debug, message);
@@ -61,28 +64,20 @@ public class LogService : ObservableRecipient, ILogService, IDisposable
 
     public void FlashLog(string? message)
     {
-        if (message is null)
+        if (_disposed || message is null)
             return;
         lock (_flashLock)
-        {
-            if (_flashLogs.Count >= MaxLogEntries)
-                _flashLogs.RemoveAt(0);
-            _flashLogs.Add(message);
-        }
+            EnqueueBounded(_flashLogs, message);
         Messenger.Send(new LogsChangedMessage(LogType.Flash));
         Messenger.Send(new AddLogMessage(LogType.Flash, message));
     }
 
     public void ScriptLog(string? message)
     {
-        if (message is null)
+        if (_disposed || message is null)
             return;
         lock (_scriptLock)
-        {
-            if (_scriptLogs.Count >= MaxLogEntries)
-                _scriptLogs.RemoveAt(0);
-            _scriptLogs.Add(message);
-        }
+            EnqueueBounded(_scriptLogs, message);
         Messenger.Send(new LogsChangedMessage(LogType.Script));
         Messenger.Send(new AddLogMessage(LogType.Script, message));
         _fileWriter.Add(LogType.Script, message);
@@ -90,17 +85,13 @@ public class LogService : ObservableRecipient, ILogService, IDisposable
 
     public void MugetsuLog(string? message)
     {
-        if (string.IsNullOrWhiteSpace(message))
+        if (_disposed || string.IsNullOrWhiteSpace(message))
             return;
         string clean = AnsiEscapeRegex.Replace(message, string.Empty).TrimEnd();
         if (string.IsNullOrWhiteSpace(clean) || IsHarmlessMugetsuStartupNoise(clean))
             return;
         lock (_mugetsuLock)
-        {
-            if (_mugetsuLogs.Count >= MaxLogEntries)
-                _mugetsuLogs.RemoveAt(0);
-            _mugetsuLogs.Add(clean);
-        }
+            EnqueueBounded(_mugetsuLogs, clean);
         Messenger.Send(new LogsChangedMessage(LogType.Mugetsu));
         Messenger.Send(new AddLogMessage(LogType.Mugetsu, clean));
         if (ShouldPersistMugetsuLine(clean))
@@ -177,7 +168,7 @@ public class LogService : ObservableRecipient, ILogService, IDisposable
         }
     }
 
-    private bool _disposed = false;
+    private volatile bool _disposed = false;
 
     public void Dispose()
     {
@@ -188,36 +179,27 @@ public class LogService : ObservableRecipient, ILogService, IDisposable
     protected virtual void Dispose(bool disposing)
     {
         if (_disposed)
-        {
             return;
-        }
+
+        _disposed = true;
 
         if (disposing)
         {
             _fileWriter.Dispose();
 
-            // Remove the trace listener
             if (_debugListener != null)
             {
                 Trace.Listeners.Remove(_debugListener);
+                _debugListener.Dispose();
             }
 
-            // Unregister from messenger
             Messenger.UnregisterAll(this);
 
-            // Clear log collections
-            _debugLogs.Clear();
-            _scriptLogs.Clear();
-            _flashLogs.Clear();
-            _mugetsuLogs.Clear();
+            lock (_debugLock) _debugLogs.Clear();
+            lock (_scriptLock) _scriptLogs.Clear();
+            lock (_flashLock) _flashLogs.Clear();
+            lock (_mugetsuLock) _mugetsuLogs.Clear();
         }
-
-        _disposed = true;
-    }
-
-    ~LogService()
-    {
-        Dispose(false);
     }
 }
 

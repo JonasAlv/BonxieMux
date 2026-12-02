@@ -10,13 +10,8 @@ internal sealed record BossRescueLoadout(string ClassName, string SkillMode, boo
     {
         if (string.IsNullOrWhiteSpace(account)) return null;
         string fileName = $"CBO_Storage({account}).txt";
-        string[] candidates =
-        [
-            Path.Combine(ClientFileSources.SkuaOptionsDIR, fileName),
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "VibeSkua", "options", fileName)
-        ];
-        string? path = candidates.FirstOrDefault(File.Exists);
-        if (path is null) return null;
+        string path = Path.Combine(ClientFileSources.SkuaOptionsDIR, fileName);
+        if (!File.Exists(path)) return null;
         try
         {
             Dictionary<string, string> values = new(StringComparer.OrdinalIgnoreCase);

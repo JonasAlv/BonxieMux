@@ -1,5 +1,6 @@
 using Skua.Core.Models;
 using System.Collections.Specialized;
+using System.Diagnostics;
 using System.Reflection;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -7,10 +8,8 @@ using System.Threading;
 
 namespace Skua.Core.Services;
 
-public class UnifiedSettingsService
+public class UnifiedSettingsService : IDisposable
 {
-    private readonly string _clientSettingsFile;
-    private readonly string _managerSettingsFile;
     private readonly object _lock = new();
     private SettingsRoot _root = SettingsRoot.CreateDefaults();
     private AppRole _currentRole;
@@ -22,8 +21,6 @@ public class UnifiedSettingsService
     public UnifiedSettingsService()
     {
         ClientFileSources.EnsureInitialized();
-        _clientSettingsFile = Path.Combine(ClientFileSources.SkuaDIR, "ClientSettings.json");
-        _managerSettingsFile = Path.Combine(ClientFileSources.ManagerDIR, "ManagerSettings.json");
         _lockFilePath = Path.Combine(ClientFileSources.SkuaDIR, ".settings.lock");
 
         Directory.CreateDirectory(ClientFileSources.SkuaDIR);
@@ -92,10 +89,7 @@ public class UnifiedSettingsService
 
                 if (!File.Exists(ClientFileSources.SkuaSettingsDIR))
                 {
-                    if (!MigrateOldSettings())
-                    {
-                        _root = SettingsRoot.CreateDefaults();
-                    }
+                    _root = SettingsRoot.CreateDefaults();
                 }
                 else
                 {
@@ -159,8 +153,9 @@ public class UnifiedSettingsService
                 if (sharedProp?.GetValue(_root.Shared) is object sVal && typeof(T).IsAssignableFrom(sVal.GetType()))
                     return (T)sVal;
             }
-            catch (Exception)
+            catch (Exception ex)
             {
+                Trace.WriteLine($"Error reading setting '{key}': {ex.Message}");
             }
 
             return default;
@@ -176,10 +171,58 @@ public class UnifiedSettingsService
         return false;
     }
 
+    private bool TryGet<T>(string key, out T? value)
+    {
+        lock (_lock)
+        {
+            try
+            {
+                PropertyInfo? sharedProp = FindPropertyByJsonName(_root.Shared.GetType(), key);
+                if (sharedProp?.GetValue(_root.Shared) is object sharedVal && !IsDefaultOrEmpty(sharedVal) && typeof(T).IsAssignableFrom(sharedVal.GetType()))
+                {
+                    value = (T)sharedVal;
+                    return true;
+                }
+
+                PropertyInfo? primaryProp = _currentRole == AppRole.Manager
+                    ? FindPropertyByJsonName(_root.Manager.GetType(), key)
+                    : FindPropertyByJsonName(_root.Client.GetType(), key);
+                object primaryTarget = _currentRole == AppRole.Manager ? _root.Manager : _root.Client;
+                if (primaryProp?.GetValue(primaryTarget) is object primaryVal && !IsDefaultOrEmpty(primaryVal) && typeof(T).IsAssignableFrom(primaryVal.GetType()))
+                {
+                    value = (T)primaryVal;
+                    return true;
+                }
+
+                PropertyInfo? secondaryProp = _currentRole == AppRole.Manager
+                    ? FindPropertyByJsonName(_root.Client.GetType(), key)
+                    : FindPropertyByJsonName(_root.Manager.GetType(), key);
+                object secondaryTarget = _currentRole == AppRole.Manager ? _root.Client : _root.Manager;
+                if (secondaryProp?.GetValue(secondaryTarget) is object secondaryVal && !IsDefaultOrEmpty(secondaryVal) && typeof(T).IsAssignableFrom(secondaryVal.GetType()))
+                {
+                    value = (T)secondaryVal;
+                    return true;
+                }
+
+                if (sharedProp?.GetValue(_root.Shared) is object sVal && typeof(T).IsAssignableFrom(sVal.GetType()))
+                {
+                    value = (T)sVal;
+                    return true;
+                }
+            }
+            catch (Exception ex)
+            {
+                Trace.WriteLine($"Error reading setting '{key}': {ex.Message}");
+            }
+
+            value = default;
+            return false;
+        }
+    }
+
     public T Get<T>(string key, T defaultValue)
     {
-        T? value = Get<T>(key);
-        return value is null || value.Equals(default(T)) ? defaultValue : value;
+        return TryGet(key, out T? value) && value is not null ? value : defaultValue;
     }
 
     public void Set<T>(string key, T value)
@@ -217,332 +260,20 @@ public class UnifiedSettingsService
 
     public SharedSettings GetShared()
     {
-        return _root.Shared;
+        lock (_lock)
+            return _root.Shared;
     }
 
     public ClientSettings GetClient()
     {
-        return _root.Client;
+        lock (_lock)
+            return _root.Client;
     }
 
     public ManagerSettings GetManager()
     {
-        return _root.Manager;
-    }
-
-    private bool MigrateOldSettings()
-    {
-        try
-        {
-            bool clientExists = File.Exists(_clientSettingsFile);
-            bool managerExists = File.Exists(_managerSettingsFile);
-
-            if (!clientExists && !managerExists)
-                return false;
-
-            SettingsRoot newRoot = SettingsRoot.CreateDefaults();
-
-            if (clientExists && managerExists)
-            {
-                Dictionary<string, object> clientData = LoadOldFile(_clientSettingsFile);
-                Dictionary<string, object> managerData = LoadOldFile(_managerSettingsFile);
-
-                MergeClientSettings(newRoot, clientData);
-                MergeManagerSettings(newRoot, managerData);
-                MergeSharedSettings(newRoot, managerData);
-            }
-            else if (clientExists)
-            {
-                Dictionary<string, object> clientData = LoadOldFile(_clientSettingsFile);
-                MergeClientSettings(newRoot, clientData);
-                MergeSharedSettings(newRoot, clientData);
-            }
-            else
-            {
-                Dictionary<string, object> managerData = LoadOldFile(_managerSettingsFile);
-                MergeManagerSettings(newRoot, managerData);
-                MergeSharedSettings(newRoot, managerData);
-            }
-
-            _root = newRoot;
-            SaveSettings();
-
-            string backupFile = ClientFileSources.SkuaSettingsDIR + ".bak";
-            if (File.Exists(ClientFileSources.SkuaSettingsDIR) && !File.Exists(backupFile))
-            {
-                try
-                {
-                    File.Copy(ClientFileSources.SkuaSettingsDIR, backupFile, overwrite: false);
-                    ClientFileSources.RestrictFilePermissions(backupFile);
-                }
-                catch { }
-            }
-
-            if (clientExists)
-            {
-                try { File.Delete(_clientSettingsFile); } catch { }
-            }
-            if (managerExists)
-            {
-                try { File.Delete(_managerSettingsFile); } catch { }
-            }
-
-            return true;
-        }
-        catch (Exception ex)
-        {
-            Console.WriteLine($"Migration failed: {ex.Message}");
-            return false;
-        }
-    }
-
-    private Dictionary<string, object> LoadOldFile(string filePath)
-    {
-        try
-        {
-            if (File.Exists(filePath))
-            {
-                string json = File.ReadAllText(filePath);
-                JsonSerializerOptions options = GetJsonOptions();
-                return JsonSerializer.Deserialize<Dictionary<string, object>>(json, options) ?? new();
-            }
-        }
-        catch (Exception ex)
-        {
-            Console.WriteLine($"Error loading old settings file {filePath}: {ex.Message}");
-        }
-
-        return new();
-    }
-
-    private void MergeClientSettings(SettingsRoot newRoot, Dictionary<string, object> oldData)
-    {
-        if (oldData.TryGetValue("AnimationFrameRate", out object? val))
-            if (int.TryParse(val?.ToString(), out int framerate))
-                newRoot.Client.AnimationFrameRate = framerate;
-
-        if (oldData.TryGetValue("CheckAdvanceSkillSetsUpdates", out val))
-            if (bool.TryParse(val?.ToString(), out bool check))
-                newRoot.Client.CheckAdvanceSkillSetsUpdates = check;
-
-        if (oldData.TryGetValue("AutoUpdateAdvanceSkillSetsUpdates", out val))
-            if (bool.TryParse(val?.ToString(), out bool autoUpdate))
-                newRoot.Client.AutoUpdateAdvanceSkillSetsUpdates = autoUpdate;
-
-        if (oldData.TryGetValue("AutoUpdateBotScripts", out val))
-            if (bool.TryParse(val?.ToString(), out bool autoUpdateScripts))
-                newRoot.Client.AutoUpdateBotScripts = autoUpdateScripts;
-
-        if (oldData.TryGetValue("CheckJunkItemsUpdates", out val))
-            if (bool.TryParse(val?.ToString(), out bool checkJunk))
-                newRoot.Client.CheckJunkItemsUpdates = checkJunk;
-
-        if (oldData.TryGetValue("AutoUpdateJunkItems", out val))
-            if (bool.TryParse(val?.ToString(), out bool autoUpdateJunk))
-                newRoot.Client.AutoUpdateJunkItems = autoUpdateJunk;
-
-        if (oldData.TryGetValue("CheckBotScriptsUpdates", out val))
-            if (bool.TryParse(val?.ToString(), out bool checkScripts))
-                newRoot.Shared.CheckBotScriptsUpdates = checkScripts;
-
-        if (oldData.TryGetValue("IgnoreGHAuth", out val))
-            if (bool.TryParse(val?.ToString(), out bool ignoreAuth))
-                newRoot.Client.IgnoreGHAuth = ignoreAuth;
-
-        if (oldData.TryGetValue("UseLocalVSC", out val))
-            if (bool.TryParse(val?.ToString(), out bool useLocal))
-                newRoot.Client.UseLocalVSC = useLocal;
-
-        if (oldData.TryGetValue("UserOptions", out val))
-            newRoot.Client.UserOptions = ConvertToStringCollection(val);
-
-        if (oldData.TryGetValue("FastTravels", out val))
-            newRoot.Client.FastTravels = ConvertToStringCollection(val);
-
-        if (oldData.TryGetValue("DefaultFastTravels", out val))
-            newRoot.Client.DefaultFastTravels = ConvertToStringCollection(val);
-
-        if (oldData.TryGetValue("HotKeys", out val))
-            newRoot.Client.HotKeys = ConvertToStringCollection(val);
-
-        if (oldData.TryGetValue("UpgradeRequired", out val))
-            if (bool.TryParse(val?.ToString(), out bool upgrade))
-                newRoot.Client.UpgradeRequired = upgrade;
-    }
-
-    private void MergeManagerSettings(SettingsRoot newRoot, Dictionary<string, object> oldData)
-    {
-        if (oldData.TryGetValue("CheckClientUpdates", out object? val))
-            if (bool.TryParse(val?.ToString(), out bool check))
-                newRoot.Manager.CheckClientUpdates = check;
-
-        if (oldData.TryGetValue("ChangeLogActivated", out val))
-            if (bool.TryParse(val?.ToString(), out bool changeLog))
-                newRoot.Manager.ChangeLogActivated = changeLog;
-
-        if (oldData.TryGetValue("syncTheme", out val))
-            if (bool.TryParse(val?.ToString(), out bool syncTheme))
-                newRoot.Manager.SyncTheme = syncTheme;
-
-        if (oldData.TryGetValue("ManagedAccounts", out val))
-            newRoot.Manager.ManagedAccounts = ConvertToAccountDataDictionary(val);
-
-        if (oldData.TryGetValue("LastServer", out val))
-            newRoot.Manager.LastServer = val?.ToString() ?? string.Empty;
-    }
-
-    private void MergeSharedSettings(SettingsRoot newRoot, Dictionary<string, object> oldData)
-    {
-        if (oldData.TryGetValue("DefaultBackground", out object? val))
-            newRoot.Shared.sBG = val?.ToString() ?? "Generic2.swf";
-        else if (oldData.TryGetValue("sBG", out val))
-            newRoot.Shared.sBG = val?.ToString() ?? "Generic2.swf";
-
-        if (oldData.TryGetValue("UserThemes", out val))
-            newRoot.Shared.UserThemes = ConvertToStringCollection(val);
-
-        if (oldData.TryGetValue("DefaultThemes", out val))
-            newRoot.Shared.DefaultThemes = ConvertToStringCollection(val);
-
-        if (oldData.TryGetValue("CurrentTheme", out val))
-            newRoot.Shared.CurrentTheme = val?.ToString() ?? "Skua,Dark,#FF607D8B,#FF607D8B,#FF000000,#FF000000,true,4.5,Medium,All";
-
-        if (oldData.TryGetValue("UserGitHubToken", out val))
-            newRoot.Shared.UserGitHubToken = val?.ToString() ?? string.Empty;
-
-        if (oldData.TryGetValue("ApplicationVersion", out val))
-            newRoot.Shared.ApplicationVersion = val?.ToString() ?? ClientFileSources.AssemblyVersion;
-
-        if (oldData.TryGetValue("CheckBotScriptsUpdates", out val))
-            if (bool.TryParse(val?.ToString(), out bool checkScripts))
-                newRoot.Shared.CheckBotScriptsUpdates = checkScripts;
-
-        if (oldData.TryGetValue("CustomBackgroundPath", out val))
-            newRoot.Shared.CustomBackgroundPath = val?.ToString();
-    }
-
-    private System.Collections.Specialized.StringCollection ConvertToStringCollection(object? value)
-    {
-        StringCollection collection = new();
-
-        if (value == null)
-            return collection;
-
-        if (value is StringCollection sc)
-            return sc;
-
-        if (value is System.Collections.Specialized.StringCollection syssc)
-        {
-            foreach (string item in syssc)
-                collection.Add(item);
-            return collection;
-        }
-
-        if (value is JsonElement je)
-        {
-            try
-            {
-                List<string>? list = JsonSerializer.Deserialize<List<string>>(je.GetRawText());
-                if (list != null)
-                {
-                    foreach (string item in list)
-                        collection.Add(item);
-                }
-            }
-            catch { /* ignored */ }
-            return collection;
-        }
-
-        if (value is IEnumerable<string> enumerable)
-        {
-            foreach (string item in enumerable)
-                collection.Add(item);
-            return collection;
-        }
-
-        return collection;
-    }
-
-    private const string _legacySeparator = "{=}";
-    private readonly string[] _legacyArrSeparator = { _legacySeparator };
-
-    private Dictionary<string, AccountData> ConvertToAccountDataDictionary(object? value)
-    {
-        Dictionary<string, AccountData> dictionary = new(StringComparer.OrdinalIgnoreCase);
-
-        if (value == null)
-            return dictionary;
-
-        if (value is Dictionary<string, AccountData> existing)
-            return existing;
-
-        if (value is JsonElement je)
-        {
-            try
-            {
-                if (je.ValueKind == JsonValueKind.Array)
-                {
-                    List<string>? list = JsonSerializer.Deserialize<List<string>>(je.GetRawText());
-                    if (list != null)
-                    {
-                        foreach (string item in list)
-                        {
-                            if (item.Contains(_legacySeparator))
-                            {
-                                string[] info = item.Split(_legacyArrSeparator, StringSplitOptions.None);
-                                if (info.Length >= 3)
-                                {
-                                    string displayName = info[0];
-                                    string username = info[1];
-                                    string password = info[2];
-                                    dictionary[username] = new AccountData
-                                    {
-                                        DisplayName = displayName,
-                                        Password = Skua.Core.Utils.CryptoUtils.Decrypt(password),
-                                        Tags = new List<string>()
-                                    };
-                                }
-                            }
-                        }
-                    }
-                }
-                else if (je.ValueKind == JsonValueKind.Object)
-                {
-                    JsonSerializerOptions options = GetJsonOptions();
-                    Dictionary<string, AccountData>? dict = JsonSerializer.Deserialize<Dictionary<string, AccountData>>(je.GetRawText(), options);
-                    if (dict != null)
-                        return dict;
-                }
-            }
-            catch { /* ignored */ }
-            return dictionary;
-        }
-
-        if (value is StringCollection sc)
-        {
-            foreach (string item in sc)
-            {
-                if (item.Contains(_legacySeparator))
-                {
-                    string[] info = item.Split(_legacyArrSeparator, StringSplitOptions.None);
-                    if (info.Length >= 3)
-                    {
-                        string displayName = info[0];
-                        string username = info[1];
-                        string password = info[2];
-                        dictionary[username] = new AccountData
-                        {
-                            DisplayName = displayName,
-                            Password = Skua.Core.Utils.CryptoUtils.Decrypt(password),
-                            Tags = new List<string>()
-                        };
-                    }
-                }
-            }
-            return dictionary;
-        }
-
-        return dictionary;
+        lock (_lock)
+            return _root.Manager;
     }
 
     private void LoadSettings()
@@ -600,11 +331,6 @@ public class UnifiedSettingsService
             string json = JsonSerializer.Serialize(_root, options);
             File.WriteAllText(tempFile, json);
             ClientFileSources.RestrictFilePermissions(tempFile);
-
-            if (File.Exists(ClientFileSources.SkuaSettingsDIR))
-            {
-                File.Delete(ClientFileSources.SkuaSettingsDIR);
-            }
 
             File.Move(tempFile, ClientFileSources.SkuaSettingsDIR, overwrite: true);
             ClientFileSources.RestrictFilePermissions(ClientFileSources.SkuaSettingsDIR);
@@ -741,6 +467,11 @@ public class UnifiedSettingsService
 
     public void Dispose()
     {
-        try { _heldLockStream?.Dispose(); } catch { }
+        lock (_lock)
+        {
+            try { _heldLockStream?.Dispose(); } catch { }
+            _heldLockStream = null;
+            _heldLockDepth = 0;
+        }
     }
 }

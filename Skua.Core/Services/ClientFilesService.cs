@@ -47,7 +47,7 @@ public class ClientFilesService : IClientFilesService
             if (File.Exists(rootAdvancedSkillsFile))
                 File.Copy(rootAdvancedSkillsFile, ClientFileSources.SkuaAdvancedSkillsFile);
             else
-                File.Create(ClientFileSources.SkuaAdvancedSkillsFile);
+                File.WriteAllText(ClientFileSources.SkuaAdvancedSkillsFile, "[]");
         }
 
         if (!File.Exists(ClientFileSources.SkuaQuestsFile))
@@ -56,7 +56,7 @@ public class ClientFilesService : IClientFilesService
             if (File.Exists(rootQuestsFile))
                 File.Copy(rootQuestsFile, ClientFileSources.SkuaQuestsFile);
             else
-                File.Create(ClientFileSources.SkuaQuestsFile);
+                File.WriteAllText(ClientFileSources.SkuaQuestsFile, "[]");
         }
 
         if (!File.Exists(ClientFileSources.SkuaJunkItemsFile))
