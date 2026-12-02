@@ -5,7 +5,7 @@ using Avalonia.Input.Platform;
 using Skua.Core.Interfaces;
 using System.Collections.Concurrent;
 
-namespace Skua.App.Avalonia.Services;
+namespace Skua.Shared.Avalonia.Services;
 
 public class ClipboardService : IClipboardService
 {

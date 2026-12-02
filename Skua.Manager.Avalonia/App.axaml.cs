@@ -53,6 +53,7 @@ public partial class App : Application
             s.GetRequiredService<IDispatcherService>(),
             () => (Current?.ApplicationLifetime as IClassicDesktopStyleApplicationLifetime)?.MainWindow is { IsVisible: true, WindowState: not global::Avalonia.Controls.WindowState.Minimized }));
         services.AddSingleton<IFileDialogService, Skua.Shared.Avalonia.Services.FileDialogService>();
+        services.AddSingleton<IClipboardService, Skua.Shared.Avalonia.Services.ClipboardService>();
         services.AddSingleton<IWindowService, Skua.Shared.Avalonia.Services.WindowServiceBase>();
         services.AddSingleton<IClientFilesService, ClientFilesService>();
         services.AddSingleton<IThemeService>(s => new AvaloniaThemeService(s.GetRequiredService<ISettingsService>(), Skua.Core.Models.AppRole.Manager));
