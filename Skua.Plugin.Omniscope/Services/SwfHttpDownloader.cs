@@ -38,13 +38,16 @@ internal static class SwfHttpDownloader
         signature[2] == (byte)'S' &&
         (signature[0] is (byte)'F' or (byte)'C' or (byte)'Z');
 
-    public static async Task<bool> IsValidSwfAsync(string filePath, CancellationToken cancellationToken)
+    public static async Task<bool> IsValidSwfAsync(
+        string filePath,
+        CancellationToken cancellationToken,
+        long maximumBytes = MaximumSwfBytes)
     {
         if (!File.Exists(filePath))
             return false;
 
         FileInfo fileInfo = new(filePath);
-        if (fileInfo.Length is < 3 or > MaximumSwfBytes)
+        if (fileInfo.Length < 3 || fileInfo.Length > maximumBytes)
             return false;
 
         try
@@ -74,10 +77,11 @@ internal static class SwfHttpDownloader
         HttpResponseMessage response,
         string temporaryPath,
         string label,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        long maximumBytes = MaximumSwfBytes)
     {
-        if (response.Content.Headers.ContentLength is > MaximumSwfBytes)
-            throw new InvalidDataException($"{label} exceeds the {MaximumSwfBytes / 1024 / 1024:N0} MB safety limit.");
+        if (response.Content.Headers.ContentLength is { } contentLen && contentLen > maximumBytes)
+            throw new InvalidDataException($"{label} exceeds the {maximumBytes / 1024 / 1024:N0} MB safety limit.");
 
         byte[] signature = new byte[3];
         int signatureLength = 0;
@@ -104,8 +108,8 @@ internal static class SwfHttpDownloader
             }
 
             totalBytes += bytesRead;
-            if (totalBytes > MaximumSwfBytes)
-                throw new InvalidDataException($"{label} exceeded the {MaximumSwfBytes / 1024 / 1024:N0} MB safety limit.");
+            if (totalBytes > maximumBytes)
+                throw new InvalidDataException($"{label} exceeded the {maximumBytes / 1024 / 1024:N0} MB safety limit.");
 
             await destination.WriteAsync(buffer.AsMemory(0, bytesRead), cancellationToken).ConfigureAwait(false);
         }

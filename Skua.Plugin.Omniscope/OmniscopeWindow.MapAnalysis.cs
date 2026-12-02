@@ -17,16 +17,21 @@ public partial class OmniscopeWindow
         if (_mapAnalysisRunning)
             return;
 
-        string cachePath = Path.Combine(ClientFileSources.SkuaDIR, "cache", "0SavedMaps.json");
-
         _mapAnalysisRunning = true;
         AnalyzeMapButtonState(true);
         DataStatusText.Text = "Loading Saved Map SWF References";
         try
         {
-            await LoadMapShopIndexCacheAsync();
+            CancellationToken token = _windowCts.Token;
+            await LoadMapShopIndexCacheAsync(token);
             MapShopRecordCountText.Text = _mapShopRecords.Count.ToString("N0");
-            if (!File.Exists(cachePath))
+
+            LoadedSavedMapsResult loaded = await OmniscopeMapIndexService.LoadSavedMapsAsync(
+                _bot.Quests.CachedDictionary,
+                GetRecordId,
+                cancellationToken: token);
+
+            if (!loaded.Found)
             {
                 _mapSnapshot = _mapShopRecords.ToList();
                 _mapRecords.Clear();
@@ -39,40 +44,17 @@ public partial class OmniscopeWindow
                 return;
             }
 
-            string json = await File.ReadAllTextAsync(cachePath);
-            Dictionary<string, List<MapItem>>? savedMaps = JsonSerializer.Deserialize<Dictionary<string, List<MapItem>>>(
-                json,
-                new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+            _mapItemSnapshot = loaded.MapItems;
+            _mapSnapshot = loaded.Records.Concat(_mapShopRecords).ToList();
 
-            KeyValuePair<string, List<MapItem>>[] mapEntries = savedMaps?
-                .Where(static pair => !string.IsNullOrWhiteSpace(pair.Key) && pair.Value is not null)
-                .OrderBy(static pair => pair.Key, StringComparer.OrdinalIgnoreCase)
-                .ToArray() ?? [];
-
-            List<GameDataRecord> mapRecords = new();
-            foreach (KeyValuePair<string, List<MapItem>> mapEntry in mapEntries)
-            {
-                foreach (MapItem mapItem in mapEntry.Value)
-                {
-                    string questName = _bot.Quests.CachedDictionary.TryGetValue(mapItem.QuestID, out QuestData? questData) && questData is not null
-                        ? questData.Name
-                        : $"Quest ID {mapItem.QuestID}";
-                    mapRecords.Add(OmniscopeCatalogService.CreateMapItemRecord(mapItem, questName, mapEntry.Key));
-                }
-            }
-
-            _mapItemSnapshot = mapEntries.SelectMany(static pair => pair.Value).ToArray();
-            _mapSnapshot = mapRecords
-                .GroupBy(static record => $"{record.Metadata}|{GetRecordId(record)}")
-                .Select(static group => group.First())
-                .Concat(_mapShopRecords)
-                .ToList();
-
-            MapSwfMapCountText.Text = mapEntries.Length.ToString("N0");
+            MapSwfMapCountText.Text = loaded.MapCount.ToString("N0");
             MapItemRecordCountText.Text = _mapSnapshot.Count(static record => record.Category == "MAP ITEM").ToString("N0");
             MapShopRecordCountText.Text = _mapShopRecords.Count.ToString("N0");
             ApplyMapFilter();
-            DataStatusText.Text = $"Loaded {_mapSnapshot.Count:N0} Map References From {mapEntries.Length:N0} Saved Maps";
+            DataStatusText.Text = $"Loaded {_mapSnapshot.Count:N0} Map References From {loaded.MapCount:N0} Saved Maps";
+        }
+        catch (OperationCanceledException) when (_windowCts.IsCancellationRequested)
+        {
         }
         catch (Exception ex)
         {
@@ -86,59 +68,17 @@ public partial class OmniscopeWindow
         }
     }
 
-    private static string MapShopIndexCachePath =>
-        Path.Combine(ClientFileSources.SkuaDIR, "cache", "0SavedMapShops.json");
-
-    private async Task LoadMapShopIndexCacheAsync()
+    private async Task LoadMapShopIndexCacheAsync(CancellationToken cancellationToken = default)
     {
         _mapShopRecords.Clear();
-        string cachePath = MapShopIndexCachePath;
-        if (!File.Exists(cachePath))
-            return;
-
-        try
-        {
-            string json = await File.ReadAllTextAsync(cachePath);
-            List<SavedMapShopIndexEntry>? entries = JsonSerializer.Deserialize<List<SavedMapShopIndexEntry>>(
-                json,
-                new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
-
-            foreach (SavedMapShopIndexEntry entry in entries ?? [])
-            {
-                string mapName = OmniscopeCatalogService.GetMapScriptName(entry.MapName);
-                if (string.IsNullOrWhiteSpace(mapName) || entry.ShopIds is null)
-                    continue;
-
-                foreach (int shopId in entry.ShopIds.Where(static id => id > 1).Distinct())
-                    _mapShopRecords.Add(OmniscopeCatalogService.CreateMapShopRecord(shopId, mapName, entry.MapFilePath));
-            }
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
-        {
-            System.Diagnostics.Trace.WriteLine($"OMNISCOPE saved map shop index could not be read: {ex.Message}");
-        }
+        _mapShopRecords.AddRange(await OmniscopeMapIndexService.LoadMapShopIndexCacheAsync(cancellationToken: cancellationToken));
     }
 
-    private async Task SaveMapShopIndexCacheAsync()
+    private async Task SaveMapShopIndexCacheAsync(CancellationToken cancellationToken = default)
     {
-        string cachePath = MapShopIndexCachePath;
         try
         {
-            List<SavedMapShopIndexEntry> entries = _mapShopRecords
-                .Where(static record => !string.IsNullOrWhiteSpace(record.SourceMapName) && record.SourceShopId is > 1)
-                .GroupBy(static record => record.SourceMapName!, StringComparer.OrdinalIgnoreCase)
-                .Select(static group => new SavedMapShopIndexEntry
-                {
-                    MapName = group.Key,
-                    MapFilePath = group.Select(static record => record.Metadata).FirstOrDefault(static path => !string.IsNullOrWhiteSpace(path)) ?? string.Empty,
-                    ShopIds = group.Select(static record => record.SourceShopId!.Value).Distinct().Order().ToArray()
-                })
-                .OrderBy(static entry => entry.MapName, StringComparer.OrdinalIgnoreCase)
-                .ToList();
-
-            Directory.CreateDirectory(Path.GetDirectoryName(cachePath)!);
-            string json = JsonSerializer.Serialize(entries, new JsonSerializerOptions { WriteIndented = true });
-            await File.WriteAllTextAsync(cachePath, json);
+            await OmniscopeMapIndexService.SaveMapShopIndexCacheAsync(_mapShopRecords, cancellationToken: cancellationToken);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -172,11 +112,12 @@ public partial class OmniscopeWindow
         DataStatusText.Text = $"Fetching The Map SWF For /{mapName}";
         try
         {
-            string localMapSwfPath = await AqwMapSwfDownloader.DownloadAsync(mapFilePath);
+            CancellationToken token = _windowCts.Token;
+            string localMapSwfPath = await AqwMapSwfDownloader.DownloadAsync(mapFilePath, token);
             DataStatusText.Text = $"Map SWF Ready  /  Decompiling {Path.GetFileName(localMapSwfPath)}";
             string ffdecDirectory = SwfSourceIndexer.ResolveFfdecDirectory();
-            SwfSourceIndexResult result = await SwfSourceIndexer.DecompileAsync(localMapSwfPath, ffdecDirectory);
-            int[] shopIds = LocationSwfShopIndexer.ReadShopIds(result.ExportDirectory);
+            string exportDir = await SwfSourceIndexer.ExportScriptsAsync(localMapSwfPath, ffdecDirectory, token);
+            int[] shopIds = LocationSwfShopIndexer.ReadShopIds(exportDir);
             List<GameDataRecord> mapShopRecords = shopIds
                 .Select(shopId => OmniscopeCatalogService.CreateMapShopRecord(shopId, mapName, mapFilePath))
                 .ToList();
@@ -190,12 +131,15 @@ public partial class OmniscopeWindow
                 .ToList();
 
             MapShopRecordCountText.Text = _mapShopRecords.Count.ToString("N0");
-            await SaveMapShopIndexCacheAsync();
+            await SaveMapShopIndexCacheAsync(token);
             MapCategoryBox.SelectedIndex = 2;
             ApplyMapFilter();
             DataStatusText.Text = shopIds.Length > 0
                 ? $"Found {shopIds.Length:N0} Shop ID(S) In /{mapName}  /  Select A Shop To Load Or Generate Its Merge Script"
                 : $"No Shop IDs Found In /{mapName}  /  Map SWF Scan Completed";
+        }
+        catch (OperationCanceledException) when (_windowCts.IsCancellationRequested)
+        {
         }
         catch (Exception ex)
         {
@@ -397,10 +341,11 @@ public partial class OmniscopeWindow
         DataStatusText.Text = "Resolving Latest AQW Game Client  /  Manifest + CDN Fallback";
         try
         {
+            CancellationToken token = _windowCts.Token;
             string ffdecDirectory = SwfSourceIndexer.ResolveFfdecDirectory();
-            AqwGameClientFile clientFile = await AqwGameClientResolver.DownloadLatestAsync();
+            AqwGameClientFile clientFile = await AqwGameClientResolver.DownloadLatestAsync(token);
             DataStatusText.Text = $"AQW Client {clientFile.FileName} Downloaded  /  Starting FFDec";
-            SwfSourceIndexResult result = await SwfSourceIndexer.DecompileAsync(clientFile.LocalPath, ffdecDirectory);
+            SwfSourceIndexResult result = await SwfSourceIndexer.DecompileAsync(clientFile.LocalPath, ffdecDirectory, token);
             _swfSourceRecords.Clear();
             _swfSourceRecords.Add(new GameDataRecord
             {
@@ -421,6 +366,9 @@ public partial class OmniscopeWindow
             RefreshDataCatalog();
             SwfSourceStatusText.Text = $"AQW Client Indexed  /  {clientFile.FileName}  /  {_swfSourceRecords.Count:N0} Records";
             DataStatusText.Text = $"AQW Game Client Decompiled  /  {result.Records.Count:N0} ActionScript Files Indexed";
+        }
+        catch (OperationCanceledException) when (_windowCts.IsCancellationRequested)
+        {
         }
         catch (Exception ex)
         {

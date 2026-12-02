@@ -115,6 +115,19 @@ internal static class SwfSourceIndexer
     /// <returns>The export directory and indexed ActionScript source records.</returns>
     public static async Task<SwfSourceIndexResult> DecompileAsync(string swfPath, string ffdecDirectory, CancellationToken cancellationToken = default)
     {
+        string exportDirectory = await ExportScriptsAsync(swfPath, ffdecDirectory, cancellationToken).ConfigureAwait(false);
+        List<GameDataRecord> records = await ReadSourceRecordsAsync(exportDirectory, cancellationToken).ConfigureAwait(false);
+        if (records.Count == 0)
+            throw new InvalidDataException("FFDec completed but did not export any ActionScript source files.");
+
+        return new SwfSourceIndexResult(exportDirectory, records);
+    }
+
+    /// <summary>
+    /// Decompiles the supplied SWF into the cached export directory without reading or indexing ActionScript files.
+    /// </summary>
+    public static async Task<string> ExportScriptsAsync(string swfPath, string ffdecDirectory, CancellationToken cancellationToken = default)
+    {
         if (!File.Exists(swfPath))
             throw new FileNotFoundException("The packaged AQW client SWF could not be found.", swfPath);
 
@@ -215,11 +228,7 @@ internal static class SwfSourceIndexer
             await File.WriteAllTextAsync(markerPath, DateTimeOffset.UtcNow.ToString("O"), cancellationToken).ConfigureAwait(false);
         }
 
-        List<GameDataRecord> records = await ReadSourceRecordsAsync(exportDirectory, cancellationToken).ConfigureAwait(false);
-        if (records.Count == 0)
-            throw new InvalidDataException("FFDec completed but did not export any ActionScript source files.");
-
-        return new SwfSourceIndexResult(exportDirectory, records);
+        return exportDirectory;
     }
 
     private static async Task<List<GameDataRecord>> ReadSourceRecordsAsync(string exportDirectory, CancellationToken cancellationToken)
@@ -285,40 +294,39 @@ internal static class SwfSourceIndexer
         return records;
     }
 
-    private static string ClassifySource(string relativePath, string source)
+    private static readonly (string Category, string[] Terms)[] s_classificationRules =
+    [
+        ("NETWORK / API", ["socket", "packet", "gateway", "network", "connection", "request", "response", "sendto", "recvfrom", "geturl"]),
+        ("GAME UI", ["mcinterface", "interface", "textfield", "button", "panel", "window", "popup", "tooltip", "dialog", "movieclip", "hud", "frame"]),
+        ("WORLD / MAP", ["map", "world", "room", "cell", "zone", "location", "teleport", "spawn"]),
+        ("PLAYER / AVATAR", ["avatar", "player", "character", "username", "guild", "health", "mana", "stats"]),
+        ("GAME SYSTEMS", ["quest", "achievement", "faction", "reputation", "house", "enhancement", "pet", "class"]),
+        ("COMBAT / SKILLS", ["combat", "skill", "attack", "target", "battle", "damage", "cooldown", "aggro", "monster"]),
+        ("INVENTORY / ITEMS", ["inventory", "item", "shop", "bank", "drop", "reward", "buy", "sell"]),
+        ("CLIENT CORE", ["loader", "bootstrap", "config", "client", "main", "root", "initializ", "startup"]),
+    ];
+
+    internal static string ClassifySource(string relativePath, string source)
     {
         string fileName = Path.GetFileNameWithoutExtension(relativePath);
-        string searchable = $"{fileName} {relativePath} {source}";
-
-        if (ContainsAny(searchable, "socket", "packet", "gateway", "network", "connection", "request", "response", "sendto", "recvfrom", "geturl"))
-            return "NETWORK / API";
-
-        if (ContainsAny(searchable, "mcinterface", "interface", "textfield", "button", "panel", "window", "popup", "tooltip", "dialog", "movieclip", "hud", "frame"))
-            return "GAME UI";
-
-        if (ContainsAny(searchable, "map", "world", "room", "cell", "zone", "location", "teleport", "spawn"))
-            return "WORLD / MAP";
-
-        if (ContainsAny(searchable, "avatar", "player", "character", "username", "guild", "health", "mana", "stats"))
-            return "PLAYER / AVATAR";
-
-        if (ContainsAny(searchable, "quest", "achievement", "faction", "reputation", "house", "enhancement", "pet", "class"))
-            return "GAME SYSTEMS";
-
-        if (ContainsAny(searchable, "combat", "skill", "attack", "target", "battle", "damage", "cooldown", "aggro", "monster"))
-            return "COMBAT / SKILLS";
-
-        if (ContainsAny(searchable, "inventory", "item", "shop", "bank", "drop", "reward", "buy", "sell"))
-            return "INVENTORY / ITEMS";
-
-        if (ContainsAny(searchable, "loader", "bootstrap", "config", "client", "main", "root", "initializ", "startup"))
-            return "CLIENT CORE";
+        foreach ((string category, string[] terms) in s_classificationRules)
+        {
+            if (ContainsAny(fileName, terms) || ContainsAny(relativePath, terms) || ContainsAny(source, terms))
+                return category;
+        }
 
         return "OTHER";
     }
 
-    private static bool ContainsAny(string source, params string[] terms) =>
-        terms.Any(term => source.Contains(term, StringComparison.OrdinalIgnoreCase));
+    private static bool ContainsAny(string text, string[] terms)
+    {
+        for (int i = 0; i < terms.Length; i++)
+        {
+            if (text.Contains(terms[i], StringComparison.OrdinalIgnoreCase))
+                return true;
+        }
+        return false;
+    }
 }
 
 /// <summary>

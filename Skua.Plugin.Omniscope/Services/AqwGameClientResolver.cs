@@ -1,8 +1,8 @@
 using System.Globalization;
 using System.Net;
-using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
+using Skua.Plugin.Omniscope.Services;
 
 namespace Skua.Plugin.Omniscope;
 
@@ -16,12 +16,7 @@ internal static class AqwGameClientResolver
     private const int StartNumber = 3097;
     private const int MaximumRetries = 5;
     private const long MaximumSwfBytes = 128L * 1024 * 1024;
-    private const string UserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
     private static readonly TimeSpan RetryBaseDelay = TimeSpan.FromSeconds(3);
-    private static readonly HttpClient HttpClient = new()
-    {
-        Timeout = TimeSpan.FromMinutes(3)
-    };
 
     /// <summary>
     /// Resolves and downloads the current client. If the game-version endpoint is unavailable, the CDN is
@@ -108,8 +103,8 @@ internal static class AqwGameClientResolver
             cancellationToken.ThrowIfCancellationRequested();
             try
             {
-                using HttpRequestMessage request = CreateGameRequest(HttpMethod.Get, versionUri);
-                using HttpResponseMessage response = await HttpClient.SendAsync(
+                using HttpRequestMessage request = SwfHttpDownloader.CreateRequest(HttpMethod.Get, versionUri, keepAlive: true);
+                using HttpResponseMessage response = await SwfHttpDownloader.HttpClient.SendAsync(
                     request,
                     HttpCompletionOption.ResponseHeadersRead,
                     cancellationToken).ConfigureAwait(false);
@@ -208,16 +203,16 @@ internal static class AqwGameClientResolver
             cancellationToken.ThrowIfCancellationRequested();
             try
             {
-                using HttpRequestMessage headRequest = CreateGameRequest(HttpMethod.Head, clientUri);
-                using HttpResponseMessage headResponse = await HttpClient.SendAsync(
+                using HttpRequestMessage headRequest = SwfHttpDownloader.CreateRequest(HttpMethod.Head, clientUri, keepAlive: true);
+                using HttpResponseMessage headResponse = await SwfHttpDownloader.HttpClient.SendAsync(
                     headRequest,
                     HttpCompletionOption.ResponseHeadersRead,
                     cancellationToken).ConfigureAwait(false);
 
                 if (headResponse.StatusCode is HttpStatusCode.MethodNotAllowed or HttpStatusCode.NotImplemented)
                 {
-                    using HttpRequestMessage getRequest = CreateGameRequest(HttpMethod.Get, clientUri);
-                    using HttpResponseMessage getResponse = await HttpClient.SendAsync(
+                    using HttpRequestMessage getRequest = SwfHttpDownloader.CreateRequest(HttpMethod.Get, clientUri, keepAlive: true);
+                    using HttpResponseMessage getResponse = await SwfHttpDownloader.HttpClient.SendAsync(
                         getRequest,
                         HttpCompletionOption.ResponseHeadersRead,
                         cancellationToken).ConfigureAwait(false);
@@ -282,8 +277,8 @@ internal static class AqwGameClientResolver
             cancellationToken.ThrowIfCancellationRequested();
             try
             {
-                using HttpRequestMessage request = CreateGameRequest(HttpMethod.Get, sourceUri);
-                using HttpResponseMessage response = await HttpClient.SendAsync(
+                using HttpRequestMessage request = SwfHttpDownloader.CreateRequest(HttpMethod.Get, sourceUri, keepAlive: true);
+                using HttpResponseMessage response = await SwfHttpDownloader.HttpClient.SendAsync(
                     request,
                     HttpCompletionOption.ResponseHeadersRead,
                     cancellationToken).ConfigureAwait(false);
@@ -295,45 +290,35 @@ internal static class AqwGameClientResolver
                 }
 
                 await EnsureSuccessStatusCodeAsync(response, "AQW game-client SWF download", cancellationToken).ConfigureAwait(false);
-                await Skua.Plugin.Omniscope.Services.SwfHttpDownloader.StreamValidatedSwfAsync(
+                await SwfHttpDownloader.StreamValidatedSwfAsync(
                     response,
                     temporaryPath,
                     "AQW game client SWF",
-                    cancellationToken).ConfigureAwait(false);
+                    cancellationToken,
+                    MaximumSwfBytes).ConfigureAwait(false);
 
                 File.Move(temporaryPath, destinationPath, true);
                 return;
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
-                TryDeleteTemporaryFile(temporaryPath);
+                SwfHttpDownloader.TryDeleteTemporaryFile(temporaryPath);
                 throw;
             }
             catch (Exception ex) when (attempt < MaximumRetries && IsRecoverable(ex))
             {
                 lastFailure = ex;
-                TryDeleteTemporaryFile(temporaryPath);
+                SwfHttpDownloader.TryDeleteTemporaryFile(temporaryPath);
                 await DelayForRetryAsync(attempt, cancellationToken).ConfigureAwait(false);
             }
             catch
             {
-                TryDeleteTemporaryFile(temporaryPath);
+                SwfHttpDownloader.TryDeleteTemporaryFile(temporaryPath);
                 throw;
             }
         }
 
         throw new HttpRequestException($"AQW game-client download failed after {MaximumRetries} attempts: {sourceUri}", lastFailure);
-    }
-
-    private static HttpRequestMessage CreateGameRequest(HttpMethod method, Uri requestUri)
-    {
-        HttpRequestMessage request = new(method, requestUri);
-        request.Headers.UserAgent.ParseAdd(UserAgent);
-        request.Headers.Accept.ParseAdd("*/*");
-        request.Headers.AcceptLanguage.ParseAdd("en-US,en;q=0.9");
-        request.Headers.TryAddWithoutValidation("Connection", "keep-alive");
-        request.Headers.CacheControl = new CacheControlHeaderValue { NoCache = true };
-        return request;
     }
 
     private static Uri BuildGameClientUri(string fileName) =>
@@ -467,19 +452,6 @@ internal static class AqwGameClientResolver
         }
     }
 
-    private static void TryDeleteTemporaryFile(string temporaryPath)
-    {
-        try
-        {
-            File.Delete(temporaryPath);
-        }
-        catch (IOException)
-        {
-        }
-        catch (UnauthorizedAccessException)
-        {
-        }
-    }
 }
 
 /// <summary>

@@ -8,6 +8,7 @@
     <Version>1.0.0</Version>
   </PropertyGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="Skua.Tests" />
     <PackageReference Include="Avalonia" />
   </ItemGroup>
   <ItemGroup>

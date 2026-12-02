@@ -348,7 +348,7 @@
                                                         <StackPanel Spacing="{DynamicResource UiGap2xs}" Margin="2,4">
                                                             <Grid ColumnDefinitions="Auto,*">
                                                                 <TextBlock Text="{Binding Time}" Foreground="{DynamicResource SkuaMutedTextBrush}" FontSize="{DynamicResource UiFontMicro}" FontFamily="{DynamicResource UiFontMono}" />
-                                                                <TextBlock Grid.Column="1" Text="{Binding DisplayCategory}" Foreground="{DynamicResource SkuaTextBrush}" FontSize="{DynamicResource UiFontMicro}" FontWeight="SemiBold" Margin="8,0,0,0" />
+                                                                <TextBlock Grid.Column="1" Text="{Binding Category}" Foreground="{DynamicResource SkuaTextBrush}" FontSize="{DynamicResource UiFontMicro}" FontWeight="SemiBold" Margin="8,0,0,0" />
                                                             </Grid>
                                                             <TextBlock Text="{Binding Detail}" Foreground="{DynamicResource SkuaMutedTextBrush}" FontSize="{DynamicResource UiFontMicro}" TextWrapping="Wrap" />
                                                         </StackPanel>

@@ -22,6 +22,7 @@
   <ItemGroup>
     <ProjectReference Include="..\Skua.Backend\Skua.Backend.csproj" />
     <ProjectReference Include="..\Skua.Plugin.ButlerV5\Skua.Plugin.ButlerV5.csproj" />
+    <ProjectReference Include="..\Skua.Plugin.Omniscope\Skua.Plugin.Omniscope.csproj" />
     <ProjectReference Include="..\Skua.Core\Skua.Core.csproj" />
     <ProjectReference Include="..\Skua.Core.Models\Skua.Core.Models.csproj" />
     <ProjectReference Include="..\Skua.Core.Interfaces\Skua.Core.Interfaces.csproj" />

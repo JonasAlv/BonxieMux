@@ -357,14 +357,6 @@ public partial class OmniscopeWindow
         public bool HasSameDisplay(InventoryRow other) => Name == other.Name && Quantity == other.Quantity;
     }
 
-    private sealed class SavedMapShopIndexEntry
-    {
-        public SavedMapShopIndexEntry() { }
-        public string MapName { get; set; } = string.Empty;
-        public string MapFilePath { get; set; } = string.Empty;
-        public int[] ShopIds { get; set; } = [];
-    }
-
     private sealed record ShopLoadResult(bool Loaded, int ShopId, string ShopName, string[] ItemLines);
 
     private sealed class EventRow

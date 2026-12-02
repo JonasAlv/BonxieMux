@@ -26,6 +26,7 @@ namespace Skua.Plugin.Omniscope;
 public partial class OmniscopeWindow : Window
 {
     private readonly IScriptInterface _bot;
+    private readonly CancellationTokenSource _windowCts = new();
     private static readonly Regex ActionScriptTokenRegex = new(
         @"(?<comment>//.*|/\*.*?(?:\*/|$))|(?<string>""(?:\\.|[^""\\])*""|'(?:\\.|[^'\\])*')|(?<keyword>\b(?:package|import|class|interface|extends|implements|public|private|protected|internal|static|final|override|function|var|const|return|new|this|super|if|else|for|while|do|switch|case|break|continue|try|catch|throw|with|as|is|in|instanceof|typeof|void|delete|true|false|null|undefined|namespace)\b)|(?<number>\b(?:0[xX][0-9A-Fa-f]+|\d+(?:\.\d+)?)\b)|(?<function>\b[A-Za-z_$][A-Za-z0-9_$]*(?=\s*\())|(?<type>\b[A-Z][A-Za-z0-9_]*\b)",
         RegexOptions.Compiled | RegexOptions.CultureInvariant);
@@ -147,6 +148,8 @@ public partial class OmniscopeWindow : Window
     private void OnClosed(object? sender, EventArgs e)
     {
         _refreshTimer.Stop();
+        try { _windowCts.Cancel(); } catch { }
+        _windowCts.Dispose();
         try
         {
             _bot.Events.MonsterKilled -= OnMonsterKilled;
