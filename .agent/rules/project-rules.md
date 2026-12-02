@@ -59,6 +59,7 @@ All checks must pass with **0 violations, 0 warnings, and 0 errors** (`TreatWarn
   3. **Measurable performance bottlenecks** (hot-path allocations, hidden-tab CPU/GPU wakeups, redundant I/O).
   4. **High-leverage structural deepening (`Strong` only)** — collapses significant duplication, breaks up a god-class, or fixes a real untestable seam (never `Speculative` ideas or minor micro-refactors).
 - **Zero-Finding Stop Rule:** If nothing clears the floor, state **"No high-severity findings"** and stop — never invent minor suggestions to fill a list.
+- **Proven Performance Over Speculative Tuning:** Always fix clear algorithmic, allocation, UI-blocking, or I/O waste, and pair behavior fixes with a regression test where practical. Do not tune magic numbers (timeouts, buffer/cache sizes, GC knobs) or apply unproven theoretical micro-optimizations without a measurement, reproducer, or established real-world documentation/evidence, and clearly distinguish what was verified by tests vs. code inspection alone.
 
 ## 6. Readability & Invariants (Cognitive Load)
 
