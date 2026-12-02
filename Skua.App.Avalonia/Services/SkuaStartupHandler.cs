@@ -1,5 +1,4 @@
 using Avalonia.Threading;
-using CommunityToolkit.Mvvm.DependencyInjection;
 using CommunityToolkit.Mvvm.Messaging;
 using Skua.App.Avalonia.AppStartup;
 using Skua.App.Avalonia.ViewModels;
@@ -17,17 +16,24 @@ public sealed class SkuaStartupHandler : IDisposable
     private readonly IScriptInterface _bot;
     private readonly ISettingsService _settingsService;
     private readonly IThemeService _themeService;
+    private readonly Lazy<ScriptLoaderViewModel> _scriptLoader;
     private readonly AppLaunchOptions _options;
     private bool _clientLoadRequested;
     private bool _loginTriggered;
     private bool _disposed;
 
-    public SkuaStartupHandler(IScriptInterface bot, ISettingsService settingsService, IThemeService themeService)
+    public SkuaStartupHandler(
+        IScriptInterface bot,
+        ISettingsService settingsService,
+        IThemeService themeService,
+        Lazy<ScriptLoaderViewModel> scriptLoader,
+        AppLaunchOptions options)
     {
         _bot = bot;
         _settingsService = settingsService;
         _themeService = themeService;
-        _options = AppLaunchOptions.ParseFromEnvironment(scrubCredentialEnv: true);
+        _scriptLoader = scriptLoader;
+        _options = options;
     }
 
     public void Execute()
@@ -49,8 +55,7 @@ public sealed class SkuaStartupHandler : IDisposable
             {
                 try
                 {
-                    var scriptLoader = Ioc.Default.GetRequiredService<ScriptLoaderViewModel>();
-                    scriptLoader.LoadScript(targetScript);
+                    _scriptLoader.Value.LoadScript(targetScript);
                 }
                 catch { }
             });
@@ -137,7 +142,7 @@ public sealed class SkuaStartupHandler : IDisposable
                 {
                     try
                     {
-                        var scriptLoader = Ioc.Default.GetRequiredService<ScriptLoaderViewModel>();
+                        ScriptLoaderViewModel scriptLoader = _scriptLoader.Value;
                         if (!string.IsNullOrWhiteSpace(_options.ScriptOptionsStorage))
                         {
                             scriptLoader.ScriptManager.OverrideStorage = _options.ScriptOptionsStorage;
@@ -155,8 +160,7 @@ public sealed class SkuaStartupHandler : IDisposable
                 {
                     try
                     {
-                        var scriptLoader = Ioc.Default.GetRequiredService<ScriptLoaderViewModel>();
-                        scriptLoader.LoadScript(_options.LoadScript);
+                        _scriptLoader.Value.LoadScript(_options.LoadScript);
                     }
                     catch { }
                 });

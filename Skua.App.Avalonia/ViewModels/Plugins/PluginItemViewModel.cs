@@ -1,5 +1,4 @@
 ﻿using CommunityToolkit.Mvvm.ComponentModel;
-using CommunityToolkit.Mvvm.DependencyInjection;
 using CommunityToolkit.Mvvm.Input;
 using Skua.Core.Interfaces;
 
@@ -7,10 +6,13 @@ namespace Skua.App.Avalonia.ViewModels.Plugins;
 
 public partial class PluginItemViewModel : ObservableObject
 {
-    public PluginItemViewModel(IPluginContainer container, bool hasOptions)
+    private readonly IPluginManager _pluginManager;
+
+    public PluginItemViewModel(IPluginContainer container, bool hasOptions, IPluginManager pluginManager)
     {
         Container = container;
         HasOptions = hasOptions;
+        _pluginManager = pluginManager;
     }
 
     public IPluginContainer Container { get; }
@@ -27,6 +29,6 @@ public partial class PluginItemViewModel : ObservableObject
     [RelayCommand]
     private void Unload()
     {
-        Ioc.Default.GetRequiredService<IPluginManager>().Unload(Container.Plugin);
+        _pluginManager.Unload(Container.Plugin);
     }
 }

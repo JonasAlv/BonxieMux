@@ -1,6 +1,5 @@
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
-using CommunityToolkit.Mvvm.DependencyInjection;
 using CommunityToolkit.Mvvm.Input;
 using CommunityToolkit.Mvvm.Messaging;
 using CommunityToolkit.Mvvm.Messaging.Messages;
@@ -13,6 +12,7 @@ using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.ComponentModel;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Net;
@@ -20,15 +20,17 @@ using System.Threading.Tasks;
 
 namespace Skua.App.Avalonia.ViewModels.Packets;
 
-public partial class PacketInterceptorViewModel : BotControlViewModelBase
+public partial class PacketInterceptorViewModel : BotControlViewModelBase, IDisposable
 {
     private readonly ICaptureProxy _gameProxy;
     private readonly IScriptServers _server;
+    private readonly IScriptOption _options;
     private readonly IFileDialogService _fileDialog;
     private readonly IClipboardService _clipboard;
     private readonly InterceptorLogger _logger;
     private readonly List<PacketLogFilterViewModel> _allPacketFilters;
     private readonly FilteredPacketBuffer<InterceptedPacketViewModel> _buffer = new();
+    private bool _disposed;
 
     [ObservableProperty]
     private Server? _selectedServer;
@@ -40,7 +42,7 @@ public partial class PacketInterceptorViewModel : BotControlViewModelBase
     [ObservableProperty]
     private string _packetSearchText = string.Empty;
 
-    private bool _isLogging;
+    private bool _isLogging = true;
 
     public bool IsLogging
     {
@@ -48,14 +50,22 @@ public partial class PacketInterceptorViewModel : BotControlViewModelBase
         set
         {
             if (SetProperty(ref _isLogging, value))
+                SyncInterceptorRegistration(value && IsActive);
+        }
+    }
+
+    private void SyncInterceptorRegistration(bool attach)
+    {
+        lock (_gameProxy.Interceptors)
+        {
+            if (attach)
             {
-                lock (_gameProxy.Interceptors)
-                {
-                    if (value)
-                        _gameProxy.Interceptors.Add(_logger);
-                    else
-                        _gameProxy.Interceptors.Remove(_logger);
-                }
+                if (!_gameProxy.Interceptors.Contains(_logger))
+                    _gameProxy.Interceptors.Add(_logger);
+            }
+            else
+            {
+                _gameProxy.Interceptors.Remove(_logger);
             }
         }
     }
@@ -68,11 +78,18 @@ public partial class PacketInterceptorViewModel : BotControlViewModelBase
 
     public string ShownFiltersText => $"{_allPacketFilters.Count(f => f.IsChecked)} / {_allPacketFilters.Count}";
 
-    public PacketInterceptorViewModel(IEnumerable<PacketLogFilterViewModel> filters, ICaptureProxy gameProxy, IScriptServers server, IFileDialogService fileDialog, IClipboardService clipboard)
+    public PacketInterceptorViewModel(
+        IEnumerable<PacketLogFilterViewModel> filters,
+        ICaptureProxy gameProxy,
+        IScriptServers server,
+        IScriptOption options,
+        IFileDialogService fileDialog,
+        IClipboardService clipboard)
         : base("Packet Interceptor")
     {
         _gameProxy = gameProxy;
         _server = server;
+        _options = options;
         _fileDialog = fileDialog;
         _clipboard = clipboard;
         _allPacketFilters = filters.ToList();
@@ -83,9 +100,6 @@ public partial class PacketInterceptorViewModel : BotControlViewModelBase
         }
 
         _logger = new InterceptorLogger(OnPacketIntercepted);
-        IsLogging = true;
-
-        LoadServersAsync();
     }
 
     [RelayCommand]
@@ -94,9 +108,16 @@ public partial class PacketInterceptorViewModel : BotControlViewModelBase
         await LoadServersInternalAsync(forceUpdate: true);
     }
 
-    private async void LoadServersAsync()
+    private async Task LoadServersSafeAsync()
     {
-        await LoadServersInternalAsync(forceUpdate: false);
+        try
+        {
+            await LoadServersInternalAsync(forceUpdate: false);
+        }
+        catch (Exception ex)
+        {
+            Trace.WriteLine($"PacketInterceptorViewModel failed to load servers: {ex.Message}");
+        }
     }
 
     private async Task LoadServersInternalAsync(bool forceUpdate)
@@ -233,9 +254,8 @@ public partial class PacketInterceptorViewModel : BotControlViewModelBase
         if (selectedServer is null)
             return;
 
-        IScriptOption options = Ioc.Default.GetRequiredService<IScriptOption>();
-        bool relogin = options.AutoRelogin;
-        options.AutoRelogin = false;
+        bool relogin = _options.AutoRelogin;
+        _options.AutoRelogin = false;
 
         try
         {
@@ -264,16 +284,23 @@ public partial class PacketInterceptorViewModel : BotControlViewModelBase
         }
         finally
         {
-            options.AutoRelogin = relogin;
+            _options.AutoRelogin = relogin;
         }
     }
 
     protected override void OnActivated()
     {
         Messenger.Register<PacketInterceptorViewModel, PropertyChangedMessage<bool>>(this, RunningChanged);
+        SyncInterceptorRegistration(_isLogging);
         OnPropertyChanged(nameof(Running));
         if (ServerList.Count == 0)
-            LoadServersAsync();
+            _ = LoadServersSafeAsync();
+    }
+
+    protected override void OnDeactivated()
+    {
+        SyncInterceptorRegistration(false);
+        base.OnDeactivated();
     }
 
     private void RunningChanged(PacketInterceptorViewModel recipient, PropertyChangedMessage<bool> message)
@@ -282,13 +309,17 @@ public partial class PacketInterceptorViewModel : BotControlViewModelBase
             recipient.OnPropertyChanged(nameof(recipient.Running));
     }
 
-    ~PacketInterceptorViewModel()
+    public void Dispose()
     {
+        if (_disposed)
+            return;
+        _disposed = true;
+
+        SyncInterceptorRegistration(false);
         foreach (var filter in _allPacketFilters)
-        {
             filter.PropertyChanged -= OnFilterPropertyChanged;
-        }
-        _logger?.Dispose();
+        _logger.Dispose();
+        GC.SuppressFinalize(this);
     }
 }
 

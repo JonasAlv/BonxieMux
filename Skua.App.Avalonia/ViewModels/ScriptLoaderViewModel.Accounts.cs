@@ -83,13 +83,12 @@ public partial class ScriptLoaderViewModel
 
     public void SetAccountPolling(bool on) => Roster.SetPolling(on);
 
-    private static string SelfAccountName()
+    private string SelfAccountName()
     {
         try
         {
-            string? name = CommunityToolkit.Mvvm.DependencyInjection.Ioc.Default.GetService<Skua.Core.Interfaces.IScriptPlayer>() is { LoggedIn: true } player ? player.Username : null;
-            if (!string.IsNullOrWhiteSpace(name))
-                return name;
+            if (_player is { LoggedIn: true } && !string.IsNullOrWhiteSpace(_player.Username))
+                return _player.Username;
         }
         catch { }
         return "This client";

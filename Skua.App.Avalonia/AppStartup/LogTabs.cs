@@ -13,6 +13,8 @@ internal static class LogTabs
     {
         ILogService logService = s.GetRequiredService<ILogService>();
         IDispatcherService dispatcherService = s.GetRequiredService<IDispatcherService>();
+        IFileDialogService fileDialogService = s.GetRequiredService<IFileDialogService>();
+        IClipboardService clipboardService = s.GetRequiredService<IClipboardService>();
         return new[]
         {
             Create("Script", LogType.Script),
@@ -21,6 +23,6 @@ internal static class LogTabs
             Create("Flash", LogType.Flash)
         };
 
-        LogTabViewModel Create(string title, LogType logType) => new(title, logService, dispatcherService, logType);
+        LogTabViewModel Create(string title, LogType logType) => new(title, logService, dispatcherService, fileDialogService, clipboardService, logType);
     }
 }

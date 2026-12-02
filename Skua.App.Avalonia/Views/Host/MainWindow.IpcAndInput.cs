@@ -65,42 +65,6 @@ public partial class MainWindow : Window
         Skua.App.Avalonia.Controls.GameHost.GameClicked -= OnGameClicked;
         Skua.App.Avalonia.Controls.GameHost.GameClicked += OnGameClicked;
 
-        Activated += (s, e) =>
-        {
-            if (string.IsNullOrEmpty(App.HostPipeName) || HotKeys.IsDetachedMode)
-            {
-                _isWindowFocused = true;
-                EvaluateAutoHeadless();
-                UpdateQualityFocusState();
-            }
-        };
-
-        Deactivated += (s, e) =>
-        {
-            if (string.IsNullOrEmpty(App.HostPipeName) || HotKeys.IsDetachedMode)
-            {
-                _isWindowFocused = false;
-                EvaluateAutoHeadless();
-                UpdateQualityFocusState();
-            }
-        };
-
-        PropertyChanged += (s, e) =>
-        {
-            if (e.Property != WindowStateProperty && e.Property != IsVisibleProperty)
-                return;
-
-            if ((e.Property == WindowStateProperty && WindowState == WindowState.Minimized) ||
-                (e.Property == IsVisibleProperty && !IsVisible))
-                CloseDropdowns();
-
-            if (string.IsNullOrEmpty(App.HostPipeName) || HotKeys.IsDetachedMode)
-            {
-                EvaluateAutoHeadless();
-                UpdateQualityFocusState();
-            }
-        };
-
         AddHandler(PointerPressedEvent, (s, e) =>
         {
             UpdateBackgroundThrottleState(false);
@@ -230,11 +194,6 @@ public partial class MainWindow : Window
                 HeadlessOverlay.IsVisible = isHeadless;
                 if (FlashHost != null && !isHeadless && FocusManager?.GetFocusedElement() is not TextBox)
                     FlashHost.Focus();
-                try
-                {
-                    FlashHost?.SetScaleMode(false);
-                }
-                catch { }
                 ScheduleScaleModeShowAll();
                 try
                 {
@@ -293,7 +252,6 @@ public partial class MainWindow : Window
                 this.MinWidth = 0;
                 this.MinHeight = 0;
 
-                FlashHost?.SetScaleMode(false);
                 ScheduleScaleModeShowAll();
 
                 if (isGrid)
@@ -361,7 +319,6 @@ public partial class MainWindow : Window
             bool focused = wParam != IntPtr.Zero;
             _isWindowFocused = focused;
             ReleaseAllPressedKeys();
-            Skua.App.Avalonia.Controls.GameHost.ForwardFocus(focused);
             Dispatcher.UIThread.Post(() =>
             {
                 if (focused)
@@ -481,7 +438,5 @@ public partial class MainWindow : Window
     private void SendAutoStateToHost() => SessionController.SendAutoStateToHost();
 
     private void SendScriptStateToHost() => SessionController.SendScriptStateToHost();
-
-    private void SendJumpStateToHost() => SessionController.SendJumpStateToHost();
 
 }

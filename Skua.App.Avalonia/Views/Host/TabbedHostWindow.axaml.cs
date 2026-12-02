@@ -153,6 +153,7 @@ public partial class TabbedHostWindow : Window
         catch { }
 
         var options = Ioc.Default.GetRequiredService<IScriptOption>();
+        _subscribedOptions = options;
         MiscOptionsMenu.DataContext = options;
         options.PropertyChanged += Options_PropertyChanged;
 
@@ -260,11 +261,11 @@ public partial class TabbedHostWindow : Window
             }
         };
 
-        var titleSyncTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
-        titleSyncTimer.Tick += (s, e) => SyncTabTitles();
-        titleSyncTimer.Start();
+        _titleSyncTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+        _titleSyncTimer.Tick += (_, _) => SyncTabTitles();
+        _titleSyncTimer.Start();
 
-        _gridLayout = NormalGridLayout(Ioc.Default.GetService<ISettingsService>()?.Get("BonxieMuxGridLayout", "auto"));
+        _gridLayout = Skua.App.Avalonia.Services.Host.ViewportSizingCalculator.NormalizeGridLayout(Ioc.Default.GetService<ISettingsService>()?.Get("BonxieMuxGridLayout", "auto"));
         LoadGameSizeSetting(Ioc.Default.GetService<ISettingsService>()?.Get("BonxieMuxGameSize", "stretch"));
         _sleepInhibitor.SetEnabled(Ioc.Default.GetService<ISettingsService>()?.Get("PreventSystemSleep", true) ?? true);
         WireHostStatusBar();
@@ -529,14 +530,17 @@ public partial class TabbedHostWindow : Window
             var themeService = Ioc.Default.GetService<IThemeService>();
             if (themeService != null)
             {
+                _subscribedThemeService = themeService;
+                _themeChangedHandler = _ => Dispatcher.UIThread.Post(RefreshNativeTitleBar, DispatcherPriority.Background);
+                _schemeChangedHandler = (_, _) => Dispatcher.UIThread.Post(RefreshNativeTitleBar, DispatcherPriority.Background);
+                themeService.ThemeChanged += _themeChangedHandler;
+                themeService.SchemeChanged += _schemeChangedHandler;
+                RefreshNativeTitleBar();
+
                 void RefreshNativeTitleBar()
                 {
                     Skua.Shared.Avalonia.Services.ThemeResourceApplicator.ApplyTitleBarTheme(this, themeService.IsDarkTheme);
                 }
-
-                themeService.ThemeChanged += _ => Dispatcher.UIThread.Post(RefreshNativeTitleBar, DispatcherPriority.Background);
-                themeService.SchemeChanged += (_, _) => Dispatcher.UIThread.Post(RefreshNativeTitleBar, DispatcherPriority.Background);
-                RefreshNativeTitleBar();
             }
         }
         catch { }
@@ -688,9 +692,34 @@ public partial class TabbedHostWindow : Window
             ProcessNextSpawn();
     }
 
+    private DispatcherTimer? _titleSyncTimer;
+    private IScriptOption? _subscribedOptions;
+    private IThemeService? _subscribedThemeService;
+    private ThemeChangedEventHandler? _themeChangedHandler;
+    private SchemeChangedEventHandler? _schemeChangedHandler;
+
     private void OnWindowClosing(object? sender, WindowClosingEventArgs e)
     {
         _isClosing = true;
+        _titleSyncTimer?.Stop();
+        _titleSyncTimer = null;
+        if (_subscribedOptions is not null)
+        {
+            _subscribedOptions.PropertyChanged -= Options_PropertyChanged;
+            _subscribedOptions = null;
+        }
+        if (_subscribedThemeService is not null)
+        {
+            if (_themeChangedHandler is not null)
+                _subscribedThemeService.ThemeChanged -= _themeChangedHandler;
+            if (_schemeChangedHandler is not null)
+                _subscribedThemeService.SchemeChanged -= _schemeChangedHandler;
+            _subscribedThemeService = null;
+            _themeChangedHandler = null;
+            _schemeChangedHandler = null;
+        }
+        StrongReferenceMessenger.Default.UnregisterAll(this);
+
         _sleepInhibitor.Dispose();
         App.DisposeTrayIcon();
         try { _ipcServer?.Dispose(); } catch { }
@@ -708,9 +737,10 @@ public partial class TabbedHostWindow : Window
             try
             {
                 int childPid = info.Process?.Id ?? (int)info.ChildHwnd.ToInt64();
-                KillProcessTree(info.Process);
+                Skua.App.Avalonia.Services.Host.HostSessionCoordinator.KillProcessTree(info.Process);
+                info.Process?.Dispose();
                 if (childPid > 0)
-                    CleanUpChildResources(childPid);
+                    Skua.App.Avalonia.Services.Host.HostSessionCoordinator.CleanUpChildResources(childPid);
             }
             catch { }
         }

@@ -21,15 +21,21 @@ public partial class ToPickupDropsViewModel : ObservableRecipient
         Options = options;
         _windowService = windowService;
         RemoveAllDropsCommand = new RelayCommand(Drops.Clear);
-
-        Drops.PropertyChanged += OnDropsPropertyChanged;
     }
 
     protected override void OnActivated()
     {
+        Drops.PropertyChanged -= OnDropsPropertyChanged;
+        Drops.PropertyChanged += OnDropsPropertyChanged;
         Messenger.Register<ToPickupDropsViewModel, PropertyChangedMessage<IEnumerable<string>>>(this, ToPickupChanged);
         Messenger.Register<ToPickupDropsViewModel, PropertyChangedMessage<IEnumerable<int>>>(this, ToPickupIDsChanged);
         OnPropertyChanged(nameof(ToPickup));
+    }
+
+    protected override void OnDeactivated()
+    {
+        Drops.PropertyChanged -= OnDropsPropertyChanged;
+        base.OnDeactivated();
     }
 
     [ObservableProperty]

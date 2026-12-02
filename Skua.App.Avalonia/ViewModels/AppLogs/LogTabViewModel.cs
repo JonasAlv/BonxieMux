@@ -1,5 +1,4 @@
 using CommunityToolkit.Mvvm.ComponentModel;
-using CommunityToolkit.Mvvm.DependencyInjection;
 using CommunityToolkit.Mvvm.Input;
 using CommunityToolkit.Mvvm.Messaging;
 using Skua.Core.Interfaces;
@@ -17,17 +16,27 @@ public partial class LogTabViewModel : ObservableRecipient
     private const int MaxUiEntries = 2000;
     private readonly ILogService _logService;
     private readonly IDispatcherService _dispatcherService;
+    private readonly IFileDialogService _fileDialogService;
+    private readonly IClipboardService _clipboardService;
     private readonly LogType _logType;
     private readonly List<LogEntry> _allLogs = new();
 
     private string _searchText = string.Empty;
     private LogFilterMode _filterMode = LogFilterMode.All;
 
-    public LogTabViewModel(string title, ILogService logService, IDispatcherService dispatcherService, LogType logType)
+    public LogTabViewModel(
+        string title,
+        ILogService logService,
+        IDispatcherService dispatcherService,
+        IFileDialogService fileDialogService,
+        IClipboardService clipboardService,
+        LogType logType)
     {
         Title = title;
         _logService = logService;
         _dispatcherService = dispatcherService;
+        _fileDialogService = fileDialogService;
+        _clipboardService = clipboardService;
         _logType = logType;
 
         // Hydrate any logs that were recorded before this view was constructed
@@ -92,7 +101,7 @@ public partial class LogTabViewModel : ObservableRecipient
     [RelayCommand]
     private void SaveLog()
     {
-        Ioc.Default.GetRequiredService<IFileDialogService>().SaveText(LogsToString(Logs));
+        _fileDialogService.SaveText(LogsToString(Logs));
     }
 
     [RelayCommand]
@@ -107,7 +116,7 @@ public partial class LogTabViewModel : ObservableRecipient
     [RelayCommand]
     private void CopyLog()
     {
-        Ioc.Default.GetRequiredService<IClipboardService>().SetText(LogsToString(Logs));
+        _clipboardService.SetText(LogsToString(Logs));
     }
 
     private void RebuildFilteredLogs()

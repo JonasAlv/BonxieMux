@@ -48,7 +48,14 @@ public partial class App : Application
         WindowTitleBar.SetDefaultIcon(WindowTitleBar.AppIconUri);
         AppShutdownCoordinator.RegisterGlobalExceptionHandlers();
         ConfigureJsonDefaults();
-        ConfigureServices();
+
+        // Child processes keep env credentials until SkuaStartupHandler reads & scrubs them.
+        bool isEmbed = Array.Exists(
+            Environment.GetCommandLineArgs(),
+            a => string.Equals(a, "--embed", StringComparison.OrdinalIgnoreCase));
+        AppLaunchOptions launch = AppLaunchOptions.ParseFromEnvironment(scrubCredentialEnv: !isEmbed);
+
+        ConfigureServices(launch);
 
         Task.Run(() =>
         {
@@ -72,12 +79,6 @@ public partial class App : Application
             }
             QueueHostThemeSync(ats);
         });
-
-        // Child processes keep env credentials until SkuaStartupHandler reads & scrubs them.
-        bool isEmbed = Array.Exists(
-            Environment.GetCommandLineArgs(),
-            a => string.Equals(a, "--embed", StringComparison.OrdinalIgnoreCase));
-        AppLaunchOptions launch = AppLaunchOptions.ParseFromEnvironment(scrubCredentialEnv: !isEmbed);
 
         if (launch.HasEmbedFlag && launch.EmbedHwnd != 0)
             HotKeys.HostHwnd = new IntPtr(launch.EmbedHwnd);
@@ -161,8 +162,9 @@ public partial class App : Application
         };
     }
 
-    public static IServiceCollection ConfigureServices(IServiceCollection services)
+    public static IServiceCollection ConfigureServices(IServiceCollection services, AppLaunchOptions? launchOptions = null)
     {
+        services.AddSingleton(launchOptions ?? AppLaunchOptions.ParseFromEnvironment(scrubCredentialEnv: false));
         services.AddCommonServices();
         services.AddCompiler();
         services.AddScriptableObjects();
@@ -179,10 +181,10 @@ public partial class App : Application
         return services;
     }
 
-    private static void ConfigureServices()
+    private static void ConfigureServices(AppLaunchOptions launchOptions)
     {
         ServiceCollection services = new();
-        ConfigureServices(services);
+        ConfigureServices(services, launchOptions);
         Ioc.Default.ConfigureServices(services.BuildServiceProvider());
     }
 

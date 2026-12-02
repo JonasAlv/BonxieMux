@@ -28,9 +28,6 @@ namespace Skua.App.Avalonia.Views;
 
 public partial class TabbedHostWindow
 {
-    private static void KillProcessTree(Process? process) =>
-        Skua.App.Avalonia.Services.Host.HostSessionCoordinator.KillProcessTree(process);
-
     public void DetachTab(TabItem tab, PixelPoint? targetScreenPos = null)
     {
         if (!_tabs.TryGetValue(tab, out TabInfo? info) || info.IsDetached)
@@ -169,9 +166,10 @@ public partial class TabbedHostWindow
             {
                 try
                 {
-                    KillProcessTree(procToKill);
+                    Skua.App.Avalonia.Services.Host.HostSessionCoordinator.KillProcessTree(procToKill);
+                    procToKill?.Dispose();
                     if (childPid > 0)
-                        CleanUpChildResources(childPid);
+                        Skua.App.Avalonia.Services.Host.HostSessionCoordinator.CleanUpChildResources(childPid);
                 }
                 catch { }
             });
@@ -222,12 +220,6 @@ public partial class TabbedHostWindow
 
     private bool AllowRelaunch(string[] args) =>
         _sessionCoordinator.AllowRelaunch(args);
-
-    internal static string[] WithLastScript(string[] args, int pid) =>
-        Skua.App.Avalonia.Services.Host.HostSessionCoordinator.WithLastScript(args, pid);
-
-    private static void HostLog(string[] args, string message) =>
-        Skua.App.Avalonia.Services.Host.HostSessionCoordinator.WriteRecoveryLog(args, message);
 
     public void AddNewInstance(string rawArgs)
     {
@@ -521,8 +513,8 @@ public partial class TabbedHostWindow
                         try { code = p.ExitCode; } catch { }
                         if (_tabs.ContainsKey(newTab) && code != 0 && AllowRelaunch(clientArgs))
                         {
-                            string[] relaunchArgs = WithLastScript(clientArgs, p.Id);
-                            HostLog(clientArgs, $" the client closed unexpectedly (exit code {code}); starting it again.");
+                            string[] relaunchArgs = Skua.App.Avalonia.Services.Host.HostSessionCoordinator.WithLastScript(clientArgs, p.Id);
+                            Skua.App.Avalonia.Services.Host.HostSessionCoordinator.WriteRecoveryLog(clientArgs, $" the client closed unexpectedly (exit code {code}); starting it again.");
                             AddNewInstance(relaunchArgs);
                         }
                         CloseTab(newTab);
@@ -755,7 +747,8 @@ public partial class TabbedHostWindow
                     string name = File.ReadAllText(file).Trim();
                     if (!string.IsNullOrWhiteSpace(name) &&
                         !name.StartsWith("User ", StringComparison.OrdinalIgnoreCase) &&
-                        !name.StartsWith("Skua ", StringComparison.OrdinalIgnoreCase))
+                        !name.StartsWith("Skua ", StringComparison.OrdinalIgnoreCase) &&
+                        !name.StartsWith("Tab ", StringComparison.OrdinalIgnoreCase))
                     {
                         return name;
                     }
@@ -767,7 +760,8 @@ public partial class TabbedHostWindow
         string title = currentTitle?.Trim() ?? "";
         if (!string.IsNullOrWhiteSpace(title) &&
             !title.StartsWith("User ", StringComparison.OrdinalIgnoreCase) &&
-            !title.StartsWith("Skua ", StringComparison.OrdinalIgnoreCase))
+            !title.StartsWith("Skua ", StringComparison.OrdinalIgnoreCase) &&
+            !title.StartsWith("Tab ", StringComparison.OrdinalIgnoreCase))
         {
             return title;
         }

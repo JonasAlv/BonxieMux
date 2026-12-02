@@ -38,7 +38,10 @@ public partial class MainMenuViewModel : ObservableRecipient
         }
 
         var list = new List<MainMenuItemViewModel>(mainMenuItems);
-        _pluginsMenu = new MainMenuItemViewModel("Plugins", _plugins.ToList());
+        foreach (MainMenuItemViewModel item in list)
+            item.AttachWindowService(windowService);
+
+        _pluginsMenu = new MainMenuItemViewModel("Plugins", _plugins.ToList(), windowService);
         list.Add(_pluginsMenu);
 
         MainMenuItems = new(list);

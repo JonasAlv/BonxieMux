@@ -102,7 +102,7 @@ internal class MainMenu
                 new("Stats"),
                 new("Runtime")
             }),
-            new("Bank", new RelayCommand(Ioc.Default.GetRequiredService<IScriptBank>().Open)),
+            new("Bank", new RelayCommand(s.GetRequiredService<IScriptBank>().Open)),
             new("Diagnostics", new List<MainMenuItemViewModel>()
             {
                 new("Logs"),

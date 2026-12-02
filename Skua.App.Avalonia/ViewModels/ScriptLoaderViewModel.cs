@@ -17,6 +17,7 @@ namespace Skua.App.Avalonia.ViewModels;
 
 public partial class ScriptLoaderViewModel : BotControlViewModelBase
 {
+    private readonly IScriptPlayer _player;
     private readonly string _scriptPath;
 
     public ScriptLoaderViewModel(
@@ -25,6 +26,7 @@ public partial class ScriptLoaderViewModel : BotControlViewModelBase
         IScriptManager scriptManager,
         IWindowService windowService,
         IDialogService dialogService,
+        IScriptPlayer player,
         IEnumerable<LogTabViewModel> logs)
         : base("Script Loader", 370, 500)
     {
@@ -39,6 +41,7 @@ public partial class ScriptLoaderViewModel : BotControlViewModelBase
         _scriptPath = ClientFileSources.SkuaScriptsDIR;
         _processService = processService;
         _fileDialog = fileDialog;
+        _player = player;
         ScriptManager = scriptManager;
         ScriptManager.PropertyChanged += (s, e) =>
         {

@@ -5,7 +5,7 @@ using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Threading;
-using CommunityToolkit.Mvvm.DependencyInjection;
+using Skua.App.Avalonia.AppStartup;
 using Skua.Core.Interfaces;
 using Skua.Core.Models;
 using Skua.Shared.Avalonia.Controls.Shell;
@@ -17,6 +17,8 @@ using System.IO;
 using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
+using System.Threading.Tasks;
 
 namespace Skua.App.Avalonia.Services.Host;
 
@@ -56,6 +58,7 @@ internal sealed class QuickLaunchPopupController
     private readonly Window _hostWindow;
     private readonly QuickLaunchPopupViewRefs _views;
     private readonly IQuickLaunchHost _host;
+    private readonly ISettingsService? _settingsService;
 
     private readonly List<QuickLaunchAccountEntry> _accounts = new();
     private readonly List<GroupData> _groups = new();
@@ -66,11 +69,13 @@ internal sealed class QuickLaunchPopupController
     public QuickLaunchPopupController(
         Window hostWindow,
         QuickLaunchPopupViewRefs views,
-        IQuickLaunchHost host)
+        IQuickLaunchHost host,
+        ISettingsService? settingsService = null)
     {
         _hostWindow = hostWindow;
         _views = views;
         _host = host;
+        _settingsService = settingsService;
     }
 
     public void OpenFromHotkey()
@@ -214,7 +219,7 @@ internal sealed class QuickLaunchPopupController
 
         try
         {
-            ISettingsService? settings = Ioc.Default.GetService<ISettingsService>();
+            ISettingsService? settings = _settingsService;
             ManagerSettings? mgr = settings?.GetManager();
             if (mgr?.ManagedAccounts != null)
             {
@@ -408,11 +413,15 @@ internal sealed class QuickLaunchPopupController
         int launched = 0;
         foreach (QuickLaunchAccountEntry account in targets)
         {
-            using FileStream? reservation = TryAcquireAccountReservation(account.Username);
-            if (reservation == null)
+            if (!TryAcquireAccountReservation(account.Username, out FileStream? reservation, out string? lockPath))
             {
                 _failed.Add(account.Username);
                 continue;
+            }
+            reservation?.Dispose();
+            if (!string.IsNullOrEmpty(lockPath))
+            {
+                try { File.Delete(lockPath); } catch { }
             }
 
             _pending.Add(account.Username);
@@ -445,38 +454,61 @@ internal sealed class QuickLaunchPopupController
     private void LaunchAccountsInNewWindow(List<QuickLaunchAccountEntry> targets)
     {
         string? exePath = Process.GetCurrentProcess().MainModule?.FileName;
-        if (string.IsNullOrWhiteSpace(exePath))
+        if (string.IsNullOrWhiteSpace(exePath) || targets.Count == 0)
             return;
+
+        string instanceId = $"ql_{Guid.NewGuid():N}"[..16];
+        string pipeName = Path.Combine(ClientFileSources.TabsDIR, $"host-{instanceId}.pipe");
 
         QuickLaunchAccountEntry first = targets[0];
         ProcessStartInfo psi = new(exePath) { UseShellExecute = false };
-        psi.ArgumentList.Add("-u");
-        psi.ArgumentList.Add(first.Username);
-        psi.ArgumentList.Add("-p");
-        psi.ArgumentList.Add(first.Password);
+        psi.ArgumentList.Add("--host-instance");
+        psi.ArgumentList.Add(instanceId);
         psi.ArgumentList.Add("-s");
         psi.ArgumentList.Add(first.Server);
+        psi.EnvironmentVariables["BONXIEMUX_USERNAME"] = first.Username;
+        psi.EnvironmentVariables["BONXIEMUX_PASSWORD"] = first.Password;
         Process.Start(psi);
+
+        if (targets.Count > 1)
+        {
+            List<QuickLaunchAccountEntry> remaining = targets.Skip(1).ToList();
+            _ = Task.Run(() =>
+            {
+                foreach (QuickLaunchAccountEntry account in remaining)
+                {
+                    string payload = JsonSerializer.Serialize(new[]
+                    {
+                        "-u", account.Username,
+                        "-p", account.Password,
+                        "-s", account.Server
+                    });
+                    SingleInstanceGate.TryForwardPayload(pipeName, payload, maxAttempts: 40, connectTimeoutMs: 500, retryDelayMs: 150);
+                }
+            });
+        }
 
         _selection.Clear();
         if (_views.Toggle != null)
             _views.Toggle.IsChecked = false;
     }
 
-    private static FileStream? TryAcquireAccountReservation(string username)
+    private static bool TryAcquireAccountReservation(string username, out FileStream? stream, out string? lockPath)
     {
+        stream = null;
+        lockPath = null;
         try
         {
             ClientFileSources.EnsureInitialized();
             byte[] hash = SHA256.HashData(Encoding.UTF8.GetBytes(username.Trim().ToLowerInvariant()));
-            string lockPath = Path.Combine(ClientFileSources.TabsDIR, $"ql_{Convert.ToHexString(hash)[..12]}.lock");
-            FileStream stream = new(lockPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+            lockPath = Path.Combine(ClientFileSources.TabsDIR, $"ql_{Convert.ToHexString(hash)[..12]}.lock");
+            stream = new FileStream(lockPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
             ClientFileSources.RestrictFilePermissions(lockPath);
-            return stream;
+            return true;
         }
         catch
         {
-            return null;
+            return false;
         }
     }
 }

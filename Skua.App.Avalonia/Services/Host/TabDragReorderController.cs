@@ -62,6 +62,10 @@ internal sealed class TabDragReorderController : IDisposable
 
     public void Dispose()
     {
+        _hostWindow.RemoveHandler(InputElement.PointerMovedEvent, OnWindowPointerMoved);
+        _hostWindow.RemoveHandler(InputElement.PointerReleasedEvent, OnWindowPointerReleased);
+        _hostWindow.RemoveHandler(InputElement.PointerCaptureLostEvent, OnWindowPointerCaptureLost);
+
         try
         {
             _ghostWindow?.Close();

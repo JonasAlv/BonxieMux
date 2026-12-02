@@ -69,7 +69,7 @@ public partial class TabbedHostWindow : Window
         AddHandler(InputElement.KeyDownEvent, OnHostKeyDown, RoutingStrategies.Tunnel);
         AddHandler(InputElement.KeyUpEvent, OnHostKeyUp, RoutingStrategies.Tunnel);
 
-        Task.Run(SweepStaleProcessFiles);
+        Task.Run(Skua.App.Avalonia.Services.Host.HostSessionCoordinator.SweepStaleProcessFiles);
         UpdateStatusBar();
     }
 
@@ -655,11 +655,5 @@ public partial class TabbedHostWindow : Window
         _viewportShell.ClearAll(_viewportCanvas);
         HotKeys.ActiveChildHwnd = IntPtr.Zero;
     }
-
-    private static void CleanUpChildResources(int pid) =>
-        Skua.App.Avalonia.Services.Host.HostSessionCoordinator.CleanUpChildResources(pid);
-
-    private static void SweepStaleProcessFiles() =>
-        Skua.App.Avalonia.Services.Host.HostSessionCoordinator.SweepStaleProcessFiles();
     #endregion
 }

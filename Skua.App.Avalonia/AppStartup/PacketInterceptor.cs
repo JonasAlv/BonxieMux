@@ -15,6 +15,7 @@ internal static class PacketInterceptor
             CreateFilters(),
             s.GetRequiredService<ICaptureProxy>(),
             s.GetRequiredService<IScriptServers>(),
+            s.GetRequiredService<IScriptOption>(),
             s.GetRequiredService<IFileDialogService>(),
             s.GetRequiredService<IClipboardService>());
     }

@@ -174,10 +174,13 @@ public partial class LoaderViewModel : BotControlViewModelBase, IManagedWindow
         _clipboardService.SetText(string.Join(Environment.NewLine, lines));
     }
 
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(CanUpdate))]
     private async Task UpdateQuests(bool getAll)
     {
-        _loaderCTS = new();
+        CancellationTokenSource cts = new();
+        CancellationTokenSource? prev = System.Threading.Interlocked.Exchange(ref _loaderCTS, cts);
+        try { prev?.Cancel(); prev?.Dispose(); } catch { }
+
         QuestIDs.Clear();
         Progress<string> progress = new(p =>
         {
@@ -186,7 +189,7 @@ public partial class LoaderViewModel : BotControlViewModelBase, IManagedWindow
         });
         try
         {
-            List<QuestData> questData = await _questLoader.UpdateAsync("QuestData.json", getAll, progress, _loaderCTS.Token);
+            List<QuestData> questData = await _questLoader.UpdateAsync("QuestData.json", getAll, progress, cts.Token);
             QuestIDs.Clear();
             QuestIDs.AddRange(questData);
             ApplySearch();
@@ -198,10 +201,12 @@ public partial class LoaderViewModel : BotControlViewModelBase, IManagedWindow
         {
             IsLoading = false;
             ProgressReport = string.Empty;
-            _loaderCTS.Dispose();
-            _loaderCTS = null;
+            System.Threading.Interlocked.CompareExchange(ref _loaderCTS, null, cts);
+            cts.Dispose();
         }
     }
+
+    private bool CanUpdate() => !IsLoading;
 
     [RelayCommand]
     private async Task GetQuestsAsync()
@@ -227,7 +232,7 @@ public partial class LoaderViewModel : BotControlViewModelBase, IManagedWindow
         }
     }
 
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(CanUpdate))]
     private async Task UpdateQuestsRange()
     {
         string[] parts = QuestRange.Split(new char[] { ',', ' ' }, StringSplitOptions.RemoveEmptyEntries);
@@ -248,7 +253,10 @@ public partial class LoaderViewModel : BotControlViewModelBase, IManagedWindow
             return;
         }
 
-        _loaderCTS = new();
+        CancellationTokenSource cts = new();
+        CancellationTokenSource? prev = System.Threading.Interlocked.Exchange(ref _loaderCTS, cts);
+        try { prev?.Cancel(); prev?.Dispose(); } catch { }
+
         QuestIDs.Clear();
         Progress<string> progress = new(p =>
         {
@@ -257,7 +265,7 @@ public partial class LoaderViewModel : BotControlViewModelBase, IManagedWindow
         });
         try
         {
-            List<QuestData> questData = await _questLoader.UpdateRangeAsync("QuestData.json", startId, endId, progress, _loaderCTS.Token);
+            List<QuestData> questData = await _questLoader.UpdateRangeAsync("QuestData.json", startId, endId, progress, cts.Token);
             QuestIDs.Clear();
             QuestIDs.AddRange(questData);
             ApplySearch();
@@ -269,8 +277,8 @@ public partial class LoaderViewModel : BotControlViewModelBase, IManagedWindow
         {
             IsLoading = false;
             ProgressReport = string.Empty;
-            _loaderCTS.Dispose();
-            _loaderCTS = null;
+            System.Threading.Interlocked.CompareExchange(ref _loaderCTS, null, cts);
+            cts.Dispose();
         }
     }
 

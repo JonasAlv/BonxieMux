@@ -540,7 +540,6 @@ internal sealed unsafe class WaylandDmabufViewport : Control
 
     public WaylandDmabufViewport(
         IntPtr waylandHost,
-        Action _onBeforeRender,
         Action<ulong> onPresentedFrame)
     {
         _waylandHost = waylandHost;

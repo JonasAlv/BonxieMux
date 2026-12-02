@@ -39,7 +39,13 @@ internal class Options
     {
         IScriptOption scriptOpt = s.GetService<IScriptOption>()!;
         LocalOptionSource local = new(scriptOpt);
-        return new GameOptionsViewModel(source => BuildGameOptions(s, source), local, s.GetService<IScriptServers>()!, scriptOpt, s.GetRequiredService<IDialogService>());
+        return new GameOptionsViewModel(
+            source => BuildGameOptions(s, source),
+            local,
+            s.GetRequiredService<IScriptServers>(),
+            scriptOpt,
+            s.GetRequiredService<IDialogService>(),
+            s.GetRequiredService<IScriptPlayer>());
     }
 
     private static List<DisplayOptionItemViewModelBase> BuildGameOptions(IServiceProvider s, OptionSource source)

@@ -23,9 +23,9 @@ public partial class AutoViewModel : BotControlViewModelBase, IDisposable
     public AutoViewModel(IScriptAuto auto, IScriptInventory inventory, IAdvancedSkillContainer advancedSkills)
         : base("Auto Attack")
     {
-        StrongReferenceMessenger.Default.Register<AutoViewModel, StopAutoMessage>(this, async (r, m) => await r.StopAutoAsync());
-        StrongReferenceMessenger.Default.Register<AutoViewModel, StartAutoAttackMessage>(this, async (r, m) => await r.StartAutoAttack());
-        StrongReferenceMessenger.Default.Register<AutoViewModel, StartAutoHuntMessage>(this, async (r, m) => await r.StartAutoHunt());
+        StrongReferenceMessenger.Default.Register<AutoViewModel, StopAutoMessage>(this, async (r, m) => await r.RunSafeAsync(r.StopAutoAsync));
+        StrongReferenceMessenger.Default.Register<AutoViewModel, StartAutoAttackMessage>(this, async (r, m) => await r.RunSafeAsync(r.StartAutoAttack));
+        StrongReferenceMessenger.Default.Register<AutoViewModel, StartAutoHuntMessage>(this, async (r, m) => await r.RunSafeAsync(r.StartAutoHunt));
 
         Auto = auto;
         _inventory = inventory;
@@ -206,6 +206,21 @@ public partial class AutoViewModel : BotControlViewModelBase, IDisposable
             SelectedClassMode = skill.ClassUseMode;
         }
         return Task.CompletedTask;
+    }
+
+    private async Task RunSafeAsync(Func<Task> action)
+    {
+        try
+        {
+            await action();
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Trace.WriteLine($"AutoViewModel action failed: {ex}");
+        }
     }
 
     [RelayCommand]

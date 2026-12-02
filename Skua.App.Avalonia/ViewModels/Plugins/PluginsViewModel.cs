@@ -28,7 +28,7 @@ public partial class PluginsViewModel : BotControlViewModelBase
         _allPlugins.Clear();
         Plugins.Clear();
         foreach (IPluginContainer container in PluginManager.Containers)
-            _allPlugins.Add(new(container, container.OptionContainer.Options.Count > 0));
+            _allPlugins.Add(new(container, container.OptionContainer.Options.Count > 0, PluginManager));
         ApplySearch();
     }
 
@@ -78,7 +78,7 @@ public partial class PluginsViewModel : BotControlViewModelBase
 
     private void PluginLoaded(PluginsViewModel recipient, PluginLoadedMessage message)
     {
-        PluginItemViewModel item = new(message.Container, message.Container.OptionContainer.Options.Count > 0);
+        PluginItemViewModel item = new(message.Container, message.Container.OptionContainer.Options.Count > 0, recipient.PluginManager);
         recipient._allPlugins.Add(item);
         if (recipient.MatchesSearch(item))
             recipient.Plugins.Add(item);

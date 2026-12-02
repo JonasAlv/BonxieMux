@@ -1,5 +1,5 @@
-using CommunityToolkit.Mvvm.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection;
+using Skua.App.Avalonia.Converters;
 using Skua.App.Avalonia.ViewModels.Grabber;
 using Skua.Core.Interfaces;
 using Skua.Core.Models;
@@ -18,7 +18,14 @@ internal class Grabber
     
     internal static IEnumerable<GrabberListViewModel> CreateListViewModels(IServiceProvider s)
     {
-        IGrabberService grabberService = s.GetService<IGrabberService>()!;
+        IGrabberService grabberService = s.GetRequiredService<IGrabberService>();
+        IScriptQuest scriptQuest = s.GetRequiredService<IScriptQuest>();
+        IClipboardService clipboardService = s.GetRequiredService<IClipboardService>();
+        IFileDialogService fileDialogService = s.GetRequiredService<IFileDialogService>();
+        IJunkService? junkService = s.GetService<IJunkService>();
+        if (junkService is not null)
+            GrabberItemDisplayConverter.IsJunkPredicate = junkService.IsJunk;
+
         List<GrabberTaskViewModel> baseQuestCommands = new()
         {
             new("Open", grabberService.OpenQuests),
@@ -31,7 +38,7 @@ internal class Grabber
             new("Unregister All", async (i, p, t) =>
             {
                 p.Report("Working...");
-                await Task.Run(() => Ioc.Default.GetService<IScriptQuest>()!.UnregisterAllQuests(), t);
+                await Task.Run(scriptQuest.UnregisterAllQuests, t);
                 p.Report("Finished.");
             })
         };
@@ -53,16 +60,16 @@ internal class Grabber
         };
         return new List<GrabberListViewModel>()
         {
-            new("Shop Items", grabberService, GrabberTypes.Shop_Items, new GrabberTaskViewModel("Buy", grabberService.BuyItems), true) { Group = "SHOPS" },
-            new("Shop IDs", grabberService, GrabberTypes.Shop_IDs, new GrabberTaskViewModel("Load Shop", grabberService.LoadShop), false) { Group = "SHOPS" },
-            new("Quests", grabberService, GrabberTypes.Quests, questCommands, true) { Group = "QUESTS" },
-            new("GetMap Item IDs", grabberService, GrabberTypes.GetMap_Item_IDs, mapItemCommands, true) { Group = "QUESTS" },
-            new("Inventory", grabberService, GrabberTypes.Inventory_Items, inventoryCommands, true) { Group = "ITEMS" },
-            new("House Inventory", grabberService, GrabberTypes.House_Inventory_Items, new GrabberTaskViewModel("To Bank", grabberService.HouseInvToBank), true) { Group = "ITEMS" },
-            new("Temp Inventory", grabberService, GrabberTypes.Temp_Inventory_Items, false) { Group = "ITEMS" },
-            new("Bank Items", grabberService, GrabberTypes.Bank_Items, new GrabberTaskViewModel("To Inventory", grabberService.BankToInv), true) { Group = "ITEMS" },
-            new("Cell Monsters", grabberService, GrabberTypes.Cell_Monsters, new GrabberTaskViewModel("Kill", grabberService.KillMonster), true) { Group = "MONSTERS" },
-            new("Map Monsters", grabberService, GrabberTypes.Map_Monsters, mapMonstersCommands, true) { Group = "MONSTERS" }
+            new("Shop Items", grabberService, GrabberTypes.Shop_Items, new GrabberTaskViewModel("Buy", grabberService.BuyItems), true, clipboardService, fileDialogService) { Group = "SHOPS" },
+            new("Shop IDs", grabberService, GrabberTypes.Shop_IDs, new GrabberTaskViewModel("Load Shop", grabberService.LoadShop), false, clipboardService, fileDialogService) { Group = "SHOPS" },
+            new("Quests", grabberService, GrabberTypes.Quests, questCommands, true, clipboardService, fileDialogService) { Group = "QUESTS" },
+            new("GetMap Item IDs", grabberService, GrabberTypes.GetMap_Item_IDs, mapItemCommands, true, clipboardService, fileDialogService) { Group = "QUESTS" },
+            new("Inventory", grabberService, GrabberTypes.Inventory_Items, inventoryCommands, true, clipboardService, fileDialogService) { Group = "ITEMS" },
+            new("House Inventory", grabberService, GrabberTypes.House_Inventory_Items, new GrabberTaskViewModel("To Bank", grabberService.HouseInvToBank), true, clipboardService, fileDialogService) { Group = "ITEMS" },
+            new("Temp Inventory", grabberService, GrabberTypes.Temp_Inventory_Items, false, clipboardService, fileDialogService) { Group = "ITEMS" },
+            new("Bank Items", grabberService, GrabberTypes.Bank_Items, new GrabberTaskViewModel("To Inventory", grabberService.BankToInv), true, clipboardService, fileDialogService) { Group = "ITEMS" },
+            new("Cell Monsters", grabberService, GrabberTypes.Cell_Monsters, new GrabberTaskViewModel("Kill", grabberService.KillMonster), true, clipboardService, fileDialogService) { Group = "MONSTERS" },
+            new("Map Monsters", grabberService, GrabberTypes.Map_Monsters, mapMonstersCommands, true, clipboardService, fileDialogService) { Group = "MONSTERS" }
         };
     }
 }

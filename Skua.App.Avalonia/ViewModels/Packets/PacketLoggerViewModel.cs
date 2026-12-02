@@ -10,8 +10,9 @@ using System.Linq;
 
 namespace Skua.App.Avalonia.ViewModels.Packets;
 
-public partial class PacketLoggerViewModel : BotControlViewModelBase
+public partial class PacketLoggerViewModel : BotControlViewModelBase, IDisposable
 {
+    private bool _disposed;
     public PacketLoggerViewModel(IEnumerable<PacketLogFilterViewModel> filters, IFlashUtil flash, IFileDialogService fileDialog)
         : base("Packet Logger")
     {
@@ -83,10 +84,30 @@ public partial class PacketLoggerViewModel : BotControlViewModelBase
 
     private void ToggleLogger()
     {
+        _flash.FlashCall -= LogPackets;
         if (_isReceivingPackets)
             _flash.FlashCall += LogPackets;
-        else
-            _flash.FlashCall -= LogPackets;
+    }
+
+    protected override void OnActivated()
+    {
+        base.OnActivated();
+        if (_isReceivingPackets)
+            ToggleLogger();
+    }
+
+    protected override void OnDeactivated()
+    {
+        _flash.FlashCall -= LogPackets;
+        base.OnDeactivated();
+    }
+
+    public void Dispose()
+    {
+        if (_disposed)
+            return;
+        _disposed = true;
+        _flash.FlashCall -= LogPackets;
     }
 
     private bool _filterEnabled

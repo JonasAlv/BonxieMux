@@ -49,21 +49,21 @@
           <StackPanel Spacing="{DynamicResource UiGapXs}">
             <TextBlock Text="Selected Class" FontSize="{DynamicResource UiFontMicro}" Foreground="{DynamicResource SkuaMutedTextBrush}" />
             <ComboBox ItemsSource="{Binding PlayerClasses}"
-                      SelectedItem="{Binding SelectedSoloClass}"
+                      SelectedItem="{Binding Solo.SelectedClass}"
                       HorizontalAlignment="Stretch"
                       Height="{DynamicResource UiControlHeight}" />
           </StackPanel>
 
           <StackPanel Spacing="{DynamicResource UiGapXs}">
             <TextBlock Text="Skill Rule / Preset" FontSize="{DynamicResource UiFontMicro}" Foreground="{DynamicResource SkuaMutedTextBrush}" />
-            <ComboBox ItemsSource="{Binding SoloModeStrings}"
-                      SelectedItem="{Binding SelectedSoloModeString}"
+            <ComboBox ItemsSource="{Binding Solo.ModeStrings}"
+                      SelectedItem="{Binding Solo.SelectedModeString}"
                       HorizontalAlignment="Stretch"
                       Height="{DynamicResource UiControlHeight}" />
           </StackPanel>
 
           <CheckBox Content="Use Dedicated Equipment Loadout"
-                    IsChecked="{Binding UseSoloEquipment}"
+                    IsChecked="{Binding Solo.UseEquipment}"
                     FontSize="{DynamicResource UiFontSmall}"
                     Margin="0,2,0,0" />
         </StackPanel>
@@ -85,21 +85,21 @@
           <StackPanel Spacing="{DynamicResource UiGapXs}">
             <TextBlock Text="Selected Class" FontSize="{DynamicResource UiFontMicro}" Foreground="{DynamicResource SkuaMutedTextBrush}" />
             <ComboBox ItemsSource="{Binding PlayerClasses}"
-                      SelectedItem="{Binding SelectedFarmClass}"
+                      SelectedItem="{Binding Farm.SelectedClass}"
                       HorizontalAlignment="Stretch"
                       Height="{DynamicResource UiControlHeight}" />
           </StackPanel>
 
           <StackPanel Spacing="{DynamicResource UiGapXs}">
             <TextBlock Text="Skill Rule / Preset" FontSize="{DynamicResource UiFontMicro}" Foreground="{DynamicResource SkuaMutedTextBrush}" />
-            <ComboBox ItemsSource="{Binding FarmModeStrings}"
-                      SelectedItem="{Binding SelectedFarmModeString}"
+            <ComboBox ItemsSource="{Binding Farm.ModeStrings}"
+                      SelectedItem="{Binding Farm.SelectedModeString}"
                       HorizontalAlignment="Stretch"
                       Height="{DynamicResource UiControlHeight}" />
           </StackPanel>
 
           <CheckBox Content="Use Dedicated Equipment Loadout"
-                    IsChecked="{Binding UseFarmEquipment}"
+                    IsChecked="{Binding Farm.UseEquipment}"
                     FontSize="{DynamicResource UiFontSmall}"
                     Margin="0,2,0,0" />
         </StackPanel>
@@ -121,21 +121,21 @@
           <StackPanel Spacing="{DynamicResource UiGapXs}">
             <TextBlock Text="Selected Class" FontSize="{DynamicResource UiFontMicro}" Foreground="{DynamicResource SkuaMutedTextBrush}" />
             <ComboBox ItemsSource="{Binding PlayerClasses}"
-                      SelectedItem="{Binding SelectedDodgeClass}"
+                      SelectedItem="{Binding Dodge.SelectedClass}"
                       HorizontalAlignment="Stretch"
                       Height="{DynamicResource UiControlHeight}" />
           </StackPanel>
 
           <StackPanel Spacing="{DynamicResource UiGapXs}">
             <TextBlock Text="Skill Rule / Preset" FontSize="{DynamicResource UiFontMicro}" Foreground="{DynamicResource SkuaMutedTextBrush}" />
-            <ComboBox ItemsSource="{Binding DodgeModeStrings}"
-                      SelectedItem="{Binding SelectedDodgeModeString}"
+            <ComboBox ItemsSource="{Binding Dodge.ModeStrings}"
+                      SelectedItem="{Binding Dodge.SelectedModeString}"
                       HorizontalAlignment="Stretch"
                       Height="{DynamicResource UiControlHeight}" />
           </StackPanel>
 
           <CheckBox Content="Use Dedicated Equipment Loadout"
-                    IsChecked="{Binding UseDodgeEquipment}"
+                    IsChecked="{Binding Dodge.UseEquipment}"
                     FontSize="{DynamicResource UiFontSmall}"
                     Margin="0,2,0,0" />
         </StackPanel>
@@ -157,21 +157,21 @@
           <StackPanel Spacing="{DynamicResource UiGapXs}">
             <TextBlock Text="Selected Class" FontSize="{DynamicResource UiFontMicro}" Foreground="{DynamicResource SkuaMutedTextBrush}" />
             <ComboBox ItemsSource="{Binding PlayerClasses}"
-                      SelectedItem="{Binding SelectedBossClass}"
+                      SelectedItem="{Binding Boss.SelectedClass}"
                       HorizontalAlignment="Stretch"
                       Height="{DynamicResource UiControlHeight}" />
           </StackPanel>
 
           <StackPanel Spacing="{DynamicResource UiGapXs}">
             <TextBlock Text="Skill Rule / Preset" FontSize="{DynamicResource UiFontMicro}" Foreground="{DynamicResource SkuaMutedTextBrush}" />
-            <ComboBox ItemsSource="{Binding BossModeStrings}"
-                      SelectedItem="{Binding SelectedBossModeString}"
+            <ComboBox ItemsSource="{Binding Boss.ModeStrings}"
+                      SelectedItem="{Binding Boss.SelectedModeString}"
                       HorizontalAlignment="Stretch"
                       Height="{DynamicResource UiControlHeight}" />
           </StackPanel>
 
           <CheckBox Content="Use Dedicated Equipment Loadout"
-                    IsChecked="{Binding UseBossEquipment}"
+                    IsChecked="{Binding Boss.UseEquipment}"
                     FontSize="{DynamicResource UiFontSmall}"
                     Margin="0,2,0,0" />
         </StackPanel>

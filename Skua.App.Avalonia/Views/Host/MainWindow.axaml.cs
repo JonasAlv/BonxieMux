@@ -190,7 +190,7 @@ public partial class MainWindow : Window
             {
                 _isWindowFocused = false;
                 ReleaseAllPressedKeys();
-                Skua.App.Avalonia.Controls.GameHost.ForwardFocus(false);
+                EvaluateAutoHeadless();
                 Dispatcher.UIThread.Post(UpdateQualityFocusState);
             }
         };
@@ -200,15 +200,23 @@ public partial class MainWindow : Window
             {
                 _isWindowFocused = true;
                 ReleaseAllPressedKeys();
-                Skua.App.Avalonia.Controls.GameHost.ForwardFocus(true);
+                EvaluateAutoHeadless();
                 Dispatcher.UIThread.Post(UpdateQualityFocusState);
             }
         };
 
         PropertyChanged += (s, e) =>
         {
-            if (e.Property == WindowStateProperty)
+            if (e.Property != WindowStateProperty && e.Property != IsVisibleProperty)
+                return;
+
+            if ((e.Property == WindowStateProperty && WindowState == WindowState.Minimized) ||
+                (e.Property == IsVisibleProperty && !IsVisible))
+                CloseDropdowns();
+
+            if (string.IsNullOrEmpty(App.HostPipeName) || HotKeys.IsDetachedMode)
             {
+                EvaluateAutoHeadless();
                 Dispatcher.UIThread.Post(UpdateQualityFocusState);
             }
         };
@@ -382,7 +390,10 @@ public partial class MainWindow : Window
     {
         App.DisposeTrayIcon();
         _ipcCancelCts.Cancel();
+        _ipcCancelCts.Dispose();
         _tabSyncService.Dispose();
+        Skua.App.Avalonia.Controls.GameHost.GameClicked -= OnGameClicked;
+        FlashHost?.DisposeResources();
 
         _flash.FlashCall -= OnFlashCall;
         _startup.Dispose();

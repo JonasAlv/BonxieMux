@@ -67,15 +67,6 @@ internal static class AppShutdownCoordinator
     {
         try
         {
-            MainMenu.RegisterManagedWindows(Ioc.Default.GetRequiredService<IWindowService>());
-        }
-        catch (Exception ex)
-        {
-            Console.Error.WriteLine($"Startup window service init failed: {ex.GetType().Name}: {ex.Message}");
-        }
-
-        try
-        {
             Ioc.Default.GetRequiredService<IPluginManager>().Initialize();
         }
         catch (Exception ex)
@@ -125,48 +116,45 @@ internal static class AppShutdownCoordinator
         }
         catch { }
 
-        Task.Run(async () =>
+        try
         {
-            try
+            Task cleanupTask = Task.Run(async () =>
             {
-                Task cleanupTask = Task.Run(async () =>
+                try { await Ioc.Default.GetRequiredService<IDiagnosticsService>().DisposeAsync(); } catch { }
+                try { Ioc.Default.GetRequiredService<ICaptureProxy>().Stop(); } catch { }
+                try
                 {
-                    try { await Ioc.Default.GetRequiredService<IDiagnosticsService>().DisposeAsync(); } catch { }
-                    try { Ioc.Default.GetRequiredService<ICaptureProxy>().Stop(); } catch { }
-                    try
-                    {
-                        await ((IAsyncDisposable)Ioc.Default.GetRequiredService<IScriptBoost>()).DisposeAsync();
-                        await ((IAsyncDisposable)Ioc.Default.GetRequiredService<IScriptBotStats>()).DisposeAsync();
-                        await ((IAsyncDisposable)Ioc.Default.GetRequiredService<IScriptDrop>()).DisposeAsync();
-                        await Ioc.Default.GetRequiredService<IScriptManager>().StopScript();
-                        await ((IScriptInterfaceManager)Ioc.Default.GetRequiredService<IScriptInterface>()).StopTimerAsync();
-                    }
-                    catch { }
-                    try { Ioc.Default.GetRequiredService<IFlashUtil>().Dispose(); } catch { }
-                    try
-                    {
-                        if (Ioc.Default.GetRequiredService<IHotKeyService>() is IDisposable disposableHotKeys)
-                            disposableHotKeys.Dispose();
-                    }
-                    catch { }
+                    await ((IAsyncDisposable)Ioc.Default.GetRequiredService<IScriptBoost>()).DisposeAsync();
+                    await ((IAsyncDisposable)Ioc.Default.GetRequiredService<IScriptBotStats>()).DisposeAsync();
+                    await ((IAsyncDisposable)Ioc.Default.GetRequiredService<IScriptDrop>()).DisposeAsync();
+                    await Ioc.Default.GetRequiredService<IScriptManager>().StopScript();
+                    await ((IScriptInterfaceManager)Ioc.Default.GetRequiredService<IScriptInterface>()).StopTimerAsync();
+                }
+                catch { }
+                try { Ioc.Default.GetRequiredService<IFlashUtil>().Dispose(); } catch { }
+                try
+                {
+                    if (Ioc.Default.GetRequiredService<IHotKeyService>() is IDisposable disposableHotKeys)
+                        disposableHotKeys.Dispose();
+                }
+                catch { }
 
-                    try
-                    {
-                        WeakReferenceMessenger.Default.Cleanup();
-                        WeakReferenceMessenger.Default.Reset();
-                        StrongReferenceMessenger.Default.Reset();
-                    }
-                    catch { }
-                });
+                try
+                {
+                    WeakReferenceMessenger.Default.Cleanup();
+                    WeakReferenceMessenger.Default.Reset();
+                    StrongReferenceMessenger.Default.Reset();
+                }
+                catch { }
+            });
 
-                await cleanupTask.WaitAsync(TimeSpan.FromMilliseconds(1500));
-            }
-            catch { }
-            finally
-            {
-                Environment.Exit(0);
-            }
-        });
+            cleanupTask.Wait(TimeSpan.FromMilliseconds(1500));
+        }
+        catch { }
+        finally
+        {
+            Environment.Exit(0);
+        }
     }
 
     private static void WriteUnhandledException(string source, Exception ex)

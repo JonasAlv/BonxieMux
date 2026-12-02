@@ -32,7 +32,8 @@ public partial class TabbedHostWindow : IQuickLaunchHost
                 AccountQuickLaunchProgressPanel,
                 AccountQuickLaunchProgressBar,
                 AccountQuickLaunchProgressText),
-            this);
+            this,
+            CommunityToolkit.Mvvm.DependencyInjection.Ioc.Default.GetService<Skua.Core.Interfaces.ISettingsService>());
     }
 
     IReadOnlyList<(TabItem Tab, string Title, int Pid)> IQuickLaunchHost.GetOpenTabs() =>
@@ -52,8 +53,8 @@ public partial class TabbedHostWindow : IQuickLaunchHost
     {
         foreach (KeyValuePair<TabItem, TabInfo> kvp in _tabs)
         {
-            string? title = kvp.Key.Header is TextBlock tb ? tb.Text : kvp.Key.Header?.ToString();
-            string? loggedIn = GetTabLoggedInUsername(kvp.Key, kvp.Value, title ?? string.Empty);
+            string title = GetTabTitle(kvp.Key);
+            string? loggedIn = GetTabLoggedInUsername(kvp.Key, kvp.Value, title);
             if (!string.IsNullOrWhiteSpace(loggedIn) &&
                 string.Equals(loggedIn, username, StringComparison.OrdinalIgnoreCase))
             {

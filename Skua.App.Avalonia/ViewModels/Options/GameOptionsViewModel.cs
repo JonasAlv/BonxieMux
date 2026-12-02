@@ -1,5 +1,4 @@
 using Avalonia.Threading;
-using CommunityToolkit.Mvvm.DependencyInjection;
 using CommunityToolkit.Mvvm.Input;
 using CommunityToolkit.Mvvm.Messaging;
 using CommunityToolkit.Mvvm.Messaging.Messages;
@@ -38,6 +37,7 @@ public class GameOptionsViewModel : BotControlViewModelBase
     private readonly IScriptServers _servers;
     private readonly IScriptOption _options;
     private readonly IDialogService _dialogs;
+    private readonly IScriptPlayer _player;
     private readonly Func<OptionSource, List<DisplayOptionItemViewModelBase>> _buildItems;
     private readonly LocalOptionSource _local;
     private OptionSource _source;
@@ -47,12 +47,13 @@ public class GameOptionsViewModel : BotControlViewModelBase
     private List<string> _reloginServerNames = new();
     private readonly AccountRoster _roster;
 
-    public GameOptionsViewModel(Func<OptionSource, List<DisplayOptionItemViewModelBase>> buildItems, LocalOptionSource local, IScriptServers servers, IScriptOption options, IDialogService dialogs)
+    public GameOptionsViewModel(Func<OptionSource, List<DisplayOptionItemViewModelBase>> buildItems, LocalOptionSource local, IScriptServers servers, IScriptOption options, IDialogService dialogs, IScriptPlayer player)
         : base("Game Options", 800, 720)
     {
         _servers = servers;
         _options = options;
         _dialogs = dialogs;
+        _player = player;
         _buildItems = buildItems;
         _local = local;
         _source = local;
@@ -131,13 +132,12 @@ public class GameOptionsViewModel : BotControlViewModelBase
         ? "Changes apply now; Save keeps them"
         : $"Changes apply on {_roster.Selected.Name} now; Save keeps them";
 
-    private static string SelfName()
+    private string SelfName()
     {
         try
         {
-            IScriptPlayer? player = Ioc.Default.GetService<IScriptPlayer>();
-            if (player is { LoggedIn: true } && !string.IsNullOrWhiteSpace(player.Username))
-                return player.Username;
+            if (_player is { LoggedIn: true } && !string.IsNullOrWhiteSpace(_player.Username))
+                return _player.Username;
         }
         catch { }
         return "This client";

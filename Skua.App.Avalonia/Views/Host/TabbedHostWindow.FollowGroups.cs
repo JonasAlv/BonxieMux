@@ -18,7 +18,7 @@ public partial class TabbedHostWindow
         if ((DateTime.UtcNow - _followsRead).TotalSeconds >= 2)
         {
             _followsRead = DateTime.UtcNow;
-            _follows = FollowGroups.ReadFollowMap(System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Skua", "character_locations"));
+            _follows = FollowGroups.ReadFollowMap(Skua.Core.Models.ClientFileSources.CharacterLocationsDIR);
         }
 
         List<TabItem> tabs = InstancesTabControl.Items.OfType<TabItem>().Where(_tabs.ContainsKey).ToList();

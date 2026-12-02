@@ -117,12 +117,6 @@ public partial class TabbedHostWindow
 
     private string _gridLayout = "auto";
 
-    private static string NormalGridLayout(string? value) =>
-        Skua.App.Avalonia.Services.Host.ViewportSizingCalculator.NormalizeGridLayout(value);
-
-    private static (int Cols, int Rows) GridShape(string layout, int n) =>
-        Skua.App.Avalonia.Services.Host.ViewportSizingCalculator.ComputeGridShape(layout, n);
-
     private bool _stretchGame = true;
 
     private void LoadGameSizeSetting(string? value)
@@ -609,7 +603,7 @@ public partial class TabbedHostWindow
                     return;
                 }
 
-                (int cols, int rows) = GridShape(_gridLayout, n);
+                (int cols, int rows) = Skua.App.Avalonia.Services.Host.ViewportSizingCalculator.ComputeGridShape(_gridLayout, n);
 
                 TabInfo? gridSelected = null;
                 if (selectedTab != null)
@@ -618,7 +612,7 @@ public partial class TabbedHostWindow
                 _gridTiles.Clear();
                 for (int i = 0; i < n; i++)
                 {
-                    var (tileX, tileY, tileW, tileH) = GridTileRect(i, n, cols, rows, w, h);
+                    var (tileX, tileY, tileW, tileH) = Skua.App.Avalonia.Services.Host.ViewportSizingCalculator.ComputeGridTileRect(i, n, cols, rows, w, h);
                     _gridTiles.Add(new GridTile
                     {
                         Hwnd = activeWindows[i].ChildHwnd,
@@ -766,7 +760,4 @@ public partial class TabbedHostWindow
         if (!_isGridViewEnabled)
             Dispatcher.UIThread.Post(EnterGridView, DispatcherPriority.Background);
     }
-
-    private static (int X, int Y, int W, int H) GridTileRect(int index, int count, int cols, int rows, int areaW, int areaH) =>
-        Skua.App.Avalonia.Services.Host.ViewportSizingCalculator.ComputeGridTileRect(index, count, cols, rows, areaW, areaH);
 }

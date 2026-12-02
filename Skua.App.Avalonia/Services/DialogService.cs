@@ -4,7 +4,7 @@ using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
-using CommunityToolkit.Mvvm.DependencyInjection;
+using Skua.App.Avalonia.AppStartup;
 using Skua.App.Avalonia.Services.HotKeys;
 using Skua.App.Avalonia.ViewModels.AdvancedSkills;
 using Skua.App.Avalonia.ViewModels.Dialogs;
@@ -22,6 +22,15 @@ namespace Skua.App.Avalonia.Services;
 
 public class DialogService : DialogServiceBase
 {
+    private readonly Lazy<IScriptInterface> _bot;
+    private readonly AppLaunchOptions _launchOptions;
+
+    public DialogService(Lazy<IScriptInterface> bot, AppLaunchOptions launchOptions)
+    {
+        _bot = bot;
+        _launchOptions = launchOptions;
+    }
+
     protected override bool? ShowAppSpecificDialog(object viewModel, string title) => viewModel switch
     {
         AssignHotKeyDialogViewModel hotKey => ShowAssignHotKeyDialog(hotKey, title),
@@ -222,33 +231,25 @@ public class DialogService : DialogServiceBase
         return result;
     }
 
-    private static string GetCurrentAccountName()
+    private string GetCurrentAccountName()
     {
         try
         {
-            var bot = Ioc.Default.GetService<IScriptInterface>();
-            if (bot?.Player != null && !string.IsNullOrWhiteSpace(bot.Player.Username) && bot.Player.Username != "loginInfo.strUsername")
+            IScriptInterface bot = _bot.Value;
+            if (bot.Player != null && !string.IsNullOrWhiteSpace(bot.Player.Username) && bot.Player.Username != "loginInfo.strUsername")
                 return bot.Player.Username.Trim();
 
-            if (bot?.Servers != null && !string.IsNullOrWhiteSpace(bot.Servers.CachedUsername))
+            if (bot.Servers != null && !string.IsNullOrWhiteSpace(bot.Servers.CachedUsername))
                 return bot.Servers.CachedUsername.Trim();
 
-            string? envUser = Environment.GetEnvironmentVariable("BONXIEMUX_USERNAME");
-            if (!string.IsNullOrWhiteSpace(envUser))
-                return envUser.Trim();
-
-            string[] args = Environment.GetCommandLineArgs();
-            for (int i = 0; i < args.Length - 1; i++)
-            {
-                if ((args[i] == "-u" || args[i] == "--user") && !string.IsNullOrWhiteSpace(args[i + 1]))
-                    return args[i + 1].Trim();
-            }
+            if (!string.IsNullOrWhiteSpace(_launchOptions.Username))
+                return _launchOptions.Username.Trim();
         }
         catch { }
         return string.Empty;
     }
 
-    private static string ResolveOptionContainerTitleCore(string? title)
+    private string ResolveOptionContainerTitleCore(string? title)
     {
         string accountName = GetCurrentAccountName();
         if (string.IsNullOrWhiteSpace(title) || title == "Script Options" || title == nameof(OptionContainerViewModel))

@@ -47,6 +47,9 @@ internal sealed class ChildSessionController
     private readonly Func<ScriptSchedulerViewModel> _schedulerVm;
     private readonly MainMenuViewModel _mainMenuVm;
     private readonly Func<string> _hostPipeName;
+    private readonly IMessenger _messenger;
+    private readonly Action<Action> _postToUi;
+    private readonly Action<bool> _sendMuteState;
 
     private bool? _lastSentMuted;
     private long _headlessStateSeq;
@@ -71,7 +74,10 @@ internal sealed class ChildSessionController
         Func<ScriptLoaderViewModel> scriptLoaderVm,
         Func<ScriptSchedulerViewModel> schedulerVm,
         MainMenuViewModel mainMenuVm,
-        Func<string> hostPipeName)
+        Func<string> hostPipeName,
+        IMessenger? messenger = null,
+        Action<Action>? postToUi = null,
+        Action<bool>? sendMuteState = null)
     {
         _options = options;
         _scriptManager = scriptManager;
@@ -93,6 +99,13 @@ internal sealed class ChildSessionController
         _schedulerVm = schedulerVm;
         _mainMenuVm = mainMenuVm;
         _hostPipeName = hostPipeName;
+        _messenger = messenger ?? StrongReferenceMessenger.Default;
+        _postToUi = postToUi ?? (action => Dispatcher.UIThread.Post(action));
+        _sendMuteState = sendMuteState ?? (muted =>
+        {
+            if (_flash is FlashUtil player)
+                player.SendInput(new { input = "muted", muted });
+        });
     }
 
     public static ChildSessionController CreateFromIoc(MainMenuViewModel mainMenuVm, Func<string> hostPipeName) =>
@@ -172,23 +185,17 @@ internal sealed class ChildSessionController
         if (uMsg == SkuaIpcMessages.AutoAttack)
         {
             bool start = wParam.ToInt32() == 1;
-            Dispatcher.UIThread.Post(() =>
+            _postToUi(() =>
             {
                 _ = _autoVm();
-                if (start)
-                    StrongReferenceMessenger.Default.Send<StartAutoAttackMessage>();
-                else
-                    StrongReferenceMessenger.Default.Send<StopAutoMessage>();
+                DispatchAutoCommand(start ? AutoCommandKind.Attack : AutoCommandKind.Stop);
             });
             return true;
         }
 
         if (uMsg == SkuaIpcMessages.OpenBank)
         {
-            Dispatcher.UIThread.Post(() =>
-            {
-                try { _bank.Open(); } catch { }
-            });
+            _postToUi(OpenBankSafely);
             return true;
         }
 
@@ -260,14 +267,36 @@ internal sealed class ChildSessionController
         catch { }
     }
 
+    private enum AutoCommandKind { Attack, Hunt, Stop }
+
+    private void DispatchAutoCommand(AutoCommandKind kind)
+    {
+        switch (kind)
+        {
+            case AutoCommandKind.Attack:
+                _messenger.Send<StartAutoAttackMessage>();
+                break;
+            case AutoCommandKind.Hunt:
+                _messenger.Send<StartAutoHuntMessage>();
+                break;
+            case AutoCommandKind.Stop:
+                _messenger.Send<StopAutoMessage>();
+                break;
+        }
+    }
+
+    private void OpenBankSafely()
+    {
+        try { _bank.Open(); } catch { }
+    }
+
     private void ApplyEffectiveMute(bool wantMuted)
     {
         if (_lastSentMuted == wantMuted)
             return;
 
         _lastSentMuted = wantMuted;
-        if (_flash is FlashUtil player)
-            player.SendInput(new { input = "muted", muted = wantMuted });
+        _sendMuteState(wantMuted);
     }
 
     public void HandleHostCommand(string cmd)
@@ -280,19 +309,19 @@ internal sealed class ChildSessionController
                     _mainMenuVm.ShowBotWindow();
                     return;
                 case "BANK":
-                    _bank.Open();
+                    OpenBankSafely();
                     return;
                 case "AUTO_ATTACK":
-                    StrongReferenceMessenger.Default.Send<StartAutoAttackMessage>();
-                    Dispatcher.UIThread.Post(SendAutoStateToHost, DispatcherPriority.Background);
+                    DispatchAutoCommand(AutoCommandKind.Attack);
+                    _postToUi(SendAutoStateToHost);
                     return;
                 case "AUTO_HUNT":
-                    StrongReferenceMessenger.Default.Send<StartAutoHuntMessage>();
-                    Dispatcher.UIThread.Post(SendAutoStateToHost, DispatcherPriority.Background);
+                    DispatchAutoCommand(AutoCommandKind.Hunt);
+                    _postToUi(SendAutoStateToHost);
                     return;
                 case "AUTO_STOP":
-                    StrongReferenceMessenger.Default.Send<StopAutoMessage>();
-                    Dispatcher.UIThread.Post(SendAutoStateToHost, DispatcherPriority.Background);
+                    DispatchAutoCommand(AutoCommandKind.Stop);
+                    _postToUi(SendAutoStateToHost);
                     return;
                 case "GET_AUTO_STATE":
                     SendAutoStateToHost();
@@ -539,7 +568,7 @@ internal sealed class ChildSessionController
                 classes = vm.PlayerClasses ?? new List<string>(),
                 modes = vm.CurrentClassModeStrings ?? new List<string>()
             };
-            HostChildBus.SendToHost(pipe, new AutoStateMessage(Environment.ProcessId, Newtonsoft.Json.JsonConvert.SerializeObject(payload)));
+            HostChildBus.SendToHost(pipe, new AutoStateMessage(Environment.ProcessId, JsonSerializer.Serialize(payload)));
         }
         catch { }
     }
@@ -577,7 +606,7 @@ internal sealed class ChildSessionController
                 selectedCell = vm.SelectedCell,
                 selectedPad = vm.SelectedPad
             };
-            HostChildBus.SendToHost(pipe, new JumpStateMessage(Environment.ProcessId, Newtonsoft.Json.JsonConvert.SerializeObject(payload)));
+            HostChildBus.SendToHost(pipe, new JumpStateMessage(Environment.ProcessId, JsonSerializer.Serialize(payload)));
         }
         catch { }
     }

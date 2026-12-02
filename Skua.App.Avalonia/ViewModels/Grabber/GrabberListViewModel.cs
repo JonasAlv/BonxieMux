@@ -1,6 +1,5 @@
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
-using CommunityToolkit.Mvvm.DependencyInjection;
 using CommunityToolkit.Mvvm.Input;
 using CommunityToolkit.Mvvm.Messaging;
 using CommunityToolkit.Mvvm.Messaging.Messages;
@@ -24,42 +23,42 @@ namespace Skua.App.Avalonia.ViewModels.Grabber;
 public partial class GrabberListViewModel : ObservableRecipient
 {
     public GrabberListViewModel(
-        string title, 
-        IGrabberService grabberService, 
-        GrabberTypes grabType, 
-        IEnumerable<GrabberTaskViewModel> commands, 
-        bool selectMultiple = false,
-        IClipboardService? clipboardService = null,
-        IFileDialogService? fileDialogService = null)
+        string title,
+        IGrabberService grabberService,
+        GrabberTypes grabType,
+        IEnumerable<GrabberTaskViewModel> commands,
+        bool selectMultiple,
+        IClipboardService clipboardService,
+        IFileDialogService fileDialogService)
     {
         Title = title;
         SelectMultiple = selectMultiple;
         _grabberService = grabberService;
         _grabType = grabType;
         _grabberCommands = new(commands);
-        _clipboardService = clipboardService ?? Ioc.Default.GetRequiredService<IClipboardService>();
-        _fileDialogService = fileDialogService ?? Ioc.Default.GetRequiredService<IFileDialogService>();
+        _clipboardService = clipboardService;
+        _fileDialogService = fileDialogService;
     }
 
     public GrabberListViewModel(
-        string title, 
-        IGrabberService grabberService, 
-        GrabberTypes grabType, 
-        GrabberTaskViewModel command, 
-        bool selectMultiple = false,
-        IClipboardService? clipboardService = null,
-        IFileDialogService? fileDialogService = null)
+        string title,
+        IGrabberService grabberService,
+        GrabberTypes grabType,
+        GrabberTaskViewModel command,
+        bool selectMultiple,
+        IClipboardService clipboardService,
+        IFileDialogService fileDialogService)
         : this(title, grabberService, grabType, new[] { command }, selectMultiple, clipboardService, fileDialogService)
     {
     }
 
     public GrabberListViewModel(
-        string title, 
-        IGrabberService grabberService, 
-        GrabberTypes grabType, 
-        bool selectMultiple = false,
-        IClipboardService? clipboardService = null,
-        IFileDialogService? fileDialogService = null)
+        string title,
+        IGrabberService grabberService,
+        GrabberTypes grabType,
+        bool selectMultiple,
+        IClipboardService clipboardService,
+        IFileDialogService fileDialogService)
         : this(title, grabberService, grabType, Enumerable.Empty<GrabberTaskViewModel>(), selectMultiple, clipboardService, fileDialogService)
     {
     }

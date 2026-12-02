@@ -29,10 +29,8 @@ public class GameHost : Control, ICustomHitTest
     private FlashUtil? _flash;
     private readonly int _remoteChildPid;
     private WaylandSessionAdapter? _wayland;
-    private Control? _glViewport;
+    private WaylandDmabufViewport? _glViewport;
     private TopLevel? _trackedTopLevel;
-    private Func<bool>? _hasPendingFrame;
-    private Action? _requestNextFrame;
     private DispatcherTimer? _resizeDebounceTimer;
     private int _pendingResizeW;
     private int _pendingResizeH;
@@ -68,13 +66,10 @@ public class GameHost : Control, ICustomHitTest
                         Cursor = cursor;
                 });
 
-            var dmaVp = new WaylandDmabufViewport(
+            WaylandDmabufViewport dmaVp = new(
                 _wayland.Handle,
-                static () => { },
                 OnWaylandViewportRendered);
             _glViewport = dmaVp;
-            _hasPendingFrame = dmaVp.HasPendingFrame;
-            _requestNextFrame = dmaVp.RequestNextFrameRendering;
             LogicalChildren.Add(_glViewport);
             VisualChildren.Add(_glViewport);
         }
@@ -106,13 +101,15 @@ public class GameHost : Control, ICustomHitTest
     {
         _resizeDebounceTimer?.Stop();
         DetachTopLevelHandlers();
-        if (_glViewport is WaylandDmabufViewport vp)
-            vp.DisposeRenderer();
         if (_activeInstance == this)
             _activeInstance = null;
         _flash = null;
+
+        // Stop the native Wayland host before freeing the viewport's GCHandle callback.
         _wayland?.Dispose();
         _wayland = null;
+        _glViewport?.DisposeRenderer();
+        _glViewport = null;
     }
 
     private void DispatchInput(object payload)
@@ -215,8 +212,6 @@ public class GameHost : Control, ICustomHitTest
         _activeInstance?.DispatchInput(new { input = "text", text });
     }
 
-    public static void ForwardFocus(bool focused) { }
-
     public static void ForwardClearKeys()
     {
         if (_activeInstance is { _wayland: { } wayland })
@@ -227,14 +222,12 @@ public class GameHost : Control, ICustomHitTest
         }
     }
 
-    public void SetScaleMode(bool isExactFit = false) { }
-
     public void RefreshLayout()
     {
         SyncPollTimerState();
         SendResizeIfNeeded();
-        if (_hasPendingFrame != null && _hasPendingFrame() && _requestNextFrame != null)
-            _requestNextFrame();
+        if (_glViewport is not null && _glViewport.HasPendingFrame())
+            _glViewport.RequestNextFrameRendering();
     }
 
     public void ForceRefreshFrame()
@@ -244,7 +237,7 @@ public class GameHost : Control, ICustomHitTest
         _lastSentWidth = -1;
         _lastSentHeight = -1;
         SendResizeIfNeeded();
-        _requestNextFrame?.Invoke();
+        _glViewport?.RequestNextFrameRendering();
     }
 
     public void SetHostedVisible(bool visible)
@@ -264,7 +257,7 @@ public class GameHost : Control, ICustomHitTest
             {
                 UpdateRefreshRateForWindow();
                 SendResizeIfNeeded();
-                _requestNextFrame?.Invoke();
+                _glViewport?.RequestNextFrameRendering();
             }
         }
     }
@@ -304,7 +297,7 @@ public class GameHost : Control, ICustomHitTest
         SyncPollTimerState();
         UpdateRefreshRateForWindow();
         if (IsVisible)
-            _requestNextFrame?.Invoke();
+            _glViewport?.RequestNextFrameRendering();
         SendResizeIfNeeded();
     }
 
@@ -326,7 +319,7 @@ public class GameHost : Control, ICustomHitTest
         {
             SyncPollTimerState();
             if (IsVisible && IsTopLevelVisible(_trackedTopLevel))
-                _requestNextFrame?.Invoke();
+                _glViewport?.RequestNextFrameRendering();
         }
     }
 
@@ -339,7 +332,7 @@ public class GameHost : Control, ICustomHitTest
         SyncPollTimerState();
         UpdateRefreshRateForWindow();
         if (IsVisible)
-            _requestNextFrame?.Invoke();
+            _glViewport?.RequestNextFrameRendering();
         SendResizeIfNeeded();
     }
 
@@ -377,8 +370,8 @@ public class GameHost : Control, ICustomHitTest
         base.OnSizeChanged(e);
         UpdateRefreshRateForWindow();
         SendResizeIfNeeded();
-        if (_requestNextFrame != null)
-            _requestNextFrame();
+        if (_glViewport is not null)
+            _glViewport.RequestNextFrameRendering();
         else
             InvalidateVisual();
     }

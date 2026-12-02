@@ -1,8 +1,6 @@
 using System;
 using System.Globalization;
 using Avalonia.Data.Converters;
-using CommunityToolkit.Mvvm.DependencyInjection;
-using Skua.Core.Interfaces;
 using Skua.Core.Models.Items;
 
 namespace Skua.App.Avalonia.Converters;
@@ -10,11 +8,12 @@ namespace Skua.App.Avalonia.Converters;
 public sealed class GrabberItemDisplayConverter : IValueConverter
 {
     public static readonly GrabberItemDisplayConverter Instance = new();
+    public static Func<int, bool>? IsJunkPredicate { get; set; }
 
     public object? Convert(object? value, Type targetType, object? parameter, CultureInfo culture)
     {
         if (parameter is "junk")
-            return value is ItemBase junkItem && (Ioc.Default.GetService<IJunkService>()?.IsJunk(junkItem.ID) ?? false);
+            return value is ItemBase junkItem && (IsJunkPredicate?.Invoke(junkItem.ID) ?? false);
 
         if (parameter is "row" && value is not null)
         {
@@ -26,12 +25,8 @@ public sealed class GrabberItemDisplayConverter : IValueConverter
         if (value is ItemBase item)
         {
             string baseText = item.ToString();
-
-            IJunkService? junkService = Ioc.Default.GetService<IJunkService>();
-            if (junkService != null && junkService.IsJunk(item.ID))
-            {
+            if (IsJunkPredicate?.Invoke(item.ID) == true)
                 return baseText + " [Junk]";
-            }
 
             return baseText;
         }

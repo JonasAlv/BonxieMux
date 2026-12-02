@@ -1,5 +1,4 @@
 ﻿using CommunityToolkit.Mvvm.ComponentModel;
-using CommunityToolkit.Mvvm.DependencyInjection;
 using CommunityToolkit.Mvvm.Input;
 using Skua.Core.Interfaces;
 using Skua.Core.Interfaces.ViewModels;
@@ -10,16 +9,20 @@ namespace Skua.App.Avalonia.ViewModels.MainMenu;
 
 public partial class MainMenuItemViewModel : ObservableObject, IMainMenuItemViewModel
 {
-    public MainMenuItemViewModel(string header, IEnumerable<IMainMenuItemViewModel> subItems)
+    private IWindowService? _windowService;
+
+    public MainMenuItemViewModel(string header, IEnumerable<IMainMenuItemViewModel> subItems, IWindowService? windowService = null)
     {
         Header = header;
         SubItems = subItems.ToList();
+        _windowService = windowService;
         Command = new RelayCommand(OpenManagedWindow);
     }
 
-    public MainMenuItemViewModel(string header)
+    public MainMenuItemViewModel(string header, IWindowService? windowService = null)
     {
         Header = header;
+        _windowService = windowService;
         Command = new RelayCommand(OpenManagedWindow);
     }
 
@@ -27,6 +30,19 @@ public partial class MainMenuItemViewModel : ObservableObject, IMainMenuItemView
     {
         Header = header;
         Command = command;
+    }
+
+    internal void AttachWindowService(IWindowService windowService)
+    {
+        _windowService ??= windowService;
+        if (SubItems is null)
+            return;
+
+        foreach (IMainMenuItemViewModel sub in SubItems)
+        {
+            if (sub is MainMenuItemViewModel concrete)
+                concrete.AttachWindowService(windowService);
+        }
     }
 
     [ObservableProperty]
@@ -39,6 +55,6 @@ public partial class MainMenuItemViewModel : ObservableObject, IMainMenuItemView
 
     private void OpenManagedWindow()
     {
-        Ioc.Default.GetRequiredService<IWindowService>().ShowManagedWindow(Header);
+        _windowService?.ShowManagedWindow(Header);
     }
 }
