@@ -9,6 +9,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="Skua.Tests" />
     <PackageReference Include="Avalonia" />
   </ItemGroup>
 

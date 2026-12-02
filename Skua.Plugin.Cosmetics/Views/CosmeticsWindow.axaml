@@ -11,7 +11,7 @@
         MinWidth="880" MinHeight="580"
         WindowDecorations="None"
         ExtendClientAreaToDecorationsHint="True"
-        ExtendClientAreaTitleBarHeightHint="30"
+        ExtendClientAreaTitleBarHeightHint="{DynamicResource UiTitleBarHeight}"
         WindowStartupLocation="Manual">
 
     <Window.Styles>

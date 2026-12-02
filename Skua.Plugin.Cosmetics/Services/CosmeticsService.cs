@@ -23,10 +23,8 @@ public class CosmeticsService : IDisposable
     private readonly IScriptInterface _bot;
     private static readonly HttpClient _httpClient = CreateHttpClient();
 
-    private readonly string _storageDir;
+    private readonly CosmeticsStorage _storage;
     private readonly string _catalogFile;
-    private readonly string _favoritesFile;
-    private readonly string _setsFile;
 
     private readonly HashSet<string> _favoriteKeys = new(StringComparer.OrdinalIgnoreCase);
     private readonly object _favoritesLock = new();
@@ -68,15 +66,11 @@ public class CosmeticsService : IDisposable
     public event Action? SetsUpdated;
     public event Action? VisualsUpdated;
 
-    public CosmeticsService(IScriptInterface bot)
+    public CosmeticsService(IScriptInterface bot, string? storageDir = null)
     {
         _bot = bot;
-        _storageDir = Path.Combine(ClientFileSources.SkuaOptionsDIR, "Cosmetics");
-        Directory.CreateDirectory(_storageDir);
-
-        _catalogFile = Path.Combine(_storageDir, "CosmeticsCatalog.json");
-        _favoritesFile = Path.Combine(_storageDir, "FavoritedItems.json");
-        _setsFile = Path.Combine(_storageDir, "SavedSets.json");
+        _storage = new CosmeticsStorage(storageDir);
+        _catalogFile = _storage.CatalogFile;
 
         LoadLightweightState();
     }
@@ -92,29 +86,23 @@ public class CosmeticsService : IDisposable
     {
         try
         {
-            if (File.Exists(_favoritesFile))
+            List<CosmeticItem>? favs = _storage.LoadFavorites();
+            if (favs != null)
             {
-                var favs = JsonConvert.DeserializeObject<List<CosmeticItem>>(File.ReadAllText(_favoritesFile));
-                if (favs != null)
+                FavoriteItems = favs;
+                foreach (var f in favs)
                 {
-                    FavoriteItems = favs;
-                    foreach (var f in favs)
-                    {
-                        f.IsFavorite = true;
-                        _favoriteKeys.Add(GetItemKey(f.ID, f.Path));
-                    }
+                    f.IsFavorite = true;
+                    _favoriteKeys.Add(GetItemKey(f.ID, f.Path));
                 }
             }
 
-            if (File.Exists(_setsFile))
+            List<CosmeticSet>? sets = _storage.LoadSets();
+            if (sets != null)
             {
-                var sets = JsonConvert.DeserializeObject<List<CosmeticSet>>(File.ReadAllText(_setsFile));
-                if (sets != null)
-                {
-                    SavedSets.Clear();
-                    foreach (var s in sets)
-                        SavedSets.Add(s);
-                }
+                SavedSets.Clear();
+                foreach (var s in sets)
+                    SavedSets.Add(s);
             }
         }
         catch (Exception ex)
@@ -293,10 +281,18 @@ public class CosmeticsService : IDisposable
         if (_disposed)
             return (false, "Service disposed.", 0);
 
-        await _catalogLoadLock.WaitAsync(_shutdownCts.Token);
         try
         {
-            return await CheckAndUpdateCatalogCoreAsync(progress);
+            await _catalogLoadLock.WaitAsync(_shutdownCts.Token).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is OperationCanceledException or ObjectDisposedException)
+        {
+            return (false, "Cancelled.", 0);
+        }
+
+        try
+        {
+            return await CheckAndUpdateCatalogCoreAsync(progress).ConfigureAwait(false);
         }
         finally
         {
@@ -313,55 +309,57 @@ public class CosmeticsService : IDisposable
 
         try
         {
-            using var response = await _httpClient.GetAsync(OpenSheetApiUrl, HttpCompletionOption.ResponseHeadersRead);
-            response.EnsureSuccessStatusCode();
-
-            using var stream = await response.Content.ReadAsStreamAsync();
-            using var reader = new StreamReader(stream);
-            using var jsonReader = new JsonTextReader(reader);
-            var serializer = JsonSerializer.CreateDefault();
-            var remoteList = serializer.Deserialize<List<CosmeticItem>>(jsonReader);
-
-            if (remoteList == null || remoteList.Count == 0)
+            CancellationToken token = _shutdownCts.Token;
+            return await Task.Run(async () =>
             {
-                progress?.Report("Update check completed: No items returned.");
-                return (false, "Invalid catalog format.", 0);
-            }
+                using var response = await _httpClient.GetAsync(OpenSheetApiUrl, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false);
+                response.EnsureSuccessStatusCode();
 
-            int currentCount = AllItems.Count;
-            int newCount = remoteList.Count;
+                using var stream = await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
+                using var reader = new StreamReader(stream);
+                using var jsonReader = new JsonTextReader(reader);
+                var serializer = JsonSerializer.CreateDefault();
+                var remoteList = serializer.Deserialize<List<CosmeticItem>>(jsonReader);
 
-            // Only update when remote actually has new items or local database is empty
-            if (newCount > currentCount || currentCount == 0)
-            {
-                int diff = Math.Max(0, newCount - currentCount);
-                ApplyFavorites(remoteList);
-                AllItems = remoteList.OrderByDescending(x => x.ID).ToList();
-                RebuildCategoryIndices();
-                IsCatalogLoaded = true;
-
-                await Task.Run(() =>
+                if (remoteList == null || remoteList.Count == 0)
                 {
-                    using var fileStream = File.Create(_catalogFile);
-                    using var writer = new StreamWriter(fileStream);
-                    using var jsonWriter = new JsonTextWriter(writer);
-                    serializer.Serialize(jsonWriter, AllItems);
-                });
+                    progress?.Report("Update check completed: No items returned.");
+                    return (false, "Invalid catalog format.", 0);
+                }
 
-                string msg = currentCount == 0
-                    ? $"Loaded {AllItems.Count:N0} cosmetics to local catalog."
-                    : $"Catalog updated! (+{diff:N0} new items, Total: {AllItems.Count:N0})";
+                int currentCount = AllItems.Count;
+                int newCount = remoteList.Count;
 
-                progress?.Report(msg);
-                CatalogUpdated?.Invoke();
-                return (true, msg, diff);
-            }
-            else
-            {
-                string msg = $"Catalog is up to date ({AllItems.Count:N0} items).";
-                progress?.Report(msg);
-                return (true, msg, 0);
-            }
+                // Only update when remote actually has new items or local database is empty
+                if (newCount > currentCount || currentCount == 0)
+                {
+                    int diff = Math.Max(0, newCount - currentCount);
+                    ApplyFavorites(remoteList);
+                    AllItems = remoteList.OrderByDescending(x => x.ID).ToList();
+                    RebuildCategoryIndices();
+                    IsCatalogLoaded = true;
+
+                    _storage.SaveCatalog(AllItems);
+
+                    string msg = currentCount == 0
+                        ? $"Loaded {AllItems.Count:N0} cosmetics to local catalog."
+                        : $"Catalog updated! (+{diff:N0} new items, Total: {AllItems.Count:N0})";
+
+                    progress?.Report(msg);
+                    CatalogUpdated?.Invoke();
+                    return (true, msg, diff);
+                }
+                else
+                {
+                    string msg = $"Catalog is up to date ({AllItems.Count:N0} items).";
+                    progress?.Report(msg);
+                    return (true, msg, 0);
+                }
+            }, token).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is OperationCanceledException or ObjectDisposedException)
+        {
+            return (false, "Cancelled.", 0);
         }
         catch (Exception ex)
         {
@@ -374,6 +372,7 @@ public class CosmeticsService : IDisposable
     public void ToggleFavorite(CosmeticItem item)
     {
         string key = GetItemKey(item.ID, item.Path);
+        List<CosmeticItem> snapshot;
         lock (_favoritesLock)
         {
             if (_favoriteKeys.Remove(key))
@@ -387,17 +386,27 @@ public class CosmeticsService : IDisposable
                 item.IsFavorite = true;
                 FavoriteItems.Add(item);
             }
+
+            snapshot = FavoriteItems.ToList();
         }
 
-        SaveFavorites();
+        SaveFavorites(snapshot);
         FavoritesUpdated?.Invoke();
     }
 
     public void SaveFavorites()
     {
+        List<CosmeticItem> snapshot;
+        lock (_favoritesLock)
+            snapshot = FavoriteItems.ToList();
+        SaveFavorites(snapshot);
+    }
+
+    private void SaveFavorites(IReadOnlyCollection<CosmeticItem> snapshot)
+    {
         try
         {
-            File.WriteAllText(_favoritesFile, JsonConvert.SerializeObject(FavoriteItems, Formatting.Indented));
+            _storage.SaveFavorites(snapshot);
         }
         catch (Exception ex)
         {
@@ -425,7 +434,7 @@ public class CosmeticsService : IDisposable
     {
         try
         {
-            File.WriteAllText(_setsFile, JsonConvert.SerializeObject(SavedSets, Formatting.Indented));
+            _storage.SaveSets(SavedSets.ToList());
         }
         catch (Exception ex)
         {
@@ -716,38 +725,7 @@ public class CosmeticsService : IDisposable
                 CreatedAt = DateTime.Now
             };
 
-            // 1. ARMOR / CLASS: Prioritize "co" (Costume/Armor). If "co" does not exist or has empty file, fallback to "ar" (Class).
-            // This prevents the underlying base class from overwriting the visual armor!
-            JObject? armorObj = (eqp["co"] as JObject);
-            if (armorObj != null && !HasValidArt(armorObj))
-                armorObj = null;
-
-            if (armorObj == null && eqp["ar"] is JObject arObj && HasValidArt(arObj))
-                armorObj = arObj;
-
-            if (armorObj != null)
-                newSet.Armor = ParseCosmeticItemFromJObject("co", armorObj);
-
-            // 2. HELM: "he"
-            if (eqp["he"] is JObject heObj && HasValidArt(heObj))
-                newSet.Helm = ParseCosmeticItemFromJObject("he", heObj);
-
-            // 3. CAPE: "ba"
-            if (eqp["ba"] is JObject baObj && HasValidArt(baObj))
-                newSet.Cape = ParseCosmeticItemFromJObject("ba", baObj);
-
-            // 4. WEAPON: "Weapon" or "weapon"
-            var wepObj = (eqp["Weapon"] ?? eqp["weapon"]) as JObject;
-            if (wepObj != null && HasValidArt(wepObj))
-                newSet.Weapon = ParseCosmeticItemFromJObject("Weapon", wepObj);
-
-            // 5. PET: "pe"
-            if (eqp["pe"] is JObject peObj && HasValidArt(peObj))
-                newSet.Pet = ParseCosmeticItemFromJObject("pe", peObj);
-
-            // 6. RUNE: "mi"
-            if (eqp["mi"] is JObject miObj && HasValidArt(miObj))
-                newSet.Misc = ParseCosmeticItemFromJObject("mi", miObj);
+            ApplyEquippedSlotsFromJson(eqp, newSet, overwrite: true, AllItems);
 
             // 7. GENDER: Extract target's gender from getAvatar JSON, Flash world.CHARS, target dataLeaf, or armor SWF
             char? targetGender = null;
@@ -875,6 +853,46 @@ public class CosmeticsService : IDisposable
         }
     }
 
+    internal static void ApplyEquippedSlotsFromJson(
+        JObject eqp,
+        CosmeticSet set,
+        bool overwrite,
+        IReadOnlyList<CosmeticItem>? catalog = null)
+    {
+        if (overwrite || set.Armor == null)
+        {
+            JObject? armorObj = eqp["co"] as JObject;
+            string armorGroup = "co";
+            if (armorObj == null || !HasValidArt(armorObj))
+            {
+                armorObj = eqp["ar"] as JObject;
+                armorGroup = overwrite ? "co" : "ar";
+            }
+
+            if (armorObj != null && HasValidArt(armorObj))
+                set.Armor = ParseCosmeticItemFromJObject(armorGroup, armorObj, catalog);
+        }
+
+        if ((overwrite || set.Helm == null) && eqp["he"] is JObject heObj && HasValidArt(heObj))
+            set.Helm = ParseCosmeticItemFromJObject("he", heObj, catalog);
+
+        if ((overwrite || set.Cape == null) && eqp["ba"] is JObject baObj && HasValidArt(baObj))
+            set.Cape = ParseCosmeticItemFromJObject("ba", baObj, catalog);
+
+        if (overwrite || set.Weapon == null)
+        {
+            JObject? wepObj = (eqp["Weapon"] ?? eqp["weapon"]) as JObject;
+            if (wepObj != null && HasValidArt(wepObj))
+                set.Weapon = ParseCosmeticItemFromJObject("Weapon", wepObj, catalog);
+        }
+
+        if ((overwrite || set.Pet == null) && eqp["pe"] is JObject peObj && HasValidArt(peObj))
+            set.Pet = ParseCosmeticItemFromJObject("pe", peObj, catalog);
+
+        if ((overwrite || set.Misc == null) && eqp["mi"] is JObject miObj && HasValidArt(miObj))
+            set.Misc = ParseCosmeticItemFromJObject("mi", miObj, catalog);
+    }
+
     private static bool HasValidArt(JObject obj)
     {
         string sFile = obj["sFile"]?.ToString() ?? "";
@@ -882,7 +900,7 @@ public class CosmeticsService : IDisposable
         return !string.IsNullOrWhiteSpace(sFile) || !string.IsNullOrWhiteSpace(sLink);
     }
 
-    private CosmeticItem ParseCosmeticItemFromJObject(string slotKey, JObject obj)
+    private static CosmeticItem ParseCosmeticItemFromJObject(string slotKey, JObject obj, IReadOnlyList<CosmeticItem>? catalog)
     {
         string sFile = obj["sFile"]?.ToString() ?? "";
         string sLink = obj["sLink"]?.ToString() ?? "";
@@ -890,8 +908,9 @@ public class CosmeticsService : IDisposable
         string sMeta = obj["sMeta"]?.ToString() ?? "";
         int itemID = obj["ItemID"]?.Value<int>() ?? 0;
 
-        string name = AllItems.FirstOrDefault(x => x.Path.Equals(sFile, StringComparison.OrdinalIgnoreCase))?.Name
-                      ?? Path.GetFileNameWithoutExtension(sFile);
+        string? name = catalog?.FirstOrDefault(x => x.Path.Equals(sFile, StringComparison.OrdinalIgnoreCase))?.Name;
+        if (string.IsNullOrWhiteSpace(name))
+            name = Path.GetFileNameWithoutExtension(sFile);
 
         if (string.IsNullOrWhiteSpace(name))
             name = sLink;
@@ -1054,43 +1073,8 @@ public class CosmeticsService : IDisposable
             string rawEqp = _bot.Flash.GetGameObject("world.myAvatar.objData.eqp") ?? "";
             if (!string.IsNullOrWhiteSpace(rawEqp))
             {
-                var eqpDict = JsonConvert.DeserializeObject<Dictionary<string, JObject>>(rawEqp);
-                if (eqpDict != null)
-                {
-                    // Armor: prioritize "co" then "ar"
-                    if (set.Armor == null)
-                    {
-                        if (eqpDict.TryGetValue("co", out var coObj) && HasValidArt(coObj))
-                            set.Armor = ParseCosmeticItemFromJObject("co", coObj);
-                        else if (eqpDict.TryGetValue("ar", out var arObj) && HasValidArt(arObj))
-                            set.Armor = ParseCosmeticItemFromJObject("ar", arObj);
-                    }
-
-                    // Helm
-                    if (set.Helm == null && eqpDict.TryGetValue("he", out var heObj) && HasValidArt(heObj))
-                        set.Helm = ParseCosmeticItemFromJObject("he", heObj);
-
-                    // Cape
-                    if (set.Cape == null && eqpDict.TryGetValue("ba", out var baObj) && HasValidArt(baObj))
-                        set.Cape = ParseCosmeticItemFromJObject("ba", baObj);
-
-                    // Weapon
-                    if (set.Weapon == null)
-                    {
-                        if (eqpDict.TryGetValue("Weapon", out var wepObj) && HasValidArt(wepObj))
-                            set.Weapon = ParseCosmeticItemFromJObject("Weapon", wepObj);
-                        else if (eqpDict.TryGetValue("weapon", out var wepObj2) && HasValidArt(wepObj2))
-                            set.Weapon = ParseCosmeticItemFromJObject("Weapon", wepObj2);
-                    }
-
-                    // Pet
-                    if (set.Pet == null && eqpDict.TryGetValue("pe", out var peObj) && HasValidArt(peObj))
-                        set.Pet = ParseCosmeticItemFromJObject("pe", peObj);
-
-                    // Rune
-                    if (set.Misc == null && eqpDict.TryGetValue("mi", out var miObj) && HasValidArt(miObj))
-                        set.Misc = ParseCosmeticItemFromJObject("mi", miObj);
-                }
+                var eqpObj = JObject.Parse(rawEqp);
+                ApplyEquippedSlotsFromJson(eqpObj, set, overwrite: false, AllItems);
             }
 
             // 3. Fallback to real inventory items equipped for any remaining empty slots

@@ -47,6 +47,7 @@ public partial class CosmeticsWindow : Window
     private string _activeCategory = "All";
     private string _activeWeaponSubcategory = "All Weapons";
     private CancellationTokenSource? _searchDebounceCts;
+    private bool _isClosing;
 
     public CosmeticsWindow()
     {
@@ -115,9 +116,12 @@ public partial class CosmeticsWindow : Window
     }
     private void CosmeticsWindow_Closing(object? sender, WindowClosingEventArgs e)
     {
+        _isClosing = true;
+        CancellationTokenSource? searchCts = Interlocked.Exchange(ref _searchDebounceCts, null);
+        try { searchCts?.Cancel(); } catch { }
+
         CancellationTokenSource? equipCts = Interlocked.Exchange(ref _equipSetCts, null);
         try { equipCts?.Cancel(); } catch { }
-        try { equipCts?.Dispose(); } catch { }
 
         if (_service != null)
         {
@@ -369,17 +373,32 @@ public partial class CosmeticsWindow : Window
 
     private void SearchBox_TextChanged(object? sender, TextChangedEventArgs e)
     {
-        _searchDebounceCts?.Cancel();
-        _searchDebounceCts = new CancellationTokenSource();
-        var token = _searchDebounceCts.Token;
+        CancellationTokenSource nextCts = new();
+        CancellationTokenSource? previous = Interlocked.Exchange(ref _searchDebounceCts, nextCts);
+        try { previous?.Cancel(); } catch { }
+        CancellationToken token = nextCts.Token;
 
-        Task.Delay(180, token).ContinueWith(t =>
+        _ = Task.Run(async () =>
         {
-            if (!t.IsCanceled)
+            try
             {
-                Dispatcher.UIThread.Post(FilterCatalog);
+                await Task.Delay(180, token).ConfigureAwait(false);
+                if (!token.IsCancellationRequested && !_isClosing)
+                {
+                    Dispatcher.UIThread.Post(() =>
+                    {
+                        if (!_isClosing)
+                            FilterCatalog();
+                    });
+                }
             }
-        }, TaskScheduler.Default);
+            catch (OperationCanceledException) { }
+            finally
+            {
+                Interlocked.CompareExchange(ref _searchDebounceCts, null, nextCts);
+                nextCts.Dispose();
+            }
+        });
     }
 
     private void SearchBox_KeyUp(object? sender, KeyEventArgs e)
@@ -404,20 +423,37 @@ public partial class CosmeticsWindow : Window
 
         var progress = new Progress<string>(msg =>
         {
-            Dispatcher.UIThread.Post(() => CatalogStatusText.Text = msg);
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (!_isClosing)
+                    CatalogStatusText.Text = msg;
+            });
         });
 
-        var (success, message, newCount) = await _service.CheckAndUpdateCatalogAsync(progress);
-
-        Dispatcher.UIThread.Post(() =>
+        try
         {
-            BtnSyncUpdates.IsEnabled = true;
+            var (success, message, newCount) = await _service.CheckAndUpdateCatalogAsync(progress);
+            if (_isClosing)
+                return;
+
             CatalogStatusText.Text = message;
             if (newCount > 0)
-            {
                 FilterCatalog();
-            }
-        });
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception ex)
+        {
+            if (!_isClosing)
+                CatalogStatusText.Text = $"Update check failed: {ex.Message}";
+            _bot?.Log($"[Cosmetics] Update check error: {ex.Message}");
+        }
+        finally
+        {
+            if (!_isClosing)
+                BtnSyncUpdates.IsEnabled = true;
+        }
     }
 
     private void PageFirst_Click(object? sender, RoutedEventArgs e)
@@ -631,7 +667,6 @@ public partial class CosmeticsWindow : Window
         CancellationTokenSource nextCts = new();
         CancellationTokenSource? prev = Interlocked.Exchange(ref _equipSetCts, nextCts);
         try { prev?.Cancel(); } catch { }
-        try { prev?.Dispose(); } catch { }
 
         try
         {
@@ -641,6 +676,11 @@ public partial class CosmeticsWindow : Window
         catch (Exception ex)
         {
             _bot?.Log($"[Cosmetics] Equip set error: {ex.Message}");
+        }
+        finally
+        {
+            Interlocked.CompareExchange(ref _equipSetCts, null, nextCts);
+            nextCts.Dispose();
         }
     }
 
