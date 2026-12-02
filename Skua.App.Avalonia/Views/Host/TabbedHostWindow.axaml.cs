@@ -600,7 +600,7 @@ public partial class TabbedHostWindow : Window
         Dispatcher.UIThread.Post(DoReposition, DispatcherPriority.Background);
     }
 
-    private void AttachChildWindow(TabInfo info, IntPtr childHwnd)
+    private void AttachChildWindow(TabInfo info, IntPtr childHwnd, bool advanceSpawnQueue = true)
     {
         if (info.ChildHwnd != IntPtr.Zero) return;
         if (info.Process != null)
@@ -660,13 +660,14 @@ public partial class TabbedHostWindow : Window
 
         if (info.Process != null && !info.IsLoaded)
         {
-            int childPid = info.Process.Id;
+            Process proc = info.Process;
+            int childPid = proc.Id;
             string lFile = Path.Combine(ClientFileSources.TabsDIR, $"loaded_{childPid}.txt");
             Task.Run(async () =>
             {
-                for (int i = 0; i < 600; i++)
+                for (int i = 0; !info.IsLoaded && info.ChildHwnd != IntPtr.Zero && !proc.HasExited && !_isClosing; i++)
                 {
-                    await Task.Delay(50);
+                    await Task.Delay(i < 600 ? 50 : 250);
                     if (info.IsLoaded || info.ChildHwnd == IntPtr.Zero || _isClosing) break;
                     if (File.Exists(lFile))
                     {
@@ -683,7 +684,8 @@ public partial class TabbedHostWindow : Window
             });
         }
 
-        ProcessNextSpawn();
+        if (advanceSpawnQueue)
+            ProcessNextSpawn();
     }
 
     private void OnWindowClosing(object? sender, WindowClosingEventArgs e)

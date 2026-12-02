@@ -560,12 +560,14 @@ public partial class TabbedHostWindow
             int pid = p.Id;
             Task.Run(async () =>
             {
-                bool attached = false;
+                bool queueAdvanced = false;
                 string readyFile = Path.Combine(ClientFileSources.TabsDIR, $"ready_{pid}.txt");
-                for (int attempt = 0; attempt < 300 && !p.HasExited && info.ChildHwnd == IntPtr.Zero && !_isClosing; attempt++)
+                for (int attempt = 0; !p.HasExited && info.ChildHwnd == IntPtr.Zero && !_isClosing; attempt++)
                 {
-                    await Task.Delay(50);
-                    if (info.ChildHwnd != IntPtr.Zero) break;
+                    await Task.Delay(attempt < 100 ? 50 : 100);
+                    if (info.ChildHwnd != IntPtr.Zero)
+                        break;
+
                     IntPtr childHwnd = IntPtr.Zero;
                     if (File.Exists(readyFile))
                     {
@@ -580,25 +582,28 @@ public partial class TabbedHostWindow
 
                     if (childHwnd != IntPtr.Zero)
                     {
-                        attached = true;
+                        bool shouldAdvance = !queueAdvanced;
+                        queueAdvanced = true;
                         Dispatcher.UIThread.Post(() =>
                         {
                             if (!_isClosing && info.ChildHwnd == IntPtr.Zero)
-                            {
-                                AttachChildWindow(info, childHwnd);
-                            }
+                                AttachChildWindow(info, childHwnd, advanceSpawnQueue: shouldAdvance);
+                            else if (shouldAdvance)
+                                ProcessNextSpawn();
                         });
                         break;
                     }
+
+                    // Don't block remaining tabs behind a slow startup, but keep polling until this child is ready or exits.
+                    if (!queueAdvanced && attempt >= 100)
+                    {
+                        queueAdvanced = true;
+                        Dispatcher.UIThread.Post(ProcessNextSpawn);
+                    }
                 }
 
-                if (!attached && info.ChildHwnd == IntPtr.Zero)
-                {
-                    Dispatcher.UIThread.Post(() =>
-                    {
-                        ProcessNextSpawn();
-                    });
-                }
+                if (!queueAdvanced)
+                    Dispatcher.UIThread.Post(ProcessNextSpawn);
             });
         });
 
