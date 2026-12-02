@@ -44,7 +44,7 @@ public partial class ScriptHouseInv : IScriptHouseInv
     }
 
     [ObjectBinding("world.myAvatar.houseitems", Default = "new()")]
-    private List<InventoryItem> _items;
+    private List<InventoryItem> _items = new();
 
     [ObjectBinding("world.myAvatar.objData.iHouseSlots")]
     private int _slots;

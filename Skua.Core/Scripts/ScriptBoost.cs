@@ -39,11 +39,13 @@ public partial class ScriptBoost : ObservableObject, IScriptBoost, IAsyncDisposa
     private IScriptMap Map => _lazyMap.Value;
     private IFlashUtil Flash => _lazyFlash.Value;
 
+    private readonly object _lifecycleLock = new();
     private readonly PeriodicTimer _timerBoosts;
     private Task? _taskBoosts;
     private CancellationTokenSource? _ctsBoosts;
+    private bool _disposed;
 
-    public bool Enabled => _taskBoosts is not null;
+    public bool Enabled => _taskBoosts is { IsCompleted: false };
 
     /// <inheritdoc cref="IScriptBoost.UseClassBoost"/>
     [ObservableProperty]
@@ -155,36 +157,70 @@ public partial class ScriptBoost : ObservableObject, IScriptBoost, IAsyncDisposa
 
     public void Start()
     {
-        if (_taskBoosts is not null)
-            return;
+        lock (_lifecycleLock)
+        {
+            if (_disposed || _taskBoosts is { IsCompleted: false })
+                return;
 
-        _ctsBoosts = new();
-        _taskBoosts = HandleBoosts(_timerBoosts, _ctsBoosts.Token);
+            _ctsBoosts?.Dispose();
+            _ctsBoosts = new();
+            _taskBoosts = HandleBoosts(_timerBoosts, _ctsBoosts.Token);
+        }
         OnPropertyChanged(nameof(Enabled));
     }
 
     public void Stop()
     {
-        if (_taskBoosts is null)
+        CancellationTokenSource? cts;
+        Task? task;
+        lock (_lifecycleLock)
+        {
+            task = _taskBoosts;
+            cts = _ctsBoosts;
+        }
+        if (task is null)
             return;
 
-        _ctsBoosts?.Cancel();
-        Wait.ForTrue(() => _taskBoosts?.IsCompleted == true, null, 20);
-        _ctsBoosts?.Dispose();
-        _taskBoosts = null;
+        try { cts?.Cancel(); } catch (ObjectDisposedException) { }
+        Wait.ForTrue(() => task.IsCompleted, null, 20);
+        if (task.IsCompleted)
+        {
+            lock (_lifecycleLock)
+            {
+                if (ReferenceEquals(_taskBoosts, task))
+                {
+                    _taskBoosts = null;
+                    _ctsBoosts = null;
+                }
+            }
+            cts?.Dispose();
+        }
         OnPropertyChanged(nameof(Enabled));
     }
 
     public async ValueTask StopAsync()
     {
-        if (_taskBoosts is null)
+        CancellationTokenSource? cts;
+        Task? task;
+        lock (_lifecycleLock)
+        {
+            task = _taskBoosts;
+            cts = _ctsBoosts;
+        }
+        if (task is null)
             return;
 
-        _ctsBoosts?.Cancel();
-        await Wait.ForTrueAsync(() => _taskBoosts?.IsCompleted == true, 20);
-        _ctsBoosts?.Dispose();
-        _ctsBoosts = null;
-        _taskBoosts = null;
+        try { cts?.Cancel(); } catch (ObjectDisposedException) { }
+        try { await task.ConfigureAwait(false); } catch (OperationCanceledException) { }
+        lock (_lifecycleLock)
+        {
+            if (ReferenceEquals(_taskBoosts, task))
+            {
+                _taskBoosts = null;
+                _ctsBoosts = null;
+            }
+        }
+        cts?.Dispose();
         OnPropertyChanged(nameof(Enabled));
     }
 
@@ -192,12 +228,18 @@ public partial class ScriptBoost : ObservableObject, IScriptBoost, IAsyncDisposa
     {
         try
         {
-            await PollBoosts(token);
+            await PollBoosts(token).ConfigureAwait(false);
 
-            while (await timer.WaitForNextTickAsync(token))
-                await PollBoosts(token);
+            while (await timer.WaitForNextTickAsync(token).ConfigureAwait(false))
+                await PollBoosts(token).ConfigureAwait(false);
         }
-        catch { }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Trace.WriteLine($"ScriptBoost.HandleBoosts: {ex.Message}");
+        }
     }
 
     private async Task PollBoosts(CancellationToken token)
@@ -222,12 +264,14 @@ public partial class ScriptBoost : ObservableObject, IScriptBoost, IAsyncDisposa
 
     public async ValueTask DisposeAsync()
     {
-        if (_taskBoosts is not null)
+        lock (_lifecycleLock)
         {
-            _ctsBoosts?.Cancel();
-            await _taskBoosts;
-            _ctsBoosts?.Dispose();
+            if (_disposed)
+                return;
+            _disposed = true;
         }
+
+        await StopAsync().ConfigureAwait(false);
         _timerBoosts.Dispose();
         GC.SuppressFinalize(this);
     }

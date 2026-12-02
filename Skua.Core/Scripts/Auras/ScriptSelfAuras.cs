@@ -21,7 +21,10 @@ public partial class ScriptSelfAuras : IScriptSelfAuras
     {
         get
         {
-            string? auraData = Flash.Call("GetPlayerAura", Player.Username.ToLower());
+            string? username = Player.Username;
+            if (string.IsNullOrEmpty(username))
+                return new List<Aura>();
+            string? auraData = Flash.Call("GetPlayerAura", username.ToLower());
             if (string.IsNullOrWhiteSpace(auraData))
                 return new List<Aura>();
 
@@ -53,7 +56,7 @@ public partial class ScriptSelfAuras : IScriptSelfAuras
     }
 
     public AuraSnapshot? GetAuraSnapshot(string auraName) =>
-        Snapshots.FirstOrDefault(a => a.Name.Equals(auraName, StringComparison.OrdinalIgnoreCase));
+        Snapshots.FirstOrDefault(a => string.Equals(a.Name, auraName, StringComparison.OrdinalIgnoreCase));
 
     public int GetAuraStacks(string auraName) => GetAuraSnapshot(auraName)?.Stacks ?? 0;
 
@@ -61,7 +64,7 @@ public partial class ScriptSelfAuras : IScriptSelfAuras
 
     public Aura? GetAura(string auraName)
     {
-        return Auras.FirstOrDefault(a => a.Name.Equals(auraName, StringComparison.OrdinalIgnoreCase));
+        return Auras.FirstOrDefault(a => string.Equals(a.Name, auraName, StringComparison.OrdinalIgnoreCase));
     }
 
     public bool HasActiveAura(string auraName)
@@ -86,12 +89,7 @@ public partial class ScriptSelfAuras : IScriptSelfAuras
 
     public bool TryGetAura(string auraName, out Aura? aura)
     {
-        if (HasActiveAura(auraName))
-        {
-            aura = GetAura(auraName);
-            return true;
-        }
-        aura = null;
-        return false;
+        aura = GetAura(auraName);
+        return aura is not null;
     }
 }

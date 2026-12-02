@@ -15,5 +15,5 @@ public partial class ScriptTempInv : IScriptTempInv
     }
 
     [ObjectBinding("world.myAvatar.tempitems", Default = "new()")]
-    private List<ItemBase> _items;
+    private List<ItemBase> _items = new();
 }

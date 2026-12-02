@@ -14,7 +14,7 @@ public partial class ScriptDrop
     private readonly Task _autoLootTask;
     private readonly Dictionary<int, (string Name, int Attempts)> _pendingBank = new();
     private readonly Dictionary<int, DateTime> _lootRetry = new();
-    private bool _manualBankPending;
+    private volatile bool _manualBankPending;
     private readonly Dictionary<int, int> _pickupAttempts = new();
     private int _lootSession;
     private int _pendingSession;
@@ -25,16 +25,15 @@ public partial class ScriptDrop
     private readonly ConcurrentDictionary<int, DateTime> _fullStackIDs = new();
     private readonly ConcurrentDictionary<string, DateTime> _fullStackNames = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<int, (string Name, DateTime Time)> _pendingPickups = new();
-    private volatile int _lastPickupDropID;
-    private volatile string _lastPickupDropName = string.Empty;
-    private DateTime _lastPickupTime = DateTime.MinValue;
+
+    private sealed record PendingPickupInfo(int DropId, string DropName, DateTime TimeUtc);
+    private PendingPickupInfo? _lastPickup;
 
     private void RecordPendingPickup(ItemBase drop)
     {
-        _lastPickupDropID = drop.ID;
-        _lastPickupDropName = drop.Name;
-        _lastPickupTime = DateTime.UtcNow;
-        _pendingPickups[drop.ID] = (drop.Name, DateTime.UtcNow);
+        DateTime now = DateTime.UtcNow;
+        Volatile.Write(ref _lastPickup, new PendingPickupInfo(drop.ID, drop.Name, now));
+        _pendingPickups[drop.ID] = (drop.Name, now);
     }
 
     private void ClearRefusedAndFullStack()
@@ -210,7 +209,6 @@ public partial class ScriptDrop
                 // Use the same server operation as Pickup, bypassing only our automatic-queue guard.
                 RecordPendingPickup(drop);
                 Send.Packet($"%xt%zm%getDrop%{Map.RoomID}%{drop.ID}%");
-                _currentDropInfos.Remove(d => d.ID == drop.ID);
                 sent.Add((drop, previous?.Quantity ?? 0, previousBank?.Quantity ?? 0));
             }
             DateTime until = DateTime.UtcNow.AddSeconds(10);
@@ -375,9 +373,11 @@ public partial class ScriptDrop
             if (Player.InCombat)
                 return null;
             // Reading the bank is slow and can fail: not more than once a minute.
-            if (DateTime.UtcNow - _bankLoadTried < TimeSpan.FromMinutes(1))
+            long nowTicks = DateTime.UtcNow.Ticks;
+            long prevTicks = Interlocked.Read(ref _bankLoadTriedTicks);
+            if (prevTicks != 0 && (nowTicks - prevTicks) < TimeSpan.FromMinutes(1).Ticks)
                 return null;
-            _bankLoadTried = DateTime.UtcNow;
+            Interlocked.Exchange(ref _bankLoadTriedTicks, nowTicks);
             _bank.Value.Load(true);
 
             if (_bank.Value.Loaded)
@@ -399,25 +399,7 @@ public partial class ScriptDrop
         return null;
     }
 
-    private DateTime _bankLoadTried = DateTime.MinValue;
-
-    /// <summary>Rejects just these drops and leaves every other drop where it is (the game only offers "reject all except these names").</summary>
-    private bool RejectDrops(ItemBase[] items)
-    {
-        if (items.Length == 0)
-            return true;
-        string[] keep = CurrentDropInfos.Where(d => items.All(i => (i.ID != 0 && d.ID != 0 ? i.ID != d.ID : true) && !string.Equals(i.Name, d.Name, StringComparison.OrdinalIgnoreCase)))
-            .Select(d => d.Name).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
-        try
-        {
-            Flash.Call<bool>("rejectExcept", string.Join(',', keep).ToLowerInvariant());
-        }
-        catch { }
-        _currentDropInfos.Remove(d => items.Any(i => (i.ID != 0 && d.ID != 0 && i.ID == d.ID) || string.Equals(i.Name, d.Name, StringComparison.OrdinalIgnoreCase)));
-        OnPropertyChanged(nameof(CurrentDropInfos));
-        OnPropertyChanged(nameof(CurrentDrops));
-        return true;
-    }
+    private long _bankLoadTriedTicks;
 
     private bool IsConfirmedNotFull(int id, string? name)
     {
@@ -438,12 +420,11 @@ public partial class ScriptDrop
         int candidateId = 0;
         string candidateName = string.Empty;
 
-        int lastID = _lastPickupDropID;
-        string lastName = _lastPickupDropName;
-        if (lastID != 0 && (now - _lastPickupTime) < TimeSpan.FromSeconds(5) && !IsConfirmedNotFull(lastID, lastName))
+        PendingPickupInfo? last = Volatile.Read(ref _lastPickup);
+        if (last is not null && last.DropId != 0 && (now - last.TimeUtc) < TimeSpan.FromSeconds(5) && !IsConfirmedNotFull(last.DropId, last.DropName))
         {
-            candidateId = lastID;
-            candidateName = lastName;
+            candidateId = last.DropId;
+            candidateName = last.DropName;
         }
         else if (_pendingPickups.Count == 1)
         {
@@ -454,7 +435,7 @@ public partial class ScriptDrop
                 candidateName = sole.Value.Name;
             }
         }
-        else if ((now - _lastPickupTime) < TimeSpan.FromSeconds(5))
+        else if (last is not null && (now - last.TimeUtc) < TimeSpan.FromSeconds(5))
         {
             ItemBase[] current = CurrentDropInfos.ToArray();
             if (current.Length == 1 && !IsConfirmedNotFull(current[0].ID, current[0].Name))

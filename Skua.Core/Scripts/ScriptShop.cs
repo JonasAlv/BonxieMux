@@ -9,7 +9,7 @@ using Skua.Core.Models.Shops;
 
 namespace Skua.Core.Scripts;
 
-public partial class ScriptShop : IScriptShop
+public partial class ScriptShop : IScriptShop, IDisposable
 {
     public ScriptShop(
         Lazy<IFlashUtil> flash,
@@ -31,10 +31,19 @@ public partial class ScriptShop : IScriptShop
         StrongReferenceMessenger.Default.Register<ScriptShop, ShopLoadedMessage, int>(this, (int)MessageChannels.GameEvents, ShopLoaded);
     }
 
+    private readonly object _cacheLock = new();
+
     private void ShopLoaded(ScriptShop recipient, ShopLoadedMessage message)
     {
-        if (!recipient.LoadedCache.Contains(message.Info))
-            recipient.LoadedCache.Add(message.Info);
+        lock (recipient._cacheLock)
+        {
+            if (!recipient.LoadedCache.Contains(message.Info))
+            {
+                if (recipient.LoadedCache.Count >= 100)
+                    recipient.LoadedCache.RemoveAt(0);
+                recipient.LoadedCache.Add(message.Info);
+            }
+        }
     }
 
     private readonly Lazy<IFlashUtil> _lazyFlash;
@@ -128,14 +137,14 @@ public partial class ScriptShop : IScriptShop
 
     public void EnsureLoadAndBuyItem(int shopId, string itemName, int quantity = -1)
     {
-        Flash.CallGameFunction("world.sendLoadShopRequest", shopId);
         Wait.ForActionCooldown(GameActions.LoadShop);
+        Flash.CallGameFunction("world.sendLoadShopRequest", shopId);
         Wait.ForTrue(() => IsLoaded && ID == shopId, 20);
         if (!CanBuy(Items.FirstOrDefault(i => i.Name.Equals(itemName, StringComparison.OrdinalIgnoreCase)), quantity))
             return;
 
-        Flash.Call("buyItemByName", itemName, quantity);
         Wait.ForActionCooldown(GameActions.BuyItem);
+        Flash.Call("buyItemByName", itemName, quantity);
         Wait.ForItemBuy();
     }
 
@@ -154,29 +163,27 @@ public partial class ScriptShop : IScriptShop
 
     public void SellItem(string name, int quantity = -1)
     {
-        if (!Inventory.TryGetItem(name, out InventoryItem? item))
-            return;
-
-        if (ProtectFavorites && Inventory.IsFavorited(item!.ID))
-            return;
-
-        int sellQuantity = quantity == -1 ? item!.Quantity : Math.Min(quantity, item!.Quantity);
-        Wait.ForActionCooldown(GameActions.SellItem);
-        Send.Packet($"%xt%zm%sellItem%{Map.RoomID}%{item!.ID}%{sellQuantity}%{item!.CharItemID}%");
-        Wait.ForItemSell();
+        Inventory.TryGetItem(name, out InventoryItem? item);
+        SellItemCore(item, quantity);
     }
 
     public void SellItem(int id, int quantity = -1)
     {
-        if (!Inventory.TryGetItem(id, out InventoryItem? item))
+        Inventory.TryGetItem(id, out InventoryItem? item);
+        SellItemCore(item, quantity);
+    }
+
+    private void SellItemCore(InventoryItem? item, int quantity)
+    {
+        if (item is null || (quantity != -1 && quantity <= 0))
             return;
 
-        if (ProtectFavorites && Inventory.IsFavorited(item!.ID))
+        if (ProtectFavorites && Inventory.IsFavorited(item.ID))
             return;
 
-        int sellQuantity = quantity == -1 ? item!.Quantity : Math.Min(quantity, item!.Quantity);
+        int sellQuantity = quantity == -1 ? item.Quantity : Math.Min(quantity, item.Quantity);
         Wait.ForActionCooldown(GameActions.SellItem);
-        Send.Packet($"%xt%zm%sellItem%{Map.RoomID}%{item!.ID}%{sellQuantity}%{item.CharItemID}%");
+        Send.Packet($"%xt%zm%sellItem%{Map.RoomID}%{item.ID}%{sellQuantity}%{item.CharItemID}%");
         Wait.ForItemSell();
     }
 
@@ -189,4 +196,10 @@ public partial class ScriptShop : IScriptShop
     [MethodCallBinding("openArmorCustomize", GameFunction = true)]
     private void _loadArmourCustomizer()
     { }
+
+    public void Dispose()
+    {
+        StrongReferenceMessenger.Default.UnregisterAll(this);
+        GC.SuppressFinalize(this);
+    }
 }

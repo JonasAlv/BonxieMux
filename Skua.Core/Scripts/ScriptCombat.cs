@@ -6,7 +6,7 @@ using Skua.Core.Models.Monsters;
 
 namespace Skua.Core.Scripts;
 
-public partial class ScriptCombat : IScriptCombat
+public partial class ScriptCombat : IScriptCombat, IDisposable
 {
     public ScriptCombat(
         Lazy<IFlashUtil> flash,
@@ -40,9 +40,15 @@ public partial class ScriptCombat : IScriptCombat
     private IScriptPlayer Player => _lazyPlayer.Value;
     private IScriptMap Map => _lazyMap.Value;
 
+    private readonly object _counterLock = new();
+    private volatile bool _stopAttacking;
     public bool EnableCounterHandler { get; set; } = false;
 
-    public bool StopAttacking { get; set; }
+    public bool StopAttacking
+    {
+        get => _stopAttacking;
+        set => _stopAttacking = value;
+    }
 
     [MethodCallBinding("world.approachTarget", GameFunction = true)]
     private void _approachTarget()
@@ -75,10 +81,13 @@ public partial class ScriptCombat : IScriptCombat
 
     public bool Attack(string name)
     {
-        if (StopAttacking)
+        lock (_counterLock)
         {
-            CancelTarget();
-            return false;
+            if (_stopAttacking)
+            {
+                CancelTarget();
+                return false;
+            }
         }
 
         return Flash.Call<bool>("attackMonsterName", name);
@@ -86,10 +95,13 @@ public partial class ScriptCombat : IScriptCombat
 
     public bool Attack(int id)
     {
-        if (StopAttacking)
+        lock (_counterLock)
         {
-            CancelTarget();
-            return false;
+            if (_stopAttacking)
+            {
+                CancelTarget();
+                return false;
+            }
         }
 
         return Flash.Call<bool>("attackMonsterID", id);
@@ -124,20 +136,35 @@ public partial class ScriptCombat : IScriptCombat
 
     private void CounterAttack(ScriptCombat recipient, CounterAttackMessage message)
     {
-        if (EnableCounterHandler)
+        if (!recipient.EnableCounterHandler)
+            return;
+
+        if (message.Faded)
         {
-            if (message.Faded)
+            Monster? prevTarget;
+            lock (recipient._counterLock)
             {
-                recipient.StopAttacking = false;
-                if (recipient._target is not null)
-                    recipient.Attack(recipient._target.MapID);
+                recipient._stopAttacking = false;
+                prevTarget = recipient._target;
                 recipient._target = null;
-                return;
             }
-            recipient.StopAttacking = true;
-            recipient._target = recipient.Player.Target;
-            recipient.CancelAutoAttack();
-            recipient.CancelTarget();
+            if (prevTarget is { MapID: > 0 })
+                recipient.Attack(prevTarget.MapID);
+            return;
         }
+
+        lock (recipient._counterLock)
+        {
+            recipient._stopAttacking = true;
+            recipient._target = recipient.Player.Target;
+        }
+        recipient.CancelAutoAttack();
+        recipient.CancelTarget();
+    }
+
+    public void Dispose()
+    {
+        _messenger.UnregisterAll(this);
+        GC.SuppressFinalize(this);
     }
 }

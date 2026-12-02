@@ -7,6 +7,7 @@ public class ScriptAccounts : IScriptAccounts
 {
     private readonly Lazy<IScriptPlayer> _lazyPlayer;
     private readonly ISettingsService _settingsService;
+    private readonly object _accountsLock = new();
     private IScriptPlayer Player => _lazyPlayer.Value;
 
     public ScriptAccounts(Lazy<IScriptPlayer> player, ISettingsService settingsService)
@@ -23,10 +24,16 @@ public class ScriptAccounts : IScriptAccounts
 
     public List<string> GetTags(string username)
     {
-        Dictionary<string, AccountData>? accounts = GetAccountsDictionary();
-        return accounts == null
-            ? new List<string>()
-            : accounts.TryGetValue(username, out AccountData? accountData) ? accountData.Tags.ToList() : new List<string>();
+        if (string.IsNullOrEmpty(username))
+            return new List<string>();
+
+        lock (_accountsLock)
+        {
+            Dictionary<string, AccountData>? accounts = GetAccountsDictionary();
+            return accounts != null && accounts.TryGetValue(username, out AccountData? accountData)
+                ? (accountData.Tags ?? new List<string>()).ToList()
+                : new List<string>();
+        }
     }
 
     public bool HasTag(string tag)
@@ -37,6 +44,9 @@ public class ScriptAccounts : IScriptAccounts
 
     public bool HasTag(string username, string tag)
     {
+        if (string.IsNullOrWhiteSpace(username) || string.IsNullOrWhiteSpace(tag))
+            return false;
+
         List<string> tags = GetTags(username);
         return tags.Contains(tag, StringComparer.OrdinalIgnoreCase);
     }
@@ -49,19 +59,16 @@ public class ScriptAccounts : IScriptAccounts
 
     public bool AddTag(string username, string tag)
     {
-        Dictionary<string, AccountData>? accounts = GetAccountsDictionary();
-        if (accounts == null)
+        if (string.IsNullOrWhiteSpace(tag))
             return false;
 
-        if (!accounts.TryGetValue(username, out AccountData? accountData))
-            return false;
-
-        if (accountData.Tags.Contains(tag, StringComparer.OrdinalIgnoreCase))
-            return false;
-
-        accountData.Tags.Add(tag);
-        _settingsService.Set("ManagedAccounts", accounts);
-        return true;
+        return UpdateAccountTags(username, accountData =>
+        {
+            if (accountData.Tags.Contains(tag, StringComparer.OrdinalIgnoreCase))
+                return false;
+            accountData.Tags.Add(tag);
+            return true;
+        });
     }
 
     public bool RemoveTag(string tag)
@@ -72,20 +79,17 @@ public class ScriptAccounts : IScriptAccounts
 
     public bool RemoveTag(string username, string tag)
     {
-        Dictionary<string, AccountData>? accounts = GetAccountsDictionary();
-        if (accounts == null)
+        if (string.IsNullOrWhiteSpace(tag))
             return false;
 
-        if (!accounts.TryGetValue(username, out AccountData? accountData))
-            return false;
-
-        string? existingTag = accountData.Tags.FirstOrDefault(t => t.Equals(tag, StringComparison.OrdinalIgnoreCase));
-        if (existingTag == null)
-            return false;
-
-        accountData.Tags.Remove(existingTag);
-        _settingsService.Set("ManagedAccounts", accounts);
-        return true;
+        return UpdateAccountTags(username, accountData =>
+        {
+            string? existingTag = accountData.Tags.FirstOrDefault(t => string.Equals(t, tag, StringComparison.OrdinalIgnoreCase));
+            if (existingTag == null)
+                return false;
+            accountData.Tags.Remove(existingTag);
+            return true;
+        });
     }
 
     public void AddTags(params string[] tags)
@@ -99,27 +103,24 @@ public class ScriptAccounts : IScriptAccounts
 
     public bool AddTags(string username, params string[] tags)
     {
-        Dictionary<string, AccountData>? accounts = GetAccountsDictionary();
-        if (accounts == null)
+        if (tags is null || tags.Length == 0)
             return false;
 
-        if (!accounts.TryGetValue(username, out AccountData? accountData))
-            return false;
-
-        bool anyAdded = false;
-        foreach (string tag in tags)
+        return UpdateAccountTags(username, accountData =>
         {
-            if (!accountData.Tags.Contains(tag, StringComparer.OrdinalIgnoreCase))
+            bool anyAdded = false;
+            foreach (string tag in tags)
             {
-                accountData.Tags.Add(tag);
-                anyAdded = true;
+                if (string.IsNullOrWhiteSpace(tag))
+                    continue;
+                if (!accountData.Tags.Contains(tag, StringComparer.OrdinalIgnoreCase))
+                {
+                    accountData.Tags.Add(tag);
+                    anyAdded = true;
+                }
             }
-        }
-
-        if (anyAdded)
-            _settingsService.Set("ManagedAccounts", accounts);
-
-        return anyAdded;
+            return anyAdded;
+        });
     }
 
     public void RemoveTags(params string[] tags)
@@ -133,28 +134,25 @@ public class ScriptAccounts : IScriptAccounts
 
     public bool RemoveTags(string username, params string[] tags)
     {
-        Dictionary<string, AccountData>? accounts = GetAccountsDictionary();
-        if (accounts == null)
+        if (tags is null || tags.Length == 0)
             return false;
 
-        if (!accounts.TryGetValue(username, out AccountData? accountData))
-            return false;
-
-        bool anyRemoved = false;
-        foreach (string tag in tags)
+        return UpdateAccountTags(username, accountData =>
         {
-            string? existingTag = accountData.Tags.FirstOrDefault(t => t.Equals(tag, StringComparison.OrdinalIgnoreCase));
-            if (existingTag != null)
+            bool anyRemoved = false;
+            foreach (string tag in tags)
             {
-                accountData.Tags.Remove(existingTag);
-                anyRemoved = true;
+                if (string.IsNullOrWhiteSpace(tag))
+                    continue;
+                string? existingTag = accountData.Tags.FirstOrDefault(t => string.Equals(t, tag, StringComparison.OrdinalIgnoreCase));
+                if (existingTag != null)
+                {
+                    accountData.Tags.Remove(existingTag);
+                    anyRemoved = true;
+                }
             }
-        }
-
-        if (anyRemoved)
-            _settingsService.Set("ManagedAccounts", accounts);
-
-        return anyRemoved;
+            return anyRemoved;
+        });
     }
 
     public void SetTags(params string[] tags)
@@ -168,16 +166,14 @@ public class ScriptAccounts : IScriptAccounts
 
     public bool SetTags(string username, params string[] tags)
     {
-        Dictionary<string, AccountData>? accounts = GetAccountsDictionary();
-        if (accounts == null)
+        if (tags is null)
             return false;
 
-        if (!accounts.TryGetValue(username, out AccountData? accountData))
-            return false;
-
-        accountData.Tags = tags.ToList();
-        _settingsService.Set("ManagedAccounts", accounts);
-        return true;
+        return UpdateAccountTags(username, accountData =>
+        {
+            accountData.Tags = tags.Where(t => !string.IsNullOrWhiteSpace(t)).ToList();
+            return true;
+        });
     }
 
     public void ClearTags()
@@ -191,29 +187,47 @@ public class ScriptAccounts : IScriptAccounts
 
     public bool ClearTags(string username)
     {
-        Dictionary<string, AccountData>? accounts = GetAccountsDictionary();
-        if (accounts == null)
-            return false;
-
-        if (!accounts.TryGetValue(username, out AccountData? accountData))
-            return false;
-
-        accountData.Tags.Clear();
-        _settingsService.Set("ManagedAccounts", accounts);
-        return true;
+        return UpdateAccountTags(username, accountData =>
+        {
+            accountData.Tags.Clear();
+            return true;
+        });
     }
 
     public List<ManagedAccount> GetAllAccounts()
     {
-        Dictionary<string, AccountData>? accounts = GetAccountsDictionary();
-        return accounts == null
-            ? new List<ManagedAccount>()
-            : accounts.Select(kvp => new ManagedAccount(
-            kvp.Key,
-            kvp.Value.Password,
-            kvp.Value.DisplayName,
-            kvp.Value.Tags.ToList()
-        )).ToList();
+        lock (_accountsLock)
+        {
+            Dictionary<string, AccountData>? accounts = GetAccountsDictionary();
+            return accounts == null
+                ? new List<ManagedAccount>()
+                : accounts.Select(kvp => new ManagedAccount(
+                    kvp.Key,
+                    kvp.Value.Password,
+                    kvp.Value.DisplayName,
+                    (kvp.Value.Tags ?? new List<string>()).ToList()
+                )).ToList();
+        }
+    }
+
+    private bool UpdateAccountTags(string username, Func<AccountData, bool> mutator)
+    {
+        if (string.IsNullOrEmpty(username))
+            return false;
+
+        lock (_accountsLock)
+        {
+            Dictionary<string, AccountData>? accounts = GetAccountsDictionary();
+            if (accounts == null || !accounts.TryGetValue(username, out AccountData? accountData))
+                return false;
+
+            accountData.Tags ??= new List<string>();
+            if (!mutator(accountData))
+                return false;
+
+            _settingsService.Set("ManagedAccounts", accounts);
+            return true;
+        }
     }
 
     private Dictionary<string, AccountData>? GetAccountsDictionary()
@@ -225,7 +239,11 @@ public class ScriptAccounts : IScriptAccounts
         if (accounts.Comparer == StringComparer.OrdinalIgnoreCase)
             return accounts;
 
-        Dictionary<string, AccountData> caseInsensitiveDict = new(accounts, StringComparer.OrdinalIgnoreCase);
+        Dictionary<string, AccountData> caseInsensitiveDict = new(StringComparer.OrdinalIgnoreCase);
+        foreach (KeyValuePair<string, AccountData> kvp in accounts)
+        {
+            caseInsensitiveDict[kvp.Key] = kvp.Value;
+        }
         return caseInsensitiveDict;
     }
 }

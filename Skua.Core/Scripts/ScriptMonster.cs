@@ -28,17 +28,26 @@ public partial class ScriptMonster : IScriptMonster
     private List<Monster> _mapMonsters = new();
 
     [JsonCallBinding("availableMonsters", Default = "new()")]
-    public List<Monster> _currentAvailableMonsters = new();
+    private List<Monster> _currentAvailableMonsters = new();
 
-    public List<Monster> CurrentMonsters => MapMonsters?.FindAll(m => m.Cell == Player.Cell) ?? new();
+    public List<Monster> CurrentMonsters
+    {
+        get
+        {
+            string cell = Player.Cell;
+            return MapMonsters?.FindAll(m => m.Cell == cell) ?? new();
+        }
+    }
 
     public Dictionary<string, List<Monster>> GetCellMonsters()
     {
-        if (Map.Cells is null)
+        List<string>? cells = Map.Cells;
+        if (cells is null)
             return new();
+        List<Monster> all = MapMonsters ?? new();
         Dictionary<string, List<Monster>> monsters = new();
-        foreach (string cell in Map.Cells)
-            monsters[cell] = ((IScriptMonster)this).GetMonstersByCell(cell);
+        foreach (string cell in cells)
+            monsters[cell] = all.FindAll(m => m.Cell == cell);
         return monsters;
     }
 }

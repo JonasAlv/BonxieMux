@@ -44,7 +44,7 @@ public partial class ScriptInventory : IScriptInventory
     }
 
     [ObjectBinding("world.myAvatar.items", Default = "new()")]
-    private List<InventoryItem> _items;
+    private List<InventoryItem> _items = new();
 
     [ObjectBinding("world.myAvatar.objData.iBagSlots")]
     private int _slots;
@@ -73,7 +73,7 @@ public partial class ScriptInventory : IScriptInventory
         }
     }
 
-    public bool IsEquipped(string name) => EquippedItems.Exists(i => i.Name == name);
+    public bool IsEquipped(string name) => EquippedItems.Exists(i => string.Equals(i.Name, name, StringComparison.OrdinalIgnoreCase));
 
     public bool IsEquipped(int id) => EquippedItems.Exists(i => i.ID == id);
     public int MiscSlots => Flash.Call<int>("inventoryMiscSlots");
@@ -83,7 +83,7 @@ public partial class ScriptInventory : IScriptInventory
     public string GetPool(ItemBase item) => Flash.Call<string>("inventoryPool", JsonConvert.SerializeObject(item)) ?? "bag";
 
     public bool HasSpaceFor(ItemBase item, int quantity = 1) =>
-        !bool.TryParse(Flash.Call("inventoryHasSpaceFor", JsonConvert.SerializeObject(item), quantity, item is ShopItem), out bool hasSpace) || hasSpace;
+        bool.TryParse(Flash.Call("inventoryHasSpaceFor", JsonConvert.SerializeObject(item), quantity, item is ShopItem), out bool hasSpace) && hasSpace;
 
     public bool CanBank(InventoryItem item) => item.Category != ItemCategory.Class || !HasCategories;
 
@@ -119,9 +119,10 @@ public partial class ScriptInventory : IScriptInventory
     {
         if (!CanBank(item))
             return false;
+        int beforeQty = ((IScriptInventory)this).GetQuantity(item.ID);
         Send.Packet($"%xt%zm%bankFromInv%{Map.RoomID}%{item.ID}%{item.CharItemID}%");
         Wait.ForInventoryToBank(item.Name);
-        return !((IScriptInventory)this).Contains(item.Name);
+        return ((IScriptInventory)this).GetQuantity(item.ID) < beforeQty || !((IScriptInventory)this).Contains(item.ID);
     }
 
     public bool EnsureToBank(string name)

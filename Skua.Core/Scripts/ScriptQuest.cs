@@ -12,7 +12,7 @@ using Skua.Core.Utils;
 
 namespace Skua.Core.Scripts;
 
-public partial class ScriptQuest : ObservableRecipient, IScriptQuest
+public partial class ScriptQuest : ObservableRecipient, IScriptQuest, IDisposable
 {
     public ScriptQuest(
         Lazy<IFlashUtil> flash,
@@ -63,9 +63,11 @@ public partial class ScriptQuest : ObservableRecipient, IScriptQuest
     private IScriptMap Map => _lazyMap.Value;
     private IScriptDrop Drop => _lazyDrop.Value;
 
-    private Thread? _questThread;
+    private Task? _questTask;
     private CancellationTokenSource? _questsCTS;
     private CancellationTokenSource? _loadQuestsCTS;
+    private readonly object _pollLifecycleLock = new();
+    private readonly object _treeLock = new();
     private readonly object _cacheLockObj = new();
     private volatile bool _cacheLoaded = false;
 
@@ -75,19 +77,28 @@ public partial class ScriptQuest : ObservableRecipient, IScriptQuest
     private Dictionary<int, Quest> _quests = new();
 
     private List<Quest>? _cachedTree;
-    private int _lastTreeUpdate;
+    private long _lastTreeUpdate;
     public List<Quest> Tree
     {
         get
         {
-            int currentTick = Environment.TickCount;
-            if (_cachedTree == null || currentTick - _lastTreeUpdate > 100)
+            long currentTick = Environment.TickCount64;
+            lock (_treeLock)
             {
-                _cachedTree = Quests.Values.ToList();
-                _lastTreeUpdate = currentTick;
+                if (_cachedTree == null || currentTick - _lastTreeUpdate > 100)
+                {
+                    _cachedTree = Quests.Values.ToList();
+                    _lastTreeUpdate = currentTick;
+                }
+                return _cachedTree;
             }
-            return _cachedTree;
         }
+    }
+
+    private void InvalidateTreeCache()
+    {
+        lock (_treeLock)
+            _cachedTree = null;
     }
     public List<Quest> Active => Tree.FindAll(x => x.Active);
     public List<Quest> Completed => Tree.FindAll(x => x.Status == "c");
@@ -324,7 +335,7 @@ public partial class ScriptQuest : ObservableRecipient, IScriptQuest
                && Player.Level >= quest.Level
                && (quest.RequiredClassID <= 0 || Flash.CallGameFunction<int>("world.myAvatar.getCPByID", quest.RequiredClassID) >= quest.RequiredClassPoints)
                && (quest.RequiredFactionId <= 1 || Flash.CallGameFunction<int>("world.myAvatar.getRep", quest.RequiredFactionId) >= quest.RequiredFactionRep)
-               && quest.AcceptRequirements.All(r => Inventory.Contains(r.Name, r.Quantity));
+               && (quest.AcceptRequirements is null || quest.AcceptRequirements.All(r => Inventory.Contains(r.Name, r.Quantity)));
     }
 
     public void RegisterQuests(params int[] ids)
@@ -412,23 +423,37 @@ public partial class ScriptQuest : ObservableRecipient, IScriptQuest
                 catch { /* Quest failed to load, ignore */ }
             }
         }, token);
-        if (!_questThread?.IsAlive ?? true)
+        lock (_pollLifecycleLock)
         {
-            _questThread = new(async () =>
+            if (_questTask is null || _questTask.IsCompleted)
             {
-                _questsCTS = new();
-                try
-                {
-                    await _Poll(_questsCTS.Token);
-                }
-                catch { /* ignored */ }
                 _questsCTS?.Dispose();
-                _questsCTS = null;
-            })
-            {
-                Name = "Quest Thread"
-            };
-            _questThread.Start();
+                CancellationTokenSource cts = new();
+                _questsCTS = cts;
+                _questTask = Task.Run(async () =>
+                {
+                    try
+                    {
+                        await _Poll(cts.Token).ConfigureAwait(false);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                    }
+                    catch (Exception ex)
+                    {
+                        System.Diagnostics.Trace.WriteLine($"ScriptQuest._Poll: {ex.Message}");
+                    }
+                    finally
+                    {
+                        lock (_pollLifecycleLock)
+                        {
+                            if (ReferenceEquals(_questsCTS, cts))
+                                _questsCTS = null;
+                        }
+                        cts.Dispose();
+                    }
+                });
+            }
         }
     }
 
@@ -451,6 +476,11 @@ public partial class ScriptQuest : ObservableRecipient, IScriptQuest
 
     public void UnregisterAllQuests()
     {
+        UnregisterAllQuestsCore(waitForStop: true);
+    }
+
+    private void UnregisterAllQuestsCore(bool waitForStop)
+    {
         lock (_registeredLock)
         {
             _registered.Clear();
@@ -466,10 +496,22 @@ public partial class ScriptQuest : ObservableRecipient, IScriptQuest
         _loadQuestsCTS?.Dispose();
         _loadQuestsCTS = null;
 
-        if (_questThread?.IsAlive ?? false)
+        CancellationTokenSource? cts;
+        Task? task;
+        lock (_pollLifecycleLock)
         {
-            _questsCTS?.Cancel();
-            Wait.ForTrue(() => _questsCTS is null, 20);
+            cts = _questsCTS;
+            task = _questTask;
+        }
+
+        if (cts is not null)
+        {
+            try { cts.Cancel(); } catch (ObjectDisposedException) { }
+        }
+
+        if (waitForStop && task is { IsCompleted: false })
+        {
+            Wait.ForTrue(() => task.IsCompleted, 20);
         }
     }
 
@@ -569,7 +611,7 @@ public partial class ScriptQuest : ObservableRecipient, IScriptQuest
                     _questAcceptCooldowns[quest] = Environment.TickCount;
 
                 // Invalidate cache to force fresh read
-                _cachedTree = null;
+                InvalidateTreeCache();
 
                 // Wait for quest to be accepted
                 await Wait.ForTrueAsync(() => IsInProgress(quest), 20, token: token);
@@ -618,7 +660,7 @@ public partial class ScriptQuest : ObservableRecipient, IScriptQuest
                     _questAcceptCooldowns[quest] = Environment.TickCount;
 
                 // Invalidate cache to force fresh read
-                _cachedTree = null;
+                InvalidateTreeCache();
 
                 // Wait for quest to be accepted again
                 await Wait.ForTrueAsync(() => IsInProgress(quest), 20, token: token);
@@ -657,7 +699,8 @@ public partial class ScriptQuest : ObservableRecipient, IScriptQuest
         if (!_cacheLoaded)
             LoadCachedQuests();
 
-        return CachedDictionary.Values.Skip(start).Take(count).ToList();
+        lock (_cacheLockObj)
+            return CachedDictionary.Values.Skip(start).Take(count).ToList();
     }
 
     public List<QuestData> GetCachedQuests(params int[] ids)
@@ -666,21 +709,31 @@ public partial class ScriptQuest : ObservableRecipient, IScriptQuest
             LoadCachedQuests();
 
         List<QuestData> quests = new();
-        foreach (int id in ids)
+        lock (_cacheLockObj)
         {
-            if (CachedDictionary.TryGetValue(id, out QuestData? value))
-                quests.Add(value);
+            foreach (int id in ids)
+            {
+                if (CachedDictionary.TryGetValue(id, out QuestData? value))
+                    quests.Add(value);
+            }
         }
         return quests;
     }
 
     private void OnScriptStopped(ScriptQuest recipient, ScriptStoppedMessage message)
     {
-        recipient.UnregisterAllQuests();
+        recipient.UnregisterAllQuestsCore(waitForStop: false);
     }
 
     private void OnLogout(ScriptQuest recipient, LogoutMessage message)
     {
-        recipient.UnregisterAllQuests();
+        recipient.UnregisterAllQuestsCore(waitForStop: false);
+    }
+
+    public void Dispose()
+    {
+        StrongReferenceMessenger.Default.UnregisterAll(this);
+        UnregisterAllQuestsCore(waitForStop: false);
+        GC.SuppressFinalize(this);
     }
 }

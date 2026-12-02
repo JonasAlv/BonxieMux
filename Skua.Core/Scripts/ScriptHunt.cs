@@ -33,7 +33,7 @@ public class ScriptHunt : IScriptHunt
         _lazyMap = map;
         _lazyKill = kill;
         _logger = logger;
-        _lastHuntTick = Environment.TickCount;
+        _lastHuntTick = Environment.TickCount64;
     }
 
     private readonly Lazy<IScriptOption> _lazyOptions;
@@ -59,7 +59,19 @@ public class ScriptHunt : IScriptHunt
     private IScriptKill Kill => _lazyKill.Value;
     private IScriptManager Manager => _lazyManager.Value;
 
-    private int _lastHuntTick;
+    private long _lastHuntTick;
+    private readonly object _ctsLock = new();
+
+    private void WaitForHuntDelay()
+    {
+        long elapsed = Environment.TickCount64 - _lastHuntTick;
+        if (elapsed < Options.HuntDelay)
+        {
+            int delay = (int)Math.Clamp(Options.HuntDelay - elapsed, 0, Options.HuntDelay);
+            if (delay > 0)
+                Thread.Sleep(delay);
+        }
+    }
 
     public void Monster(string name)
     {
@@ -145,14 +157,19 @@ public class ScriptHunt : IScriptHunt
                 cells = new(cellsSet);
             }
 
+            if (cells.Count == 0)
+            {
+                Thread.Sleep(200);
+                continue;
+            }
+
             foreach (string cell in cells.TakeWhile(cell => !(token?.IsCancellationRequested ?? false)))
             {
                 if ((!cells.Contains(Player.Cell) || cell != Player.Cell) && (!token?.IsCancellationRequested ?? true))
                 {
-                    if (Environment.TickCount - _lastHuntTick < Options.HuntDelay)
-                        Thread.Sleep(Options.HuntDelay - Environment.TickCount + _lastHuntTick);
+                    WaitForHuntDelay();
                     Map.Jump(cell, "Left");
-                    _lastHuntTick = Environment.TickCount;
+                    _lastHuntTick = Environment.TickCount64;
                 }
                 foreach (string mon in names)
                 {
@@ -181,14 +198,19 @@ public class ScriptHunt : IScriptHunt
             if (cells.Count == 0)
                 cells = Monsters.GetLivingMonsterDataLeafCells(id);
 
+            if (cells.Count == 0)
+            {
+                Thread.Sleep(200);
+                continue;
+            }
+
             foreach (string cell in cells.TakeWhile(cell => !(token?.IsCancellationRequested ?? false)))
             {
                 if (!cells.Contains(Player.Cell) && (!token?.IsCancellationRequested ?? true))
                 {
-                    if (Environment.TickCount - _lastHuntTick < Options.HuntDelay)
-                        Thread.Sleep(Options.HuntDelay - Environment.TickCount + _lastHuntTick);
+                    WaitForHuntDelay();
                     Map.Jump(cell, "Left");
-                    _lastHuntTick = Environment.TickCount;
+                    _lastHuntTick = Environment.TickCount64;
                 }
                 if (token?.IsCancellationRequested ?? false)
                     break;
@@ -220,32 +242,30 @@ public class ScriptHunt : IScriptHunt
         {
             IOrderedEnumerable<Monster> ordered = Monsters.MapMonsters.OrderBy(x => 0);
             if (priority.HasFlag(HuntPriorities.HighHP))
-                ordered = ordered.OrderByDescending(x => x.HP);
+                ordered = ordered.ThenByDescending(x => x.HP);
             else if (priority.HasFlag(HuntPriorities.LowHP))
-                ordered = ordered.OrderBy(x => x.HP);
+                ordered = ordered.ThenBy(x => x.HP);
             if (priority.HasFlag(HuntPriorities.Close))
-                ordered = ordered.OrderBy(x => x.Cell == Player.Cell ? 0 : 1);
+                ordered = ordered.ThenBy(x => x.Cell == Player.Cell ? 0 : 1);
             List<Monster> targets = ordered.Where(m => names.Any(n => n == "*" || n.Trim().Equals(m.Name.Trim(), StringComparison.OrdinalIgnoreCase)) && m.Alive).ToList();
             foreach (Monster target in targets)
             {
                 if (token?.IsCancellationRequested ?? false)
                     break;
                 bool sameCell = Monsters.Exists(target.Name);
-                if (sameCell || CanJumpForHunt())
+                if (!sameCell)
                 {
-                    if (!sameCell && (!token?.IsCancellationRequested ?? true))
-                    {
-                        if (Player.Cell == target.Cell)
-                            continue;
-                        Map.Jump(target.Cell, "Left");
-                        _lastHuntTick = Environment.TickCount;
-                    }
-
-                    Kill.Monster(target.ID, token);
-                    return;
+                    if (!CanJumpForHunt())
+                        WaitForHuntDelay();
+                    if (token?.IsCancellationRequested ?? false)
+                        break;
+                    if (Player.Cell == target.Cell)
+                        continue;
+                    Map.Jump(target.Cell, "Left");
+                    _lastHuntTick = Environment.TickCount64;
                 }
 
-                Kill.Monster(target.MapID, token);
+                Kill.Monster(target.ID, token);
                 return;
             }
             Thread.Sleep(200);
@@ -263,29 +283,27 @@ public class ScriptHunt : IScriptHunt
         {
             IOrderedEnumerable<Monster> ordered = Monsters.MapMonsters.OrderBy(x => 0);
             if (priority.HasFlag(HuntPriorities.HighHP))
-                ordered = ordered.OrderByDescending(x => x.HP);
+                ordered = ordered.ThenByDescending(x => x.HP);
             else if (priority.HasFlag(HuntPriorities.LowHP))
-                ordered = ordered.OrderBy(x => x.HP);
+                ordered = ordered.ThenBy(x => x.HP);
             if (priority.HasFlag(HuntPriorities.Close))
-                ordered = ordered.OrderBy(x => x.Cell == Player.Cell ? 0 : 1);
+                ordered = ordered.ThenBy(x => x.Cell == Player.Cell ? 0 : 1);
             List<Monster> targets = ordered.Where(m => m.ID == id && m.Alive).ToList();
             foreach (Monster target in targets)
             {
                 if (token?.IsCancellationRequested ?? false)
                     break;
                 bool sameCell = Monsters.Exists(target.Name);
-                if (sameCell || CanJumpForHunt())
+                if (!sameCell)
                 {
-                    if (!sameCell && (!token?.IsCancellationRequested ?? true))
-                    {
-                        if (Player.Cell == target.Cell)
-                            continue;
-                        Map.Jump(target.Cell, "Left");
-                        _lastHuntTick = Environment.TickCount;
-                    }
-
-                    Kill.Monster(target.ID, token);
-                    return;
+                    if (!CanJumpForHunt())
+                        WaitForHuntDelay();
+                    if (token?.IsCancellationRequested ?? false)
+                        break;
+                    if (Player.Cell == target.Cell)
+                        continue;
+                    Map.Jump(target.Cell, "Left");
+                    _lastHuntTick = Environment.TickCount64;
                 }
 
                 Kill.Monster(target.ID, token);
@@ -303,57 +321,55 @@ public class ScriptHunt : IScriptHunt
         if ((!tempItem && Inventory.Contains(item, quantity)) || (tempItem && TempInv.Contains(item, quantity)))
             return;
 
-        _ctsHunt = new();
+        CancellationTokenSource cts = new();
+        lock (_ctsLock)
+            _ctsHunt = cts;
         _item = (item, quantity, tempItem);
         string[] names = name.Split('|');
-        HashSet<string> cellsSet = new();
-        foreach (string n in names)
-        {
-            foreach (string cell in Monsters.GetLivingMonsterDataLeafCells(n))
-                cellsSet.Add(cell);
-        }
-        List<string> cells = new(cellsSet);
 
         StrongReferenceMessenger.Default.Register<ScriptHunt, ItemDroppedMessage, int>(this, (int)MessageChannels.GameEvents, ItemDropped);
         try
         {
-            while (!Manager.ShouldExit && !_ctsHunt.IsCancellationRequested)
+            while (!Manager.ShouldExit && !cts.IsCancellationRequested)
             {
-                if (_ctsHunt.IsCancellationRequested)
-                    break;
-
-                for (int i = cells.Count - 1; i >= 0; i--)
+                HashSet<string> cellsSet = new();
+                foreach (string n in names)
                 {
-                    if (Player.Cell != cells[i] && !_ctsHunt.IsCancellationRequested)
+                    foreach (string cell in Monsters.GetLivingMonsterDataLeafCells(n))
+                        cellsSet.Add(cell);
+                }
+                List<string> cells = new(cellsSet);
+
+                if (cells.Count == 0)
+                {
+                    Thread.Sleep(200);
+                    continue;
+                }
+
+                for (int i = cells.Count - 1; i >= 0 && !cts.IsCancellationRequested && !Manager.ShouldExit; i--)
+                {
+                    if (Player.Cell != cells[i])
                     {
-                        if (Environment.TickCount - _lastHuntTick < Options.HuntDelay)
-                            Thread.Sleep(Options.HuntDelay - Environment.TickCount + _lastHuntTick);
+                        WaitForHuntDelay();
                         Map.Jump(cells[i], "Left");
-                        _lastHuntTick = Environment.TickCount;
+                        _lastHuntTick = Environment.TickCount64;
                     }
 
-                    if (_ctsHunt.IsCancellationRequested)
+                    if (cts.IsCancellationRequested)
                         break;
 
                     foreach (string mon in names)
                     {
-                        if (_ctsHunt.IsCancellationRequested)
+                        if (cts.IsCancellationRequested)
                             break;
 
-                        if (Monsters.Exists(mon) && !_ctsHunt.IsCancellationRequested)
+                        if (Monsters.Exists(mon))
                         {
                             if (!Combat.Attack(mon))
-                            {
-                                cells.RemoveAt(i);
                                 continue;
-                            }
                             Thread.Sleep(Options.ActionDelay);
-                            Kill.Monster(mon, _ctsHunt.Token);
+                            Kill.Monster(mon, cts.Token);
                             break;
-                        }
-                        else
-                        {
-                            cells.RemoveAt(i);
                         }
                     }
                 }
@@ -362,8 +378,23 @@ public class ScriptHunt : IScriptHunt
         finally
         {
             StrongReferenceMessenger.Default.Unregister<ItemDroppedMessage, int>(this, (int)MessageChannels.GameEvents);
-            _ctsHunt?.Dispose();
-            _ctsHunt = null;
+            lock (_ctsLock)
+            {
+                if (ReferenceEquals(_ctsHunt, cts))
+                    _ctsHunt = null;
+            }
+            cts.Dispose();
+        }
+    }
+
+    private void CancelHuntCts()
+    {
+        lock (_ctsLock)
+        {
+            if (_ctsHunt is { IsCancellationRequested: false } cts)
+            {
+                try { cts.Cancel(); } catch (ObjectDisposedException) { }
+            }
         }
     }
 
@@ -374,25 +405,25 @@ public class ScriptHunt : IScriptHunt
 
         if (message is { AddedToInv: true, Item.Temp: false } && message.QuantityNow >= recipient._item.quantity)
         {
-            recipient._ctsHunt?.Cancel();
+            recipient.CancelHuntCts();
             return;
         }
         recipient.Drops.Pickup(message.Item.Name);
         int quant = recipient._item.isTemp ? recipient.TempInv.GetQuantity(message.Item.Name) : recipient.Inventory.GetQuantity(message.Item.Name);
         if (quant >= recipient._item.quantity)
-            recipient._ctsHunt?.Cancel();
+            recipient.CancelHuntCts();
     }
 
     public void ForItems(string name, IEnumerable<string> items, IEnumerable<int> quantities, IEnumerable<bool> tempItems)
     {
-        if (items.Count() != quantities.Count() || items.Count() != tempItems.Count())
+        List<string> itemList = items.ToList();
+        List<int> quantList = quantities.ToList();
+        List<bool> tempList = tempItems.ToList();
+        if (itemList.Count != quantList.Count || itemList.Count != tempList.Count)
         {
             _logger.ScriptLog("Item count does not match quantity/temp item count.");
             return;
         }
-        List<string> itemList = items.ToList();
-        List<int> quantList = quantities.ToList();
-        List<bool> tempList = tempItems.ToList();
         for (int i = 0; i < itemList.Count; i++)
         {
             ForItem(name, itemList[i], quantList[i], tempList[i]);
@@ -406,7 +437,8 @@ public class ScriptHunt : IScriptHunt
 
     public void ForItems(string name, IEnumerable<string> items, IEnumerable<int> quantities, bool tempItems = false)
     {
-        ForItems(name, items, quantities, Enumerable.Range(0, items.Count()).Select(i => tempItems));
+        List<string> itemList = items.ToList();
+        ForItems(name, itemList, quantities, Enumerable.Repeat(tempItems, itemList.Count));
     }
 
     public void ForItems(IEnumerable<string> names, IEnumerable<string> items, IEnumerable<int> quantities, IEnumerable<bool> tempItems)
@@ -416,11 +448,12 @@ public class ScriptHunt : IScriptHunt
 
     public void ForItems(IEnumerable<string> names, IEnumerable<string> items, IEnumerable<int> quantities, bool tempItems = false)
     {
-        ForItems(names, items, quantities, Enumerable.Range(0, items.Count()).Select(i => tempItems));
+        List<string> itemList = items.ToList();
+        ForItems(names, itemList, quantities, Enumerable.Repeat(tempItems, itemList.Count));
     }
 
     private bool CanJumpForHunt()
     {
-        return Environment.TickCount - _lastHuntTick >= Options.HuntDelay;
+        return Environment.TickCount64 - _lastHuntTick >= Options.HuntDelay;
     }
 }

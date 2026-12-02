@@ -7,7 +7,7 @@ using Skua.Core.Models.Items;
 
 namespace Skua.Core.Scripts;
 
-public partial class ScriptBank : IScriptBank
+public partial class ScriptBank : IScriptBank, IDisposable
 {
     public ScriptBank(
         Lazy<IFlashUtil> flash,
@@ -99,9 +99,10 @@ public partial class ScriptBank : IScriptBank
     {
         if (!Inventory.CanBank(invItem) || !HasSpaceForSwap(invItem, bankItem))
             return false;
+        int beforeInvQty = Inventory.GetQuantity(bankItem.ID);
         Send.Packet($"%xt%zm%bankSwapInv%{Map.RoomID}%{invItem.ID}%{invItem.CharItemID}%{bankItem.ID}%{bankItem.CharItemID}%");
         Wait.ForInventoryToBank(invItem.ID);
-        return Inventory.Contains(bankItem.ID);
+        return Inventory.GetQuantity(bankItem.ID) > beforeInvQty || Inventory.Contains(bankItem.ID);
     }
 
     public bool EnsureSwap(string invItem, string bankItem, bool loadBank = true)
@@ -135,15 +136,16 @@ public partial class ScriptBank : IScriptBank
     }
 
     private bool HasSpaceForSwap(InventoryItem invItem, InventoryItem bankItem) =>
-        !bool.TryParse(Flash.Call("inventoryHasSpaceFor", JsonConvert.SerializeObject(bankItem), 1, false, JsonConvert.SerializeObject(invItem)), out bool hasSpace) || hasSpace;
+        bool.TryParse(Flash.Call("inventoryHasSpaceFor", JsonConvert.SerializeObject(bankItem), 1, false, JsonConvert.SerializeObject(invItem)), out bool hasSpace) && hasSpace;
 
     public bool ToInventory(InventoryItem item)
     {
         if (!Inventory.HasSpaceFor(item))
             return false;
+        int beforeQty = Inventory.GetQuantity(item.ID);
         Send.Packet($"%xt%zm%bankToInv%{Map.RoomID}%{item.ID}%{item.CharItemID}%");
         Wait.ForBankToInventory(item!.Name);
-        return Inventory.Contains(item.ID);
+        return Inventory.GetQuantity(item.ID) > beforeQty;
     }
 
     public bool EnsureToInventory(string name, bool loadBank = true)
@@ -174,5 +176,11 @@ public partial class ScriptBank : IScriptBank
             Thread.Sleep(Options.ActionDelay);
 
         return Inventory.Contains(id);
+    }
+
+    public void Dispose()
+    {
+        StrongReferenceMessenger.Default.UnregisterAll(this);
+        GC.SuppressFinalize(this);
     }
 }

@@ -47,9 +47,10 @@ public partial class ScriptMap : IScriptMap
     private IScriptManager Manager => _lazyManager.Value;
     private IScriptSend Send => _lazySend.Value;
 
+    private readonly object _cacheLock = new();
     public string LastMap { get; set; } = string.Empty;
     public string FilePath { get; set; } = string.Empty;
-    public string FileName => string.IsNullOrEmpty(FilePath) ? string.Empty : FilePath.Split(new char[] { '/', '\\' }, StringSplitOptions.RemoveEmptyEntries).Last();
+    public string FileName => string.IsNullOrEmpty(FilePath) ? string.Empty : FilePath.Split(new char[] { '/', '\\' }, StringSplitOptions.RemoveEmptyEntries).LastOrDefault() ?? string.Empty;
     public string FlaName => string.IsNullOrEmpty(FileName) ? string.Empty : Path.GetFileNameWithoutExtension(FileName).Replace("-", "_") + "_fla";
 
     public string FullName
@@ -144,16 +145,23 @@ public partial class ScriptMap : IScriptMap
         if (!Player.Playing || !Player.Loaded || (!ignoreCheck && Name == map))
             return;
         int i = 0;
-        while (Name != mapName && !Manager.ShouldExit && ++i < Options.JoinMapTries)
+        bool hasExplicitRoom = map.Contains('-');
+        while ((hasExplicitRoom || Name != mapName) && !Manager.ShouldExit && i++ < Options.JoinMapTries)
         {
-            if ((Options.PrivateRooms && !map.Contains('-')) || map.Contains("-1e9"))
+            if ((Options.PrivateRooms && !hasExplicitRoom) || map.Contains("-1e9"))
                 map = $"{mapName}{(Options.PrivateNumber != -1 ? Options.PrivateNumber : "-100000")}";
             Wait.ForActionCooldown(GameActions.Transfer);
             JoinPacket(map, cell, pad);
             if (!Wait.ForMapLoad(map, 20) && !Manager.ShouldExit)
+            {
                 Jump(Player.Cell, Player.Pad, autoCorrect);
+            }
             else
+            {
                 Jump(cell, pad, autoCorrect);
+                if (hasExplicitRoom)
+                    break;
+            }
             Thread.Sleep(Options.ActionDelay);
         }
     }
@@ -165,6 +173,8 @@ public partial class ScriptMap : IScriptMap
 
     public PlayerInfo? GetPlayer(string username)
     {
+        if (string.IsNullOrWhiteSpace(username))
+            return null;
         string lowerUsername = username.ToLower();
 
         if (_playersDictionary.TryGetValue(lowerUsername, out PlayerInfo? cachedPlayer))
@@ -231,8 +241,14 @@ public partial class ScriptMap : IScriptMap
         }
 
         // Return cached data if available and not forcing refresh
-        if (!forceRefresh && _savedMapItems.ContainsKey(FileName))
-            return _savedMapItems[FileName];
+        if (!forceRefresh)
+        {
+            lock (_cacheLock)
+            {
+                if (_savedMapItems.TryGetValue(FileName, out List<MapItem>? cached))
+                    return cached;
+            }
+        }
 
         List<string> files = new(Directory.GetFiles(_cachePath));
         Stopwatch sw = Stopwatch.StartNew();
@@ -243,11 +259,11 @@ public partial class ScriptMap : IScriptMap
             : !DownloadMapSWF(FileName) ? null : !DecompileSWF(FileName) ? null : ParseMapSWFData();
         void SaveMapItemInfo(List<MapItem> info)
         {
-            if (_savedMapItems.ContainsKey(FileName))
+            lock (_cacheLock)
+            {
                 _savedMapItems[FileName] = info;
-            else
-                _savedMapItems.Add(FileName, info);
-            File.WriteAllText(_savedCacheFilePath, JsonConvert.SerializeObject(_savedMapItems, Formatting.Indented));
+                File.WriteAllText(_savedCacheFilePath, JsonConvert.SerializeObject(_savedMapItems, Formatting.Indented));
+            }
         }
 
         List<MapItem>? ParseMapSWFData()
@@ -279,23 +295,33 @@ public partial class ScriptMap : IScriptMap
                     switch (mapItemLine.Contains("getmapitem"))
                     {
                         case true:
-                            questID = MainTimelineText.Skip(index - 5 < 0 ? 0 : index - 5).Take(10).FirstOrDefault(l => l.Contains("isquestinprogress"))!;
-
-                            questID = questID.ToLower().Split("isquestinprogress")[1].Split(')')[0].RemoveLetters() ?? "";
+                            string? matchLine = MainTimelineText.Skip(Math.Max(0, index - 5)).Take(10).FirstOrDefault(l => l.Contains("isquestinprogress"));
+                            if (!string.IsNullOrEmpty(matchLine))
+                            {
+                                string[] parts = matchLine.ToLower().Split("isquestinprogress");
+                                if (parts.Length > 1)
+                                    questID = parts[1].Split(')')[0].RemoveLetters() ?? "";
+                            }
 
                             mapItem = mapItemLine.RemoveLetters();
                             break;
 
                         case false:
-                            questID = MainTimelineText.Skip(index - 5 < 0 ? 0 : index - 5).Take(10).FirstOrDefault(l => l.Contains("questnum") || (l.Contains("intquest") && !l.Contains("intquestval")))!;
+                            string? varLine = MainTimelineText.Skip(Math.Max(0, index - 5)).Take(10).FirstOrDefault(l => l.Contains("questnum") || (l.Contains("intquest") && !l.Contains("intquestval")));
+                            if (!string.IsNullOrEmpty(varLine))
+                            {
+                                string[] qParts = varLine.Split('=', 2);
+                                if (qParts.Length > 1)
+                                    questID = qParts[1].RemoveLetters() ?? "";
+                            }
 
-                            questID = questID.Split('=')[1].RemoveLetters() ?? "";
-
-                            mapItem = mapItemLine.Split('=')[1].RemoveLetters();
+                            string[] mParts = mapItemLine.Split('=', 2);
+                            if (mParts.Length > 1)
+                                mapItem = mParts[1].RemoveLetters();
                             break;
                     }
-                    if (!string.IsNullOrEmpty(questID))
-                        AddMapItem(int.Parse(mapItem), int.Parse(questID), FilePath, LastMap);
+                    if (int.TryParse(mapItem, out int mapItemId) && int.TryParse(questID, out int questIdVal))
+                        AddMapItem(mapItemId, questIdVal, FilePath, LastMap);
                 }
 
                 List<string> linesToParse = new();
@@ -329,10 +355,15 @@ public partial class ScriptMap : IScriptMap
                     {
                         if (string.IsNullOrEmpty(mapItem) || string.IsNullOrEmpty(questId))
                             continue;
-                        AddMapItem(int.Parse(mapItem.RemoveLetters()), int.Parse(questId.Split("isquestinprogress")[1].Split(')')[0].RemoveLetters()), FilePath, LastMap);
+                        string[] qParts = questId.Split("isquestinprogress");
+                        if (qParts.Length > 1
+                            && int.TryParse(mapItem.RemoveLetters(), out int mapItemId)
+                            && int.TryParse(qParts[1].Split(')')[0].RemoveLetters(), out int questIdVal))
+                        {
+                            AddMapItem(mapItemId, questIdVal, FilePath, LastMap);
+                        }
                     }
                 }
-                Directory.Delete(Path.Combine(_cachePath, "tmp"), true);
 
                 void AddMapItem(int mapItem, int questid, string mapFilePath, string mapName)
                 {
@@ -359,6 +390,14 @@ public partial class ScriptMap : IScriptMap
                         break;
                 }
             }
+            finally
+            {
+                string tmpDir = Path.Combine(_cachePath, "tmp");
+                if (Directory.Exists(tmpDir))
+                {
+                    try { Directory.Delete(tmpDir, true); } catch { }
+                }
+            }
             if (items.Count > 0)
             {
                 items = items.OrderBy(i => i.ID).ToList();
@@ -371,11 +410,19 @@ public partial class ScriptMap : IScriptMap
         bool DownloadMapSWF(string fileName)
         {
             sw.Restart();
-            Task.Run(async () =>
+            try
             {
-                byte[] fileBytes = await HttpClients.GetAQContent.GetByteArrayAsync($"https://game.aq.com/game/gamefiles/maps/{FilePath}");
-                await File.WriteAllBytesAsync(Path.Combine(_cachePath, fileName), fileBytes);
-            }).Wait();
+                Task.Run(async () =>
+                {
+                    byte[] fileBytes = await HttpClients.GetAQContent.GetByteArrayAsync($"https://game.aq.com/game/gamefiles/maps/{FilePath}").ConfigureAwait(false);
+                    await File.WriteAllBytesAsync(Path.Combine(_cachePath, fileName), fileBytes).ConfigureAwait(false);
+                }).GetAwaiter().GetResult();
+            }
+            catch (Exception ex)
+            {
+                Trace.WriteLine($"DownloadMapSWF failed for \"{fileName}\": {ex.Message}");
+                return false;
+            }
             Trace.WriteLine($"Download of \"{fileName}\" took {sw.Elapsed:s\\.ff}s");
             return File.Exists(Path.Combine(_cachePath, fileName));
         }
@@ -418,19 +465,19 @@ public partial class ScriptMap : IScriptMap
 
     public void ClearMapItemsCache(string? specificMap = null)
     {
-        if (specificMap is not null)
+        lock (_cacheLock)
         {
-            if (_savedMapItems.ContainsKey(specificMap))
+            if (specificMap is not null)
             {
-                _savedMapItems.Remove(specificMap);
-                File.WriteAllText(_savedCacheFilePath, JsonConvert.SerializeObject(_savedMapItems, Formatting.Indented));
+                if (_savedMapItems.Remove(specificMap))
+                    File.WriteAllText(_savedCacheFilePath, JsonConvert.SerializeObject(_savedMapItems, Formatting.Indented));
             }
-        }
-        else
-        {
-            _savedMapItems.Clear();
-            if (File.Exists(_savedCacheFilePath))
-                File.Delete(_savedCacheFilePath);
+            else
+            {
+                _savedMapItems.Clear();
+                if (File.Exists(_savedCacheFilePath))
+                    File.Delete(_savedCacheFilePath);
+            }
         }
     }
 }

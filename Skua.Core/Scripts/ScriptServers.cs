@@ -45,10 +45,11 @@ public partial class ScriptServers : ObservableRecipient, IScriptServers
     private IScriptManager Manager => _lazyManager.Value;
     private ILogService Logger => _lazyLogger.Value;
 
+    private readonly object _loginInfoLock = new();
     private bool _loginInfoSetted = false;
     private volatile bool _accountLockoutDetected;
-    private string _username;
-    private string _password;
+    private string _username = string.Empty;
+    private string _password = string.Empty;
 
     public string LastIP { get; set; } = string.Empty;
 
@@ -79,8 +80,11 @@ public partial class ScriptServers : ObservableRecipient, IScriptServers
 
     public bool RememberLoginInfo()
     {
-        if (_loginInfoSetted)
-            return true;
+        lock (_loginInfoLock)
+        {
+            if (_loginInfoSetted)
+                return true;
+        }
         string? username = Player.Username;
         string? password = Player.Password;
         if (string.IsNullOrWhiteSpace(username) || string.IsNullOrWhiteSpace(password)
@@ -91,7 +95,18 @@ public partial class ScriptServers : ObservableRecipient, IScriptServers
     }
     public string LastName { get; set; } = string.Empty;
     public bool IsIntentionalLogout { get; set; }
-    public string? CachedUsername => _loginInfoSetted && !string.IsNullOrWhiteSpace(_username) ? _username : (!string.IsNullOrWhiteSpace(Player.Username) && Player.Username != "loginInfo.strUsername" ? Player.Username : null);
+    public string? CachedUsername
+    {
+        get
+        {
+            lock (_loginInfoLock)
+            {
+                if (_loginInfoSetted && !string.IsNullOrWhiteSpace(_username))
+                    return _username;
+            }
+            return !string.IsNullOrWhiteSpace(Player.Username) && Player.Username != "loginInfo.strUsername" ? Player.Username : null;
+        }
+    }
 
     // Flash Objects Binding
 
@@ -113,24 +128,27 @@ public partial class ScriptServers : ObservableRecipient, IScriptServers
     }
 
     public bool UserLoggedOut { get; set; }
-    private bool _internalLogout;
 
-    public void LogoutForRelogin()
+    public void LogoutForRelogin() => LogoutCore(isInternal: true);
+
+    private long _logoutStartedAt = long.MinValue;
+
+    public bool IsLogoutInProgress
     {
-        _internalLogout = true;
-        try { Logout(); }
-        finally { _internalLogout = false; }
+        get
+        {
+            long started = Volatile.Read(ref _logoutStartedAt);
+            return started != long.MinValue && Environment.TickCount64 - started < 5000;
+        }
     }
 
-    private long _logoutStartedAt;
+    public void Logout() => LogoutCore(isInternal: false);
 
-    public bool IsLogoutInProgress => Volatile.Read(ref _logoutStartedAt) is long started && Environment.TickCount64 - started < 5000;
-
-    public void Logout()
+    private void LogoutCore(bool isInternal)
     {
         IsIntentionalLogout = true;
         Volatile.Write(ref _logoutStartedAt, Environment.TickCount64);
-        if (!_internalLogout)
+        if (!isInternal)
             UserLoggedOut = true;
         try
         {
@@ -140,7 +158,7 @@ public partial class ScriptServers : ObservableRecipient, IScriptServers
         {
             IsIntentionalLogout = true;
             Volatile.Write(ref _logoutStartedAt, Environment.TickCount64);
-            if (!_internalLogout)
+            if (!isInternal)
                 UserLoggedOut = true;
         }
         CommunityToolkit.Mvvm.Messaging.StrongReferenceMessenger.Default.Send<Skua.Core.Messaging.LogoutRequestedMessage, int>(new(), (int)Skua.Core.Messaging.MessageChannels.GameEvents);
@@ -181,8 +199,9 @@ public partial class ScriptServers : ObservableRecipient, IScriptServers
         catch { }
     }
 
-    [MethodCallBinding("connectTo", RunMethodPost = true, GameFunction = true)]
-    private bool _connectIP(string ip)
+    private readonly SemaphoreSlim _serversGate = new(1, 1);
+
+    private bool WaitForConnect()
     {
         IsIntentionalLogout = false;
         Wait.ForTrue(() => !Manager.ShouldExit && Player.Playing && Flash.IsWorldLoaded, Options.LoginTimeout / 100);
@@ -190,20 +209,13 @@ public partial class ScriptServers : ObservableRecipient, IScriptServers
     }
 
     [MethodCallBinding("connectTo", RunMethodPost = true, GameFunction = true)]
-    private bool _connectIP(string ip, int port)
-    {
-        IsIntentionalLogout = false;
-        Wait.ForTrue(() => !Manager.ShouldExit && Player.Playing && Flash.IsWorldLoaded, Options.LoginTimeout / 100);
-        return Player.Playing;
-    }
+    private bool _connectIP(string ip) => WaitForConnect();
+
+    [MethodCallBinding("connectTo", RunMethodPost = true, GameFunction = true)]
+    private bool _connectIP(string ip, int port) => WaitForConnect();
 
     [MethodCallBinding("connectToServer", RunMethodPost = true)]
-    private bool _connectToServer(string server)
-    {
-        IsIntentionalLogout = false;
-        Wait.ForTrue(() => !Manager.ShouldExit && Player.Playing && Flash.IsWorldLoaded, Options.LoginTimeout / 100);
-        return Player.Playing;
-    }
+    private bool _connectToServer(string server) => WaitForConnect();
 
     [ObjectBinding("sfc.isConnected", RequireNotNull = "sfc", Default = "false")]
     private bool _isConnected;
@@ -216,13 +228,19 @@ public partial class ScriptServers : ObservableRecipient, IScriptServers
 
     public async ValueTask<List<Server>> GetServers(bool forceUpdate = false)
     {
-        if (CachedServers.Count > 0 && !forceUpdate)
-            return CachedServers;
+        List<Server> existing = CachedServers;
+        if (existing.Count > 0 && !forceUpdate)
+            return existing;
 
+        await _serversGate.WaitAsync().ConfigureAwait(false);
         try
         {
-            string response = await ValidatedHttpExtensions.GetStringAsync(HttpClients.GetAQContent
-, $"https://content.aq.com/game/api/data/servers")
+            existing = CachedServers;
+            if (existing.Count > 0 && !forceUpdate)
+                return existing;
+
+            string response = await ValidatedHttpExtensions.GetStringAsync(HttpClients.GetAQContent,
+                "https://content.aq.com/game/api/data/servers")
                 .ConfigureAwait(false);
 
             List<Server>? servers = JsonConvert.DeserializeObject<List<Server>>(response);
@@ -230,19 +248,42 @@ public partial class ScriptServers : ObservableRecipient, IScriptServers
                 return new();
 
             CachedServers = servers;
-            return CachedServers;
+            return servers;
         }
         catch
         {
             return new();
         }
+        finally
+        {
+            _serversGate.Release();
+        }
     }
 
     public void SetLoginInfo(string username, string password)
     {
-        _username = username;
-        _password = password;
-        _loginInfoSetted = true;
+        lock (_loginInfoLock)
+        {
+            _username = username;
+            _password = password;
+            _loginInfoSetted = true;
+        }
+    }
+
+    private bool TryGetCredentials(out string username, out string password)
+    {
+        lock (_loginInfoLock)
+        {
+            if (_loginInfoSetted)
+            {
+                username = _username;
+                password = _password;
+                return true;
+            }
+        }
+        username = string.Empty;
+        password = string.Empty;
+        return false;
     }
 
     public bool Reconnect(string serverName, int loginDelay = 2000)
@@ -343,7 +384,7 @@ public partial class ScriptServers : ObservableRecipient, IScriptServers
         if (source is null)
             return;
 
-        foreach (Server server in source)
+        foreach (Server server in source.ToArray())
         {
             if (server is null || IsServerBlacklistedForRelogin(server, isNonMemberAccount))
                 continue;
@@ -485,44 +526,54 @@ public partial class ScriptServers : ObservableRecipient, IScriptServers
         }
         bool autoRelogSwitch = Options.AutoRelogin;
         Options.AutoRelogin = false;
-        ReloginLog($"Relogging using IP {ip}.");
-        StrongReferenceMessenger.Default.Send<LogoutRequestedMessage, int>(new(), (int)MessageChannels.GameEvents);
-
-        Thread.Sleep(2000);
-        StrongReferenceMessenger.Default.Send<LogoutMessage, int>((int)MessageChannels.GameEvents);
-        DisconnectForRelogin();
-
-        Stats.Relogins++;
-        if (_loginInfoSetted)
-            Login(_username, _password);
-        else
-            Login(Player.Username, Player.Password);
-
-        ReloginLog($"Waiting for server list screen before connecting to IP {ip}...");
-        if (!WaitForServerListReady(CancellationToken.None).GetAwaiter().GetResult())
+        try
         {
-            ReloginLog($"Authentication timed out or froze while connecting to IP {ip}.");
-            Options.AutoRelogin = autoRelogSwitch;
-            return false;
+            ReloginLog($"Relogging using IP {ip}.");
+            StrongReferenceMessenger.Default.Send<LogoutRequestedMessage, int>(new(), (int)MessageChannels.GameEvents);
+
+            Thread.Sleep(2000);
+            StrongReferenceMessenger.Default.Send<LogoutMessage, int>((int)MessageChannels.GameEvents);
+            DisconnectForRelogin();
+
+            Stats.Relogins++;
+            if (TryGetCredentials(out string user, out string pass))
+                Login(user, pass);
+            else
+                Login(Player.Username, Player.Password);
+
+            ReloginLog($"Waiting for server list screen before connecting to IP {ip}...");
+            if (!Task.Run(() => WaitForServerListReady(CancellationToken.None)).GetAwaiter().GetResult())
+            {
+                ReloginLog($"Authentication timed out or froze while connecting to IP {ip}.");
+                return false;
+            }
+
+            Thread.Sleep(100);
+            try { Flash.Call("loadPolicyFile", ip, 5588); } catch { }
+            try { Flash.Call("killLoginModals"); } catch { }
+            ConnectIP(ip);
+
+            Wait.ForTrue(() => !Manager.ShouldExit && Player.Playing && Flash.IsWorldLoaded, Options.LoginTimeout / 100);
+            bool connected = Player.Playing;
+            ReloginLog(connected ? "Relogin by IP successful." : "Relogin by IP failed.");
+            return connected;
         }
-
-        Thread.Sleep(100);
-        try { Flash.Call("loadPolicyFile", ip, 5588); } catch { }
-        try { Flash.Call("killLoginModals"); } catch { }
-        ConnectIP(ip);
-
-        Wait.ForTrue(() => Player.Playing && Flash.IsWorldLoaded, Options.LoginTimeout / 100);
-        Options.AutoRelogin = autoRelogSwitch;
-        bool connected = Player.Playing;
-        ReloginLog(connected ? "Relogin by IP successful." : "Relogin by IP failed.");
-        return connected;
+        finally
+        {
+            Options.AutoRelogin = autoRelogSwitch;
+        }
     }
 
     public bool Relogin(string serverName)
     {
+        if (string.IsNullOrWhiteSpace(serverName))
+        {
+            ReloginLog("Cannot relogin: empty server name.");
+            return false;
+        }
         RefreshServersSync();
-        Server? requestedServer = CachedServers.Find(x => (x.Name ?? string.Empty).Contains(serverName, StringComparison.OrdinalIgnoreCase))
-            ?? ServerList.Find(x => (x.Name ?? string.Empty).Contains(serverName, StringComparison.OrdinalIgnoreCase));
+        Server? requestedServer = CachedServers.ToArray().FirstOrDefault(x => (x.Name ?? string.Empty).Contains(serverName, StringComparison.OrdinalIgnoreCase))
+            ?? ServerList.ToArray().FirstOrDefault(x => (x.Name ?? string.Empty).Contains(serverName, StringComparison.OrdinalIgnoreCase));
         if (requestedServer is not null)
         {
             string? blacklistReason = GetBlacklistReason(requestedServer);
@@ -538,38 +589,43 @@ public partial class ScriptServers : ObservableRecipient, IScriptServers
         }
         bool autoRelogSwitch = Options.AutoRelogin;
         Options.AutoRelogin = false;
-        ReloginLog($"Relogging on server {server.Name} [{server.PlayerCount}/{server.MaxPlayers}].");
-        CurrentLoginServer = server.Name;
-
-        StrongReferenceMessenger.Default.Send<LogoutRequestedMessage, int>(new(), (int)MessageChannels.GameEvents);
-        StrongReferenceMessenger.Default.Send<LogoutMessage, int>((int)MessageChannels.GameEvents);
-        DisconnectForRelogin();
-        Stats.Relogins++;
-
-        if (_loginInfoSetted)
-            Login(_username, _password);
-        else
-            Login(Player.Username, Player.Password);
-
-        ReloginLog($"Waiting for server list screen before connecting to {server.Name}...");
-        if (!WaitForServerListReady(CancellationToken.None).GetAwaiter().GetResult())
+        try
         {
-            ReloginLog($"Authentication timed out or froze while connecting to {server.Name}.");
-            Options.AutoRelogin = autoRelogSwitch;
-            return false;
+            ReloginLog($"Relogging on server {server.Name} [{server.PlayerCount}/{server.MaxPlayers}].");
+            CurrentLoginServer = server.Name;
+
+            StrongReferenceMessenger.Default.Send<LogoutRequestedMessage, int>(new(), (int)MessageChannels.GameEvents);
+            StrongReferenceMessenger.Default.Send<LogoutMessage, int>((int)MessageChannels.GameEvents);
+            DisconnectForRelogin();
+            Stats.Relogins++;
+
+            if (TryGetCredentials(out string user, out string pass))
+                Login(user, pass);
+            else
+                Login(Player.Username, Player.Password);
+
+            ReloginLog($"Waiting for server list screen before connecting to {server.Name}...");
+            if (!Task.Run(() => WaitForServerListReady(CancellationToken.None)).GetAwaiter().GetResult())
+            {
+                ReloginLog($"Authentication timed out or froze while connecting to {server.Name}.");
+                return false;
+            }
+
+            Thread.Sleep(100);
+            int port = server.Port > 0 ? server.Port : 5588;
+            try { Flash.Call("loadPolicyFile", server.IP, port); } catch { }
+            try { Flash.Call("killLoginModals"); } catch { }
+            ConnectToServer(JsonConvert.SerializeObject(server));
+
+            Wait.ForTrue(() => !Manager.ShouldExit && Player.Playing && Flash.IsWorldLoaded, Options.LoginTimeout / 100);
+            bool connected = Player.Playing;
+            ReloginLog(connected ? $"Relogin successful on {server.Name}." : $"Relogin failed on {server.Name}.");
+            return connected;
         }
-
-        Thread.Sleep(100);
-        int port = server.Port > 0 ? server.Port : 5588;
-        try { Flash.Call("loadPolicyFile", server.IP, port); } catch { }
-        try { Flash.Call("killLoginModals"); } catch { }
-        ConnectToServer(JsonConvert.SerializeObject(server));
-
-        Wait.ForTrue(() => Player.Playing && Flash.IsWorldLoaded, Options.LoginTimeout / 100);
-        Options.AutoRelogin = autoRelogSwitch;
-        bool connected = Player.Playing;
-        ReloginLog(connected ? $"Relogin successful on {server.Name}." : $"Relogin failed on {server.Name}.");
-        return connected;
+        finally
+        {
+            Options.AutoRelogin = autoRelogSwitch;
+        }
     }
 
     public bool EnsureRelogin(string serverName)
@@ -582,7 +638,6 @@ public partial class ScriptServers : ObservableRecipient, IScriptServers
     public async Task<bool> EnsureRelogin(CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
-        _accountLockoutDetected = false;
         IsIntentionalLogout = false;
         await GetServers(true);
         token.ThrowIfCancellationRequested();
@@ -612,7 +667,6 @@ public partial class ScriptServers : ObservableRecipient, IScriptServers
     public async Task<bool> EnsureRelogin(string serverName, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
-        _accountLockoutDetected = false;
         IsIntentionalLogout = false;
         await GetServers(true);
         token.ThrowIfCancellationRequested();
@@ -638,12 +692,16 @@ public partial class ScriptServers : ObservableRecipient, IScriptServers
         if (Options.ReloginTryDelay <= 0)
             return;
 
-        try
-        {
-            int jitter = Random.Shared.Next(400, 1000);
-            await Task.Delay(Options.ReloginTryDelay + jitter, token);
-        }
-        catch { }
+        int jitter = Random.Shared.Next(400, 1000);
+        await Task.Delay(Options.ReloginTryDelay + jitter, token).ConfigureAwait(false);
+    }
+
+    private bool IsServerListScreenReady()
+    {
+        bool loginVisible = Flash.GetGameObject<bool>("mcLogin.visible", false);
+        bool serverListExists = !Flash.IsNull("mcLogin.sl.iList");
+        int serverEntries = Flash.GetGameObject<int>("mcLogin.sl.iList.numChildren", 0);
+        return loginVisible && serverListExists && serverEntries > 0 && ServerList.ToArray().Any(IsValidReloginServerData);
     }
 
     private async Task<bool> WaitForServerListReady(CancellationToken token)
@@ -666,7 +724,7 @@ public partial class ScriptServers : ObservableRecipient, IScriptServers
                         ReloginLog($"FATAL: Account lockout detected ('{trimmedModal}'). Halting auto re-login loop.");
                         IsIntentionalLogout = true;
                         _accountLockoutDetected = true;
-                        throw new OperationCanceledException($"Account lockout: {trimmedModal}");
+                        return false;
                     }
 
                     ReloginLog($"Login modal warning detected: '{trimmedModal}'. Clearing dialog.");
@@ -674,27 +732,36 @@ public partial class ScriptServers : ObservableRecipient, IScriptServers
                     return false;
                 }
 
-                bool loginVisible = Flash.GetGameObject<bool>("mcLogin.visible", false);
-                bool serverListExists = !Flash.IsNull("mcLogin.sl.iList");
-                int serverEntries = Flash.GetGameObject<int>("mcLogin.sl.iList.numChildren", 0);
-                if (loginVisible && serverListExists && serverEntries > 0 && ServerList.Exists(IsValidReloginServerData))
+                if (IsServerListScreenReady())
                 {
                     try { Flash.Call("loadPolicyFiles"); } catch { }
                     return true;
                 }
 
-                await Task.Delay(250, token);
+                await Task.Delay(250, token).ConfigureAwait(false);
             }
         }
-        catch { }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            ReloginLog($"WaitForServerListReady error: {ex.Message}");
+        }
         token.ThrowIfCancellationRequested();
         if (_accountLockoutDetected)
             return false;
 
-        bool finalLoginVisible = Flash.GetGameObject<bool>("mcLogin.visible", false);
-        bool finalServerListExists = !Flash.IsNull("mcLogin.sl.iList");
-        int finalServerEntries = Flash.GetGameObject<int>("mcLogin.sl.iList.numChildren", 0);
-        bool success = finalLoginVisible && finalServerListExists && finalServerEntries > 0 && ServerList.Exists(IsValidReloginServerData);
+        bool success = false;
+        try
+        {
+            success = IsServerListScreenReady();
+        }
+        catch (Exception ex)
+        {
+            ReloginLog($"WaitForServerListReady final check error: {ex.Message}");
+        }
         if (success)
         {
             try { Flash.Call("loadPolicyFiles"); } catch { }
@@ -724,16 +791,17 @@ public partial class ScriptServers : ObservableRecipient, IScriptServers
         {
             if (Flash.IsWorldLoaded)
                 return true;
-            await Task.Delay(100, token);
+            await Task.Delay(100, token).ConfigureAwait(false);
         }
         return Flash.IsWorldLoaded;
     }
 
     private async Task<bool> EnsureLogin(string? preferredName, CancellationToken token)
     {
+        token.ThrowIfCancellationRequested();
         bool waited = !_loginGate.Wait(0);
         if (waited)
-            await _loginGate.WaitAsync(token);
+            await _loginGate.WaitAsync(token).ConfigureAwait(false);
 
         Interlocked.Increment(ref _loginLoops);
         try
@@ -746,129 +814,143 @@ public partial class ScriptServers : ObservableRecipient, IScriptServers
 
             if (Player.LoggedIn && Player.Playing)
             {
-                await WaitForWorldLoaded(token);
+                await WaitForWorldLoaded(token).ConfigureAwait(false);
                 return true;
             }
 
             int tries = 0;
-        HashSet<string> attemptedServers = new(StringComparer.OrdinalIgnoreCase);
-        string? preferredServerName = preferredName;
-        try
-        {
-            while (!token.IsCancellationRequested && !Manager.ShouldExit && !_accountLockoutDetected && !Player.Playing && tries < Options.ReloginTries)
+            HashSet<string> attemptedServers = new(StringComparer.OrdinalIgnoreCase);
+            string? preferredServerName = preferredName;
+            try
             {
-                tries++;
-                await GetServers(true);
-                token.ThrowIfCancellationRequested();
-                ReloginLog($"Attempt {tries}/{Options.ReloginTries}: refreshed server list ({CachedServers.Count} servers).");
-
-                Server? targetServer = SelectReloginServer(preferredServerName, attemptedServers);
-                if (targetServer is null)
+                while (!token.IsCancellationRequested && !Manager.ShouldExit && !_accountLockoutDetected && !Player.Playing && tries < Options.ReloginTries)
                 {
-                    ReloginLog($"Attempt {tries}/{Options.ReloginTries}: no eligible servers available.");
-                    if (tries < Options.ReloginTries)
-                        await WaitReloginDelay(token);
-                    continue;
-                }
-                attemptedServers.Add(targetServer.Name ?? string.Empty);
-                CurrentLoginServer = targetServer.Name;
+                    tries++;
+                    await GetServers(true);
+                    token.ThrowIfCancellationRequested();
+                    ReloginLog($"Attempt {tries}/{Options.ReloginTries}: refreshed server list ({CachedServers.Count} servers).");
 
-                ReloginLog($"Attempt {tries}/{Options.ReloginTries}: trying {targetServer.Name} [{targetServer.PlayerCount}/{targetServer.MaxPlayers}].");
+                    Server? targetServer = SelectReloginServer(preferredServerName, attemptedServers);
+                    if (targetServer is null)
+                    {
+                        ReloginLog($"Attempt {tries}/{Options.ReloginTries}: no eligible servers available.");
+                        if (tries < Options.ReloginTries)
+                            await WaitReloginDelay(token);
+                        continue;
+                    }
+                    attemptedServers.Add(targetServer.Name ?? string.Empty);
+                    CurrentLoginServer = targetServer.Name;
 
-                // Teardown previous session and enforce ghost session backoff on retries
-                if (IsConnected || tries > 1)
-                {
-                    DisconnectForRelogin();
-                    int backoffMs = Options.SafeRelogin
-                        ? Math.Max(10000 + (tries - 2) * 3000, Options.ReloginTryDelay)
-                        : Math.Max(4000, Options.ReloginTryDelay);
-                    ReloginLog($"Waiting {backoffMs / 1000.0:F1}s ghost session backoff before attempt {tries}...");
-                    await Task.Delay(backoffMs, token);
-                }
+                    ReloginLog($"Attempt {tries}/{Options.ReloginTries}: trying {targetServer.Name} [{targetServer.PlayerCount}/{targetServer.MaxPlayers}].");
 
-                if (_loginInfoSetted)
-                    Login(_username, _password);
-                else
-                    Login();
+                    // Teardown previous session and enforce ghost session backoff on retries
+                    if (IsConnected || tries > 1)
+                    {
+                        DisconnectForRelogin();
+                        int backoffMs = Options.SafeRelogin
+                            ? Math.Max(10000 + (tries - 2) * 3000, Options.ReloginTryDelay)
+                            : Math.Max(4000, Options.ReloginTryDelay);
+                        ReloginLog($"Waiting {backoffMs / 1000.0:F1}s ghost session backoff before attempt {tries}...");
+                        await Task.Delay(backoffMs, token).ConfigureAwait(false);
+                    }
 
-                ReloginLog($"Attempt {tries}/{Options.ReloginTries}: waiting for server list screen.");
-                if (!await WaitForServerListReady(token))
-                {
-                    ReloginLog($"Attempt {tries}/{Options.ReloginTries}: server list screen not ready.");
-                    if (ReloginFallbackEnabled)
-                        preferredServerName = null;
-                    if (tries < Options.ReloginTries)
-                        await WaitReloginDelay(token);
-                    continue;
-                }
+                    if (TryGetCredentials(out string user, out string pass))
+                        Login(user, pass);
+                    else
+                        Login();
 
-                token.ThrowIfCancellationRequested();
+                    ReloginLog($"Attempt {tries}/{Options.ReloginTries}: waiting for server list screen.");
+                    if (!await WaitForServerListReady(token))
+                    {
+                        ReloginLog($"Attempt {tries}/{Options.ReloginTries}: server list screen not ready.");
+                        if (ReloginFallbackEnabled)
+                            preferredServerName = null;
+                        if (tries < Options.ReloginTries)
+                            await WaitReloginDelay(token);
+                        continue;
+                    }
 
-                // Pre-connection security policy & modal cleanup
-                int port = targetServer.Port > 0 ? targetServer.Port : 5588;
-                try { Flash.Call("loadPolicyFile", targetServer.IP, port); } catch { }
-                try { Flash.Call("killLoginModals"); } catch { }
+                    token.ThrowIfCancellationRequested();
 
-                bool clicked = Flash.Call<bool>("clickServer", targetServer.Name);
-                if (!clicked)
-                {
-                    ReloginLog($"Server {targetServer.Name} button not clickable in UI, initiating direct bridge connection to {targetServer.IP}:{port}...");
-                    bool connectedDirect = false;
+                    // Pre-connection security policy & modal cleanup
+                    int port = targetServer.Port > 0 ? targetServer.Port : 5588;
+                    try { Flash.Call("loadPolicyFile", targetServer.IP, port); } catch { }
+                    try { Flash.Call("killLoginModals"); } catch { }
+
+                    bool clicked = Flash.Call<bool>("clickServer", targetServer.Name);
+                    if (!clicked)
+                    {
+                        ReloginLog($"Server {targetServer.Name} button not clickable in UI, initiating direct bridge connection to {targetServer.IP}:{port}...");
+                        bool connectedDirect = false;
+                        try
+                        {
+                            Flash.Call("connectToServer", JsonConvert.SerializeObject(targetServer));
+                            connectedDirect = true;
+                        }
+                        catch { }
+
+                        if (!connectedDirect)
+                        {
+                            if (targetServer.Port > 0)
+                                ConnectIP(targetServer.IP, targetServer.Port);
+                            else
+                                ConnectIP(targetServer.IP);
+                        }
+                    }
+
+                    // Hardware/Watchdog timeout (15 seconds max) to prevent infinite world loading hangs
+                    int watchdogTimeout = Math.Min(15000, Options.LoginTimeout > 0 ? Options.LoginTimeout : 15000);
+                    using CancellationTokenSource waitLogin = new(watchdogTimeout);
+                    using CancellationTokenSource linkedWait = CancellationTokenSource.CreateLinkedTokenSource(token, waitLogin.Token);
                     try
                     {
-                        Flash.Call("connectToServer", JsonConvert.SerializeObject(targetServer));
-                        connectedDirect = true;
-                    }
-                    catch { }
-
-                    if (!connectedDirect)
-                    {
-                        if (targetServer.Port > 0)
-                            ConnectIP(targetServer.IP, targetServer.Port);
-                        else
-                            ConnectIP(targetServer.IP);
-                    }
-                }
-
-                // Hardware/Watchdog timeout (15 seconds max) to prevent infinite world loading hangs
-                int watchdogTimeout = Math.Min(15000, Options.LoginTimeout > 0 ? Options.LoginTimeout : 15000);
-                using CancellationTokenSource waitLogin = new(watchdogTimeout);
-                try
-                {
-                    while ((!Player.Playing || !Flash.IsWorldLoaded) && !waitLogin.IsCancellationRequested && !token.IsCancellationRequested)
-                    {
-                        // Abort early if client was disconnected during load
-                        string connDetail = Flash.IsNull("mcConnDetail.stage") ? "null" : (Flash.GetGameObject("mcConnDetail.txtDetail.text", "null") ?? "null");
-                        if (connDetail.Contains("lost") || connDetail.Contains("banned") || connDetail.Contains("closed"))
+                        while ((!Player.Playing || !Flash.IsWorldLoaded) && !linkedWait.IsCancellationRequested)
                         {
-                            ReloginLog($"Connection dropped during world entry: {connDetail}");
-                            break;
+                            // Abort early if client was disconnected during load
+                            string connDetail = Flash.IsNull("mcConnDetail.stage") ? "null" : (Flash.GetGameObject("mcConnDetail.txtDetail.text", "null") ?? "null");
+                            if (connDetail.Contains("lost") || connDetail.Contains("banned") || connDetail.Contains("closed"))
+                            {
+                                ReloginLog($"Connection dropped during world entry: {connDetail}");
+                                break;
+                            }
+                            await Task.Delay(250, linkedWait.Token).ConfigureAwait(false);
                         }
-                        await Task.Delay(250, token);
                     }
+                    catch (OperationCanceledException) when (token.IsCancellationRequested)
+                    {
+                        throw;
+                    }
+                    catch (OperationCanceledException)
+                    {
+                    }
+
+                    if (Player.Playing && Flash.IsWorldLoaded)
+                    {
+                        ReloginLog($"Connected successfully to {targetServer.Name}. World loaded.");
+                        return true;
+                    }
+
+                    ReloginLog($"Attempt {tries}/{Options.ReloginTries} failed on {targetServer.Name}. Watchdog aborting attempt.");
+                    if (ReloginFallbackEnabled)
+                        preferredServerName = null;
+                    DisconnectForRelogin();
+
+                    if (tries < Options.ReloginTries)
+                        await WaitReloginDelay(token);
                 }
-                catch { }
-
-                if (Player.Playing && Flash.IsWorldLoaded)
-                {
-                    ReloginLog($"Connected successfully to {targetServer.Name}. World loaded.");
-                    return true;
-                }
-
-                ReloginLog($"Attempt {tries}/{Options.ReloginTries} failed on {targetServer.Name}. Watchdog aborting attempt.");
-                if (ReloginFallbackEnabled)
-                    preferredServerName = null;
-                DisconnectForRelogin();
-
-                if (tries < Options.ReloginTries)
-                    await WaitReloginDelay(token);
             }
-        }
-        catch { }
+            catch (OperationCanceledException) when (token.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                ReloginLog($"EnsureLogin error: {ex.Message}");
+            }
 
-        if (!Player.Playing && !_accountLockoutDetected)
-            ReloginLog("Unable to reconnect within configured retries.");
-        return Player.Playing;
+            if (!Player.Playing && !_accountLockoutDetected)
+                ReloginLog("Unable to reconnect within configured retries.");
+            return Player.Playing;
         }
         finally
         {

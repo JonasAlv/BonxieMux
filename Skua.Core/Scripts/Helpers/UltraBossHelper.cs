@@ -11,22 +11,16 @@ namespace Skua.Core.Scripts.Helpers;
 /// </summary>
 public class UltraBossHelper : IUltraBossHelper, IDisposable
 {
-    private readonly IMessenger _messenger;
-    private readonly Lazy<IScriptPlayer> _lazyPlayer;
     private readonly Lazy<IScriptCombat> _lazyCombat;
-    private Monster? _previousTarget;
-    private bool _disposed;
+    private int _disposed;
     public UltraBossHelper(
         IMessenger messenger,
         Lazy<IScriptPlayer> player,
         Lazy<IScriptCombat> combat)
     {
-        _messenger = messenger;
-        _lazyPlayer = player;
         _lazyCombat = combat;
     }
 
-    private IScriptPlayer Player => _lazyPlayer.Value;
     private IScriptCombat Combat => _lazyCombat.Value;
 
     public bool IsCounterAttackEnabled { get; private set; }
@@ -61,7 +55,6 @@ public class UltraBossHelper : IUltraBossHelper, IDisposable
         }
 
         IsCounterAttackActive = false;
-        _previousTarget = null;
     }
 
     public (bool hasPositive, bool hasNegative, bool hasReversed) AnalyzeChargeMechanics(
@@ -104,13 +97,14 @@ public class UltraBossHelper : IUltraBossHelper, IDisposable
         if (namePattern.Contains('*'))
         {
             Regex regex = new(
-                "^" + namePattern.Replace("*", ".*") + "$",
-                RegexOptions.IgnoreCase);
-            return auras.Where(a => regex.IsMatch(a.Name)).ToList();
+                "^" + Regex.Escape(namePattern).Replace("\\*", ".*") + "$",
+                RegexOptions.IgnoreCase,
+                TimeSpan.FromMilliseconds(100));
+            return auras.Where(a => a.Name is not null && regex.IsMatch(a.Name)).ToList();
         }
         else
         {
-            return auras.Where(a => a.Name.Equals(namePattern, StringComparison.OrdinalIgnoreCase)).ToList();
+            return auras.Where(a => string.Equals(a.Name, namePattern, StringComparison.OrdinalIgnoreCase)).ToList();
         }
     }
 
@@ -134,12 +128,10 @@ public class UltraBossHelper : IUltraBossHelper, IDisposable
 
     public void Dispose()
     {
-        if (_disposed)
-        {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
             return;
-        }
 
         DisableCounterAttack();
-        _disposed = true;
+        GC.SuppressFinalize(this);
     }
 }

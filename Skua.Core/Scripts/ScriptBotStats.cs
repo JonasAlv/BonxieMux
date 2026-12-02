@@ -188,7 +188,7 @@ public partial class ScriptBotStats : ObservableObject, IScriptBotStats, IAsyncD
 
             if (!_hasGameplaySnapshot)
             {
-                SetGameplayBaseline(experience, requiredExperience, level, gold);
+                SetGameplayBaseline(experience, requiredExperience, level, gold, Kills, Deaths);
                 UpdateClassMetrics(classId, classPoints, classPointsToRank, classRank);
                 return;
             }
@@ -209,9 +209,11 @@ public partial class ScriptBotStats : ObservableObject, IScriptBotStats, IAsyncD
     
             _earnedGold += Math.Max(0L, (long)gold - _lastGold);
     
-            _sessionKills += Math.Max(0, Kills - _lastKills);
-            _sessionDeaths += Math.Max(0, Deaths - _lastDeaths);
-            SetGameplayBaseline(experience, requiredExperience, level, gold);
+            int currentKills = Kills;
+            int currentDeaths = Deaths;
+            _sessionKills += Math.Max(0, currentKills - _lastKills);
+            _sessionDeaths += Math.Max(0, currentDeaths - _lastDeaths);
+            SetGameplayBaseline(experience, requiredExperience, level, gold, currentKills, currentDeaths);
             UpdateClassMetrics(classId, classPoints, classPointsToRank, classRank);
     
             TimeSpan elapsed = _sessionStopwatch.Elapsed;
@@ -341,14 +343,14 @@ public partial class ScriptBotStats : ObservableObject, IScriptBotStats, IAsyncD
             _sessionItems += quantity;
     }
 
-    private void SetGameplayBaseline(int experience, int requiredExperience, int level, int gold)
+    private void SetGameplayBaseline(int experience, int requiredExperience, int level, int gold, int kills, int deaths)
     {
         _lastExperience = experience;
         _lastRequiredExperience = requiredExperience;
         _lastLevel = level;
         _lastGold = gold;
-        _lastKills = Kills;
-        _lastDeaths = Deaths;
+        _lastKills = kills;
+        _lastDeaths = deaths;
         _hasGameplaySnapshot = true;
     }
 
@@ -397,12 +399,26 @@ public partial class ScriptBotStats : ObservableObject, IScriptBotStats, IAsyncD
         }
     }
 
+    private int _disposed;
+
     public async ValueTask DisposeAsync()
     {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
+            return;
+
         _ctsTimer.Cancel();
-        await _taskTimer;
-        _timer.Dispose();
-        _ctsTimer.Dispose();
+        try
+        {
+            await _taskTimer.ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        finally
+        {
+            _timer.Dispose();
+            _ctsTimer.Dispose();
+        }
         GC.SuppressFinalize(this);
     }
 }

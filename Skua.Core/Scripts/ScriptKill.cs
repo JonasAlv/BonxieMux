@@ -125,6 +125,7 @@ public class ScriptKill : IScriptKill
 
     private (string name, int quantity, bool isTemp) _item = (string.Empty, 0, false);
     private CancellationTokenSource? _ctsKill;
+    private readonly object _ctsLock = new();
 
     public void ForItem(string name, string item, int quantity, bool tempItem = false)
     {
@@ -133,7 +134,9 @@ public class ScriptKill : IScriptKill
 
         _saveCell = _player.Cell;
         _savePad = _player.Pad;
-        _ctsKill = new();
+        CancellationTokenSource cts = new();
+        lock (_ctsLock)
+            _ctsKill = cts;
         _item = (item, quantity, tempItem);
         string[] names = name.Split('|');
 
@@ -143,28 +146,34 @@ public class ScriptKill : IScriptKill
         {
             if (name == "*")
             {
-                while (!Manager.ShouldExit && !_ctsKill.IsCancellationRequested)
+                while (!Manager.ShouldExit && !cts.IsCancellationRequested)
                 {
-                    foreach (Monster mon in Monsters.CurrentAvailableMonsters)
+                    List<Monster> available = Monsters.CurrentAvailableMonsters;
+                    if (available.Count == 0)
                     {
-                        if (_ctsKill.IsCancellationRequested)
+                        Thread.Sleep(200);
+                        continue;
+                    }
+                    foreach (Monster mon in available)
+                    {
+                        if (cts.IsCancellationRequested)
                             break;
 
-                        Monster(mon, _ctsKill.Token);
+                        Monster(mon, cts.Token);
                         Thread.Sleep(Options.ActionDelay);
                     }
                 }
             }
             else
             {
-                while (!Manager.ShouldExit && !_ctsKill.IsCancellationRequested)
+                while (!Manager.ShouldExit && !cts.IsCancellationRequested)
                 {
                     foreach (string mon in names)
                     {
-                        if (_ctsKill.IsCancellationRequested)
+                        if (cts.IsCancellationRequested)
                             break;
 
-                        Monster(mon, _ctsKill.Token);
+                        Monster(mon, cts.Token);
                         Thread.Sleep(Options.ActionDelay);
                     }
                 }
@@ -172,17 +181,32 @@ public class ScriptKill : IScriptKill
         }
         finally
         {
-            _saveCell = _savePad = string.Empty;
-            _ctsKill?.Dispose();
-            _ctsKill = null;
             StrongReferenceMessenger.Default.Unregister<CellChangedMessage, int>(this, (int)MessageChannels.GameEvents);
             StrongReferenceMessenger.Default.Unregister<ItemDroppedMessage, int>(this, (int)MessageChannels.GameEvents);
+            _saveCell = _savePad = string.Empty;
+            lock (_ctsLock)
+            {
+                if (ReferenceEquals(_ctsKill, cts))
+                    _ctsKill = null;
+            }
+            cts.Dispose();
         }
 
         void CellChanged(ScriptKill recipient, CellChangedMessage message)
         {
-            if (message.Cell != recipient._saveCell)
+            if (!string.IsNullOrEmpty(recipient._saveCell) && message.Cell != recipient._saveCell)
                 recipient.Map.Jump(recipient._saveCell, recipient._savePad);
+        }
+    }
+
+    private void CancelKillCts()
+    {
+        lock (_ctsLock)
+        {
+            if (_ctsKill is { IsCancellationRequested: false } cts)
+            {
+                try { cts.Cancel(); } catch (ObjectDisposedException) { }
+            }
         }
     }
 
@@ -193,13 +217,13 @@ public class ScriptKill : IScriptKill
 
         if (message.AddedToInv && !message.Item.Temp && message.QuantityNow >= recipient._item.quantity)
         {
-            recipient._ctsKill?.Cancel();
+            recipient.CancelKillCts();
             return;
         }
         recipient.Drops.Pickup(message.Item.Name);
         int quant = recipient._item.isTemp ? recipient.TempInv.GetQuantity(message.Item.Name) : recipient.Inventory.GetQuantity(message.Item.Name);
         if (quant >= recipient._item.quantity)
-            recipient._ctsKill?.Cancel();
+            recipient.CancelKillCts();
     }
 
     public void ForItem(IEnumerable<string> names, string item, int quantity, bool tempItem = false)
@@ -209,19 +233,20 @@ public class ScriptKill : IScriptKill
 
     public void ForItems(string name, IEnumerable<string> items, IEnumerable<int> quantities, bool tempItems = false)
     {
-        ForItems(name, items, quantities, Enumerable.Range(0, items.Count()).Select(i => tempItems));
+        List<string> itemList = items.ToList();
+        ForItems(name, itemList, quantities, Enumerable.Repeat(tempItems, itemList.Count));
     }
 
     public void ForItems(string name, IEnumerable<string> items, IEnumerable<int> quantities, IEnumerable<bool> tempItems)
     {
-        if (items.Count() != quantities.Count() || items.Count() != tempItems.Count())
+        List<string> itemList = items.ToList();
+        List<int> quantList = quantities.ToList();
+        List<bool> tempList = tempItems.ToList();
+        if (itemList.Count != quantList.Count || itemList.Count != tempList.Count)
         {
             _logger.ScriptLog("Item count does not match quantity/temp item count.");
             return;
         }
-        List<string> itemList = items.ToList();
-        List<int> quantList = quantities.ToList();
-        List<bool> tempList = tempItems.ToList();
         for (int i = 0; i < itemList.Count; i++)
         {
             ForItem(name, itemList[i], quantList[i], tempList[i]);
@@ -230,7 +255,8 @@ public class ScriptKill : IScriptKill
 
     public void ForItems(IEnumerable<string> names, IEnumerable<string> items, IEnumerable<int> quantities, bool tempItems = false)
     {
-        ForItems(names.JoinWithPipeCharacter(), items, quantities, Enumerable.Range(0, items.Count()).Select(i => tempItems));
+        List<string> itemList = items.ToList();
+        ForItems(names.JoinWithPipeCharacter(), itemList, quantities, Enumerable.Repeat(tempItems, itemList.Count));
     }
 
     public void ForItems(IEnumerable<string> names, IEnumerable<string> items, IEnumerable<int> quantities, IEnumerable<bool> tempItems)

@@ -22,6 +22,8 @@ public partial class ScriptTargetAuras : IScriptTargetAuras
         get
         {
             int mapId = Player.Target?.MapID ?? 0;
+            if (mapId <= 0)
+                return new List<Aura>();
             string? auraData = Flash.Call("GetMonsterAuraByID", mapId);
             if (string.IsNullOrWhiteSpace(auraData))
                 return new List<Aura>();
@@ -54,7 +56,7 @@ public partial class ScriptTargetAuras : IScriptTargetAuras
     }
 
     public AuraSnapshot? GetAuraSnapshot(string auraName) =>
-        Snapshots.FirstOrDefault(a => a.Name.Equals(auraName, StringComparison.OrdinalIgnoreCase));
+        Snapshots.FirstOrDefault(a => string.Equals(a.Name, auraName, StringComparison.OrdinalIgnoreCase));
 
     public int GetAuraStacks(string auraName) => GetAuraSnapshot(auraName)?.Stacks ?? 0;
 
@@ -62,7 +64,7 @@ public partial class ScriptTargetAuras : IScriptTargetAuras
 
     public Aura? GetAura(string auraName)
     {
-        return Auras.FirstOrDefault(a => a.Name.Equals(auraName, StringComparison.OrdinalIgnoreCase));
+        return Auras.FirstOrDefault(a => string.Equals(a.Name, auraName, StringComparison.OrdinalIgnoreCase));
     }
 
     public bool HasActiveAura(string auraName)
@@ -92,12 +94,7 @@ public partial class ScriptTargetAuras : IScriptTargetAuras
 
     public bool TryGetAura(string auraName, out Aura? aura)
     {
-        if (HasActiveAura(auraName))
-        {
-            aura = GetAura(auraName);
-            return true;
-        }
-        aura = null;
-        return false;
+        aura = GetAura(auraName);
+        return aura is not null;
     }
 }

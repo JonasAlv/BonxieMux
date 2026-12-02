@@ -109,7 +109,7 @@ public partial class ScriptPlayer : IScriptPlayer
     {
         get
         {
-            Monster? m = Target!;
+            Monster? m = Target;
             return m?.Alive ?? false;
         }
     }

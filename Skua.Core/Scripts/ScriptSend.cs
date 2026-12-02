@@ -22,14 +22,8 @@ public class ScriptSend : IScriptSend
 
     public Task PacketSpam(string packet, string type, int delay, CancellationToken token)
     {
-        return Task.Factory.StartNew(async () =>
-        {
-            while (!token.IsCancellationRequested && !Manager.ShouldExit)
-            {
-                Packet(packet, type);
-                await Task.Delay(delay, token);
-            }
-        }, token);
+        ArgumentNullException.ThrowIfNull(packet);
+        return RunSpamLoop(() => Packet(packet, type), delay, token);
     }
 
     public void ClientPacket(string packet, string type = "str")
@@ -39,12 +33,19 @@ public class ScriptSend : IScriptSend
 
     public Task ClientPacketSpam(string packet, string type, int delay, CancellationToken token)
     {
-        return Task.Factory.StartNew(async () =>
+        ArgumentNullException.ThrowIfNull(packet);
+        return RunSpamLoop(() => ClientPacket(packet, type), delay, token);
+    }
+
+    private Task RunSpamLoop(Action sendAction, int delay, CancellationToken token)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(delay);
+        return Task.Run(async () =>
         {
             while (!token.IsCancellationRequested && !Manager.ShouldExit)
             {
-                ClientPacket(packet, type);
-                await Task.Delay(delay, token);
+                sendAction();
+                await Task.Delay(delay, token).ConfigureAwait(false);
             }
         }, token);
     }

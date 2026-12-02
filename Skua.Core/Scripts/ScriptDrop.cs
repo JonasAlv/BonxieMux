@@ -209,7 +209,7 @@ public partial class ScriptDrop : ObservableRecipient, IScriptDrop, IAsyncDispos
         if (Options.AcceptACDrops)
             PickupACItems();
         if (Options.PickupACDropsAndSendToBank)
-            PickupACToBankAsync();
+            ObserveTask(PickupACToBankAsync());
         if (Options.IgnoreScriptRejectElse)
             return;
         RejectExceptCore(names);
@@ -220,7 +220,7 @@ public partial class ScriptDrop : ObservableRecipient, IScriptDrop, IAsyncDispos
         if (Options.AcceptACDrops)
             PickupACItems();
         if (Options.PickupACDropsAndSendToBank)
-            PickupACToBankAsync();
+            ObserveTask(PickupACToBankAsync());
         if (Options.IgnoreScriptRejectElse)
             return;
         IEnumerable<string> items = CurrentDropInfos.Where(d => ids.Contains(d.ID)).Select(d => d.Name);
@@ -232,8 +232,14 @@ public partial class ScriptDrop : ObservableRecipient, IScriptDrop, IAsyncDispos
         if (Options.AcceptACDrops)
             PickupACItems();
         if (Options.PickupACDropsAndSendToBank)
-            PickupACToBankAsync();
+            ObserveTask(PickupACToBankAsync());
         RejectExceptCore(Array.Empty<string>());
+    }
+
+    private static void ObserveTask(Task task)
+    {
+        if (!task.IsCompleted)
+            _ = task.ContinueWith(t => System.Diagnostics.Trace.WriteLine($"ScriptDrop background task faulted: {t.Exception?.GetBaseException().Message}"), TaskContinuationOptions.OnlyOnFaulted);
     }
 
     private void RejectExceptCore(IEnumerable<string> names)
@@ -247,46 +253,77 @@ public partial class ScriptDrop : ObservableRecipient, IScriptDrop, IAsyncDispos
         OnPropertyChanged(nameof(CurrentDrops));
     }
 
+    private readonly object _dropsLifecycleLock = new();
+
     public void Start()
     {
-        if (_taskDrops is { IsCompleted: false })
-            return;
-        _ctsDrops?.Dispose();
+        lock (_dropsLifecycleLock)
+        {
+            if (_disposed || _taskDrops is { IsCompleted: false })
+                return;
+            _ctsDrops?.Dispose();
 
-        _ctsDrops = new();
-        CancellationToken token = _ctsDrops.Token;
-        // Off the UI thread, where the replies this loop waits for arrive.
-        _taskDrops = Task.Run(() => HandleDrops(_timerDrops, token));
+            _ctsDrops = new();
+            CancellationToken token = _ctsDrops.Token;
+            // Off the UI thread, where the replies this loop waits for arrive.
+            _taskDrops = Task.Run(() => HandleDrops(_timerDrops, token));
+        }
         OnPropertyChanged(nameof(Enabled));
     }
 
     public void Stop()
     {
-        if (_taskDrops is not { } task)
+        Task? task;
+        CancellationTokenSource? cts;
+        lock (_dropsLifecycleLock)
+        {
+            task = _taskDrops;
+            cts = _ctsDrops;
+        }
+        if (task is null)
             return;
 
-        _ctsDrops?.Cancel();
+        try { cts?.Cancel(); } catch (ObjectDisposedException) { }
         Wait.ForTrue(() => task.IsCompleted, null, 2);
         OnPropertyChanged(nameof(Enabled));
         // Still finishing: keep the reference so Start can't run a second loop beside it.
         if (!task.IsCompleted)
             return;
 
-        _ctsDrops?.Dispose();
-        _ctsDrops = null;
-        _taskDrops = null;
+        lock (_dropsLifecycleLock)
+        {
+            if (ReferenceEquals(_taskDrops, task))
+            {
+                _ctsDrops = null;
+                _taskDrops = null;
+            }
+        }
+        cts?.Dispose();
     }
 
     public async ValueTask StopAsync()
     {
-        if (_taskDrops is not { } task)
+        Task? task;
+        CancellationTokenSource? cts;
+        lock (_dropsLifecycleLock)
+        {
+            task = _taskDrops;
+            cts = _ctsDrops;
+        }
+        if (task is null)
             return;
 
-        _ctsDrops?.Cancel();
-        await task;
-        _ctsDrops?.Dispose();
-        _ctsDrops = null;
-        _taskDrops = null;
+        try { cts?.Cancel(); } catch (ObjectDisposedException) { }
+        try { await task.ConfigureAwait(false); } catch (OperationCanceledException) { }
+        lock (_dropsLifecycleLock)
+        {
+            if (ReferenceEquals(_taskDrops, task))
+            {
+                _ctsDrops = null;
+                _taskDrops = null;
+            }
+        }
+        cts?.Dispose();
         OnPropertyChanged(nameof(Enabled));
     }
 
@@ -418,8 +455,9 @@ public partial class ScriptDrop : ObservableRecipient, IScriptDrop, IAsyncDispos
     private void PickupResult(ScriptDrop recipient, DropPickupResultMessage message)
     {
         string? removedName = recipient._pendingPickups.TryRemove(message.ItemID, out var removedPending) ? removedPending.Name : null;
-        if (recipient._lastPickupDropID == message.ItemID)
-            recipient._lastPickupDropID = 0;
+        PendingPickupInfo? last = Volatile.Read(ref recipient._lastPickup);
+        if (last is not null && last.DropId == message.ItemID)
+            Interlocked.CompareExchange(ref recipient._lastPickup, null, last);
 
         if (!message.Success)
         {
@@ -437,26 +475,31 @@ public partial class ScriptDrop : ObservableRecipient, IScriptDrop, IAsyncDispos
 
     private void ClearDrops(ScriptDrop recipient, LogoutMessage message)
     {
-        recipient._bankLoadTried = DateTime.MinValue;
+        Interlocked.Exchange(ref recipient._bankLoadTriedTicks, 0);
         Interlocked.Increment(ref recipient._lootSession);
         recipient.ClearRefusedAndFullStack();
         recipient._pendingPickups.Clear();
-        recipient._lastPickupDropID = 0;
-        recipient._lastPickupDropName = string.Empty;
+        Volatile.Write(ref recipient._lastPickup, null);
         recipient._currentDropInfos.Clear();
         recipient.OnPropertyChanged(nameof(recipient.CurrentDropInfos));
         recipient.OnPropertyChanged(nameof(recipient.CurrentDrops));
     }
+
+    private readonly object _dropMutationLock = new();
 
     private void AddDrop(ScriptDrop recipient, ItemDroppedMessage message)
     {
         if (message.AddedToInv)
             return;
 
-        if (!recipient.CurrentDropInfos.Contains(message.Item))
-            recipient._currentDropInfos.Add(message.Item);
-        else
-            recipient._currentDropInfos.Find(i => i.Equals(message.Item))!.Quantity += message.Item.Quantity;
+        lock (recipient._dropMutationLock)
+        {
+            ItemBase? existing = recipient._currentDropInfos.Find(i => i.Equals(message.Item));
+            if (existing is null)
+                recipient._currentDropInfos.Add(message.Item);
+            else
+                existing.Quantity += message.Item.Quantity;
+        }
         recipient.OnPropertyChanged(nameof(recipient.CurrentDropInfos));
         recipient.OnPropertyChanged(nameof(recipient.CurrentDrops));
     }
@@ -474,33 +517,24 @@ public partial class ScriptDrop : ObservableRecipient, IScriptDrop, IAsyncDispos
         }
     }
 
-    private bool _disposed;
+    private volatile bool _disposed;
 
     public void Dispose()
     {
         if (_disposed) return;
         _disposed = true;
         _autoLootCts.Cancel();
+        try { _autoLootTask.Wait(TimeSpan.FromSeconds(2)); } catch { }
 
-        try
-        {
-            _ctsDrops?.Cancel();
-            Wait.ForTrue(() => _taskDrops?.IsCompleted == true, null, 20);
-        }
-        catch { }
-
-        _ctsDrops?.Dispose();
-        _ctsDrops = null;
-        _taskDrops = null;
-
+        Stop();
         _timerDrops?.Dispose();
+        _autoLootCts.Dispose();
+        _bankGate.Dispose();
+        _acPickupGate.Dispose();
 
-        if (IsActive)
-        {
-            StrongReferenceMessenger.Default.UnregisterAll(this);
-            Messenger.UnregisterAll(this);
-            IsActive = false;
-        }
+        StrongReferenceMessenger.Default.UnregisterAll(this);
+        Messenger.UnregisterAll(this);
+        IsActive = false;
 
         GC.SuppressFinalize(this);
     }
@@ -510,29 +544,17 @@ public partial class ScriptDrop : ObservableRecipient, IScriptDrop, IAsyncDispos
         if (_disposed) return;
         _disposed = true;
         _autoLootCts.Cancel();
+        try { await _autoLootTask.ConfigureAwait(false); } catch { }
 
-        try
-        {
-            if (_taskDrops is not null)
-            {
-                _ctsDrops?.Cancel();
-                await _taskDrops;
-            }
-        }
-        catch { }
-
-        _ctsDrops?.Dispose();
-        _ctsDrops = null;
-        _taskDrops = null;
-
+        await StopAsync().ConfigureAwait(false);
         _timerDrops?.Dispose();
+        _autoLootCts.Dispose();
+        _bankGate.Dispose();
+        _acPickupGate.Dispose();
 
-        if (IsActive)
-        {
-            StrongReferenceMessenger.Default.UnregisterAll(this);
-            Messenger.UnregisterAll(this);
-            IsActive = false;
-        }
+        StrongReferenceMessenger.Default.UnregisterAll(this);
+        Messenger.UnregisterAll(this);
+        IsActive = false;
 
         GC.SuppressFinalize(this);
     }
