@@ -23,6 +23,7 @@ public class GameStateChannel : IDisposable
     private readonly CancellationTokenSource _cts;
     private Task? _processingTask;
     private readonly Action<GameStateChange> _stateProcessor;
+    private volatile bool _stopping;
     private volatile bool _disposed;
 
     public GameStateChannel(Action<GameStateChange> stateProcessor, int capacity = 100)
@@ -39,7 +40,7 @@ public class GameStateChannel : IDisposable
 
     public void Start()
     {
-        if (_disposed || _processingTask != null)
+        if (_disposed || _stopping || _processingTask != null)
             return;
 
         _processingTask = ProcessStateChangesAsync(_cts.Token);
@@ -47,7 +48,7 @@ public class GameStateChannel : IDisposable
 
     public async ValueTask PublishAsync(IGameStateChange change)
     {
-        if (_disposed || _cts.IsCancellationRequested)
+        if (_disposed || _stopping)
             return;
 
         GameStateChange gsc = ToGameStateChange(change);
@@ -69,7 +70,7 @@ public class GameStateChannel : IDisposable
 
     public void Publish(IGameStateChange change)
     {
-        if (_disposed || _cts.IsCancellationRequested)
+        if (_disposed || _stopping)
             return;
 
         _stateChannel.Writer.TryWrite(ToGameStateChange(change));
@@ -111,6 +112,7 @@ public class GameStateChannel : IDisposable
         if (_disposed)
             return;
 
+        _stopping = true;
         _stateChannel.Writer.TryComplete();
         _cts.Cancel();
         if (_processingTask != null)
@@ -124,6 +126,7 @@ public class GameStateChannel : IDisposable
         if (_disposed)
             return;
 
+        _stopping = true;
         _disposed = true;
         _stateChannel.Writer.TryComplete();
         _cts.Cancel();
