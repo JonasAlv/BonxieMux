@@ -837,18 +837,18 @@ public class DamageNumbers extends Module {
         return targetMC;
     }
 
-    private static function formatNumber(val:int):String {
+    private static function formatNumber(val:Number):String {
         var isNeg:Boolean = (val < 0);
-        var absVal:int = isNeg ? -val : val;
+        var absVal:Number = isNeg ? -val : val;
 
         var formatted:String = "";
         if (compactFormat) {
-            if (absVal >= 1000000) {
-                var m:Number = Math.round(absVal / 100000) / 10.0;
-                formatted = m + "M";
-            } else if (absVal >= 10000) {
-                var k:Number = Math.round(absVal / 100) / 10.0;
-                formatted = k + "K";
+            if (absVal >= 1000000000) {
+                formatted = (absVal / 1000000000.0).toFixed(2) + "B";
+            } else if (absVal >= 1000000) {
+                formatted = (absVal / 1000000.0).toFixed(2) + "M";
+            } else if (absVal >= 1000) {
+                formatted = (absVal / 1000.0).toFixed(2) + "K";
             }
         }
 
