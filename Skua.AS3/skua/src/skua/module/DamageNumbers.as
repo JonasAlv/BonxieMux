@@ -881,12 +881,9 @@ public class DamageNumbers extends Module {
 }
 }
 
-import flash.display.Bitmap;
-import flash.display.BitmapData;
 import flash.display.Sprite;
 import flash.filters.BitmapFilterQuality;
 import flash.filters.GlowFilter;
-import flash.geom.Matrix;
 import flash.text.TextField;
 import flash.text.TextFieldAutoSize;
 import flash.text.TextFormat;
@@ -894,25 +891,18 @@ import flash.text.TextFormatAlign;
 
 /**
  * Lightweight, pooled particle for floating combat text numbers.
- * Bakes the outlined TextField into a BitmapData once on spawn so per-frame
- * animation only moves/scales/fades a Bitmap with zero text or filter cost.
  */
 class DamageParticle extends Sprite {
     private static const FONT_FAMILY:String = "_sans";
-    private static const BAKE_PAD:int = 6;
 
-    // Static cached filter arrays to avoid per-particle allocations while keeping a crisp solid black outline
-    private static var FILTERS_NORMAL:Array = [new GlowFilter(0x000000, 1.0, 2, 2, 8, BitmapFilterQuality.MEDIUM)];
-    private static var FILTERS_CRIT:Array   = [new GlowFilter(0x000000, 1.0, 3, 3, 10, BitmapFilterQuality.MEDIUM)];
-    private static var FILTERS_REWARD:Array = [new GlowFilter(0x000000, 1.0, 3, 3, 8, BitmapFilterQuality.MEDIUM)];
+    // Static cached filter arrays to avoid per-particle allocations while keeping a thick crisp black outline
+    private static var FILTERS_NORMAL:Array = [new GlowFilter(0x000000, 1.0, 3, 3, 12, BitmapFilterQuality.MEDIUM)];
+    private static var FILTERS_CRIT:Array   = [new GlowFilter(0x000000, 1.0, 4, 4, 14, BitmapFilterQuality.MEDIUM)];
+    private static var FILTERS_REWARD:Array = [new GlowFilter(0x000000, 1.0, 3, 3, 12, BitmapFilterQuality.MEDIUM)];
 
-    // Shared scratch objects reused across all spawns
-    private static var _scratchTf:TextField = null;
     private static var _scratchFmt:TextFormat = new TextFormat(FONT_FAMILY, 14, 0xFFFFFF, true);
-    private static var _scratchMat:Matrix = new Matrix();
 
-    public var bmp:Bitmap;
-    private var _bd:BitmapData = null;
+    public var tf:TextField;
     public var vx:Number = 0;
     public var vy:Number = 0;
     public var life:Number = 0;
@@ -929,48 +919,11 @@ class DamageParticle extends Sprite {
         mouseChildren = false;
         visible = false;
 
-        bmp = new Bitmap(null, "auto", true);
-        addChild(bmp);
-    }
-
-    private function bakeText(text:String, color:uint, fontSize:int, filters:Array):void {
-        if (_scratchTf == null) {
-            _scratchTf = new TextField();
-            _scratchTf.autoSize = TextFieldAutoSize.CENTER;
-            _scratchTf.selectable = false;
-            _scratchTf.mouseEnabled = false;
-            _scratchFmt.align = TextFormatAlign.CENTER;
-        }
-
-        _scratchFmt.size = fontSize;
-        _scratchFmt.color = color;
-        _scratchTf.defaultTextFormat = _scratchFmt;
-        _scratchTf.text = text;
-        _scratchTf.filters = filters;
-
-        var tw:Number = _scratchTf.width;
-        var th:Number = _scratchTf.height;
-        var w:int = Math.ceil(tw) + BAKE_PAD * 2;
-        var h:int = Math.ceil(th) + BAKE_PAD * 2;
-        if (w < 1) w = 1;
-        if (h < 1) h = 1;
-
-        if (_bd == null || _bd.width < w || _bd.height < h || _bd.width > w * 2) {
-            if (_bd != null) {
-                _bd.dispose();
-            }
-            _bd = new BitmapData(w, h, true, 0x00000000);
-            bmp.bitmapData = _bd;
-        } else {
-            _bd.fillRect(_bd.rect, 0x00000000);
-        }
-
-        _scratchMat.tx = (_bd.width - tw) * 0.5;
-        _scratchMat.ty = (_bd.height - th) * 0.5;
-        _bd.draw(_scratchTf, _scratchMat, null, null, null, true);
-
-        bmp.x = -_bd.width * 0.5;
-        bmp.y = -_bd.height * 0.5;
+        tf = new TextField();
+        tf.autoSize = TextFieldAutoSize.CENTER;
+        tf.selectable = false;
+        tf.mouseEnabled = false;
+        addChild(tf);
     }
 
     public function spawn(text:String, color:uint, fontSize:int, isCritical:Boolean, startX:Number, startY:Number, isDamageOverTime:Boolean):void {
@@ -981,7 +934,16 @@ class DamageParticle extends Sprite {
         life = 0;
         maxLife = isCrit ? 1.05 : (isDot ? 0.95 : 0.85);
 
-        bakeText(text, color, fontSize, isCrit ? FILTERS_CRIT : FILTERS_NORMAL);
+        _scratchFmt.size = fontSize;
+        _scratchFmt.color = color;
+        _scratchFmt.align = TextFormatAlign.CENTER;
+        tf.defaultTextFormat = _scratchFmt;
+        tf.text = text;
+
+        tf.filters = isCrit ? FILTERS_CRIT : FILTERS_NORMAL;
+
+        tf.x = -tf.width * 0.5;
+        tf.y = -tf.height * 0.5;
 
         x = startX;
         y = startY;
@@ -1018,7 +980,16 @@ class DamageParticle extends Sprite {
         life = 0;
         maxLife = 1.25;
 
-        bakeText(text, color, fontSize, FILTERS_REWARD);
+        _scratchFmt.size = fontSize;
+        _scratchFmt.color = color;
+        _scratchFmt.align = TextFormatAlign.CENTER;
+        tf.defaultTextFormat = _scratchFmt;
+        tf.text = text;
+
+        tf.filters = FILTERS_REWARD;
+
+        tf.x = -tf.width * 0.5;
+        tf.y = -tf.height * 0.5;
 
         x = startX;
         y = startY;
