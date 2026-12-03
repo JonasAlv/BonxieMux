@@ -243,6 +243,9 @@ public partial class ScriptOption : ObservableRecipient, IScriptOption, IOptionD
             try
             {
                 LagKiller = true;
+                DisableFX = true;
+                HidePlayers = true;
+                DamageNumbers = false;
             }
             finally
             {
@@ -366,6 +369,9 @@ public partial class ScriptOption : ObservableRecipient, IScriptOption, IOptionD
             try
             {
                 LagKiller = false;
+                DisableFX = false;
+                HidePlayers = false;
+                DamageNumbers = true;
             }
             finally
             {
