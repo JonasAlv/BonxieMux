@@ -144,9 +144,7 @@ public partial class GetScriptsService : ObservableObject, IGetScriptsService
                 // Save cache to disk
                 try
                 {
-                    string dir = Path.GetDirectoryName(cacheFile)!;
-                    if (!Directory.Exists(dir)) Directory.CreateDirectory(dir);
-                    await File.WriteAllTextAsync(cacheFile, content, token).ConfigureAwait(false);
+                    await WriteFileAtomicAsync(cacheFile, content, token).ConfigureAwait(false);
                 }
                 catch { }
             }
@@ -163,9 +161,10 @@ public partial class GetScriptsService : ObservableObject, IGetScriptsService
         }
         else if (!refresh && File.Exists(cacheFile) && (DateTime.UtcNow - File.GetLastWriteTimeUtc(cacheFile)) > TimeSpan.FromHours(12))
         {
-            // Cache was served immediately, but is older than 12 hours: trigger background refresh silently!
+            // Cache was served immediately, but is older than 12 hours: trigger background refresh silently under _fetchGate.
             _ = Task.Run(async () =>
             {
+                await _fetchGate.WaitAsync().ConfigureAwait(false);
                 try
                 {
                     using HttpResponseMessage response = await ValidatedHttpExtensions.GetAsync(HttpClients.GitHubRaw, _rawScriptsJsonUrl, CancellationToken.None).ConfigureAwait(false);
@@ -175,9 +174,7 @@ public partial class GetScriptsService : ObservableObject, IGetScriptsService
                         var freshScripts = JsonConvert.DeserializeObject<List<ScriptInfo>>(content);
                         if (freshScripts != null && freshScripts.Any())
                         {
-                            string dir = Path.GetDirectoryName(cacheFile)!;
-                            if (!Directory.Exists(dir)) Directory.CreateDirectory(dir);
-                            await File.WriteAllTextAsync(cacheFile, content).ConfigureAwait(false);
+                            await WriteFileAtomicAsync(cacheFile, content, CancellationToken.None).ConfigureAwait(false);
                             _dispatcherService.Invoke(() =>
                             {
                                 _scripts.ReplaceRange(freshScripts);
@@ -189,6 +186,10 @@ public partial class GetScriptsService : ObservableObject, IGetScriptsService
                 catch (Exception ex)
                 {
                     Trace.WriteLine($"Background script refresh failed: {ex.Message}");
+                }
+                finally
+                {
+                    _fetchGate.Release();
                 }
             });
         }
@@ -496,14 +497,34 @@ public partial class GetScriptsService : ObservableObject, IGetScriptsService
                     return true;
             }
 
-            string temporaryFile = destination + ".tmp";
-            await File.WriteAllTextAsync(temporaryFile, content).ConfigureAwait(false);
-            File.Move(temporaryFile, destination, true);
+            await WriteFileAtomicAsync(destination, content, CancellationToken.None).ConfigureAwait(false);
             return true;
         }
         catch
         {
             return false;
+        }
+    }
+
+    private static async Task WriteFileAtomicAsync(string destination, string content, CancellationToken token)
+    {
+        string? directory = Path.GetDirectoryName(destination);
+        if (!string.IsNullOrEmpty(directory))
+            Directory.CreateDirectory(directory);
+
+        string temporaryFile = $"{destination}.{Environment.ProcessId}.{Guid.NewGuid():N}.tmp";
+        try
+        {
+            await File.WriteAllTextAsync(temporaryFile, content, token).ConfigureAwait(false);
+            File.Move(temporaryFile, destination, true);
+            temporaryFile = string.Empty;
+        }
+        finally
+        {
+            if (!string.IsNullOrEmpty(temporaryFile))
+            {
+                try { File.Delete(temporaryFile); } catch { }
+            }
         }
     }
 
@@ -694,7 +715,16 @@ public partial class GetScriptsService : ObservableObject, IGetScriptsService
 
             progress?.Report($"Found {scriptChangedFiles.Count} changed scripts. Updating...");
 
-            List<ScriptInfo> scripts = await GetScriptsInfo(true, token);
+            List<ScriptInfo> scripts;
+            await _fetchGate.WaitAsync(token).ConfigureAwait(false);
+            try
+            {
+                scripts = await GetScriptsInfo(true, token).ConfigureAwait(false);
+            }
+            finally
+            {
+                _fetchGate.Release();
+            }
             List<ScriptInfo> scriptsToUpdate = scripts.Where(s => scriptChangedFiles.Contains(s.FilePath)).ToList();
 
             int updated = 0;

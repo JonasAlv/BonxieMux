@@ -235,8 +235,18 @@ public class UnifiedSettingsService : ISettingsService, IDisposable
     {
         lock (_lock)
         {
+            bool acquired = false;
             try
             {
+                acquired = AcquireSettingsLock();
+                if (!acquired)
+                {
+                    Console.WriteLine($"Skipping settings save for '{key}': settings lock timeout.");
+                    return;
+                }
+
+                LoadSettingsFromDisk();
+
                 PropertyInfo? sharedProp = FindPropertyByJsonName(_root.Shared.GetType(), key);
                 if (sharedProp != null)
                 {
@@ -261,6 +271,10 @@ public class UnifiedSettingsService : ISettingsService, IDisposable
             {
                 Console.WriteLine($"Error setting value for key '{key}': {ex.Message}");
             }
+            finally
+            {
+                ReleaseSettingsLock(acquired);
+            }
         }
     }
 
@@ -284,6 +298,12 @@ public class UnifiedSettingsService : ISettingsService, IDisposable
 
     private void LoadSettings()
     {
+        if (LoadSettingsFromDisk())
+            SaveSettings();
+    }
+
+    private bool LoadSettingsFromDisk()
+    {
         try
         {
             if (File.Exists(ClientFileSources.SkuaSettingsDIR))
@@ -306,13 +326,10 @@ public class UnifiedSettingsService : ISettingsService, IDisposable
                     _root.Client.InitializeDefaults();
                     _root.Manager.InitializeDefaults();
 
-                    if (CleanupDeprecatedKeys())
-                        SaveSettings();
+                    return CleanupDeprecatedKeys();
                 }
-                else
-                {
-                    _root = SettingsRoot.CreateDefaults();
-                }
+
+                _root = SettingsRoot.CreateDefaults();
             }
         }
         catch (Exception ex)
@@ -321,17 +338,24 @@ public class UnifiedSettingsService : ISettingsService, IDisposable
             BackupCorruptFile();
             _root = SettingsRoot.CreateDefaults();
         }
+        return false;
     }
 
     private void SaveSettings()
     {
         bool acquired = false;
+        string? tempFile = null;
         try
         {
             acquired = AcquireSettingsLock();
+            if (!acquired)
+            {
+                Console.WriteLine("Skipping settings save: settings lock timeout.");
+                return;
+            }
 
             ClientFileSources.RestrictDirectoryPermissions(ClientFileSources.SkuaDIR);
-            string tempFile = ClientFileSources.SkuaSettingsDIR + ".tmp";
+            tempFile = $"{ClientFileSources.SkuaSettingsDIR}.{Environment.ProcessId}.{Guid.NewGuid():N}.tmp";
 
             JsonSerializerOptions options = GetJsonOptions();
             string json = JsonSerializer.Serialize(_root, options);
@@ -339,6 +363,7 @@ public class UnifiedSettingsService : ISettingsService, IDisposable
             ClientFileSources.RestrictFilePermissions(tempFile);
 
             File.Move(tempFile, ClientFileSources.SkuaSettingsDIR, overwrite: true);
+            tempFile = null;
             ClientFileSources.RestrictFilePermissions(ClientFileSources.SkuaSettingsDIR);
         }
         catch (Exception ex)
@@ -347,6 +372,10 @@ public class UnifiedSettingsService : ISettingsService, IDisposable
         }
         finally
         {
+            if (tempFile is not null)
+            {
+                try { File.Delete(tempFile); } catch { }
+            }
             ReleaseSettingsLock(acquired);
         }
     }
@@ -449,8 +478,24 @@ public class UnifiedSettingsService : ISettingsService, IDisposable
     {
         lock (_lock)
         {
-            _root.Shared.ApplicationVersion = ClientFileSources.AssemblyVersion;
-            SaveSettings();
+            bool acquired = false;
+            try
+            {
+                acquired = AcquireSettingsLock();
+                if (!acquired)
+                {
+                    Console.WriteLine("Skipping SetApplicationVersion: settings lock timeout.");
+                    return;
+                }
+
+                LoadSettingsFromDisk();
+                _root.Shared.ApplicationVersion = ClientFileSources.AssemblyVersion;
+                SaveSettings();
+            }
+            finally
+            {
+                ReleaseSettingsLock(acquired);
+            }
         }
     }
 

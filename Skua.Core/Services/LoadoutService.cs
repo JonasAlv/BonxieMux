@@ -143,6 +143,7 @@ public class LoadoutService : ILoadoutService, IDisposable
 
     private void EnsureLoaded()
     {
+        bool changed = false;
         lock (_loadoutsLock)
         {
             if (!_bot.Player.LoggedIn || string.IsNullOrWhiteSpace(_bot.Player.Username))
@@ -151,18 +152,23 @@ public class LoadoutService : ILoadoutService, IDisposable
                 {
                     _currentUsername = string.Empty;
                     _loadouts.Clear();
-                    LoadoutsChanged?.Invoke();
+                    changed = true;
                 }
-                return;
             }
-
-            string account = Account;
-            if (_currentUsername != account)
+            else
             {
-                _currentUsername = account;
-                LoadFromFile();
+                string account = Account;
+                if (_currentUsername != account)
+                {
+                    _currentUsername = account;
+                    LoadFromFileLocked();
+                    changed = true;
+                }
             }
         }
+
+        if (changed)
+            LoadoutsChanged?.Invoke();
     }
 
     private void Events_PlayerLoggedOut()
@@ -198,46 +204,66 @@ public class LoadoutService : ILoadoutService, IDisposable
         lock (_loadoutsLock)
         {
             _currentUsername = Account;
-            LoadFromFile();
+            LoadFromFileLocked();
         }
+        LoadoutsChanged?.Invoke();
     }
 
     private void LoadFromFile()
     {
         lock (_loadoutsLock)
-        {
-            _loadouts.Clear();
-
-            if (File.Exists(LoadoutsFile))
-            {
-                try
-                {
-                    var content = File.ReadAllText(LoadoutsFile);
-                    _loadouts = Newtonsoft.Json.JsonConvert.DeserializeObject<List<LoadoutProfile>>(content) ?? new List<LoadoutProfile>();
-                }
-                catch (System.Exception ex)
-                {
-                    _logger.ScriptLog($"[Loadouts] Failed to load loadouts from file: {ex.Message}");
-                }
-            }
-        }
+            LoadFromFileLocked();
 
         LoadoutsChanged?.Invoke();
+    }
+
+    private void LoadFromFileLocked()
+    {
+        _loadouts.Clear();
+
+        if (File.Exists(LoadoutsFile))
+        {
+            try
+            {
+                var content = File.ReadAllText(LoadoutsFile);
+                _loadouts = Newtonsoft.Json.JsonConvert.DeserializeObject<List<LoadoutProfile>>(content) ?? new List<LoadoutProfile>();
+            }
+            catch (System.Exception ex)
+            {
+                _logger.ScriptLog($"[Loadouts] Failed to load loadouts from file: {ex.Message}");
+            }
+        }
     }
 
     private void SaveToFile()
     {
         if (!_bot.Player.LoggedIn) return;
+        string? tempFile = null;
         try
         {
-            string json;
             lock (_loadoutsLock)
-                json = Newtonsoft.Json.JsonConvert.SerializeObject(_loadouts, Newtonsoft.Json.Formatting.Indented);
-            File.WriteAllText(LoadoutsFile, json);
+            {
+                string target = LoadoutsFile;
+                string? dir = Path.GetDirectoryName(target);
+                if (!string.IsNullOrEmpty(dir))
+                    Directory.CreateDirectory(dir);
+                string json = Newtonsoft.Json.JsonConvert.SerializeObject(_loadouts, Newtonsoft.Json.Formatting.Indented);
+                tempFile = $"{target}.{Environment.ProcessId}.{Guid.NewGuid():N}.tmp";
+                File.WriteAllText(tempFile, json);
+                File.Move(tempFile, target, overwrite: true);
+                tempFile = null;
+            }
         }
         catch (System.Exception ex)
         {
             _logger.ScriptLog($"[Loadouts] Failed to save loadouts to file: {ex.Message}");
+        }
+        finally
+        {
+            if (tempFile is not null)
+            {
+                try { File.Delete(tempFile); } catch { }
+            }
         }
     }
 
