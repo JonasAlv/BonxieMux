@@ -1,6 +1,7 @@
 package skua.module {
 import flash.display.DisplayObject;
 import flash.display.DisplayObjectContainer;
+import flash.display.MovieClip;
 import flash.display.Sprite;
 import flash.display.Stage;
 import flash.events.Event;
@@ -32,8 +33,11 @@ public class DamageNumbers extends Module {
 
     // Object pool
     private static const POOL_SIZE:int = 80;
-    private static var _pool:Array = [];
+    private static var _free:Array = [];
+    private static var _active:Array = [];
+    private static var _totalAllocated:int = 0;
     private static var _lastFrameTime:int = 0;
+    private static var _scratchPoint:Point = new Point();
 
     // State
     private static var _container:Sprite = null;
@@ -70,7 +74,7 @@ public class DamageNumbers extends Module {
     override public function onToggle(game:*):void {
         if (enabled) {
             ensureInitialized(game);
-            if (_ticker != null && !_ticker.running) {
+            if (_active.length > 0 && _ticker != null && !_ticker.running) {
                 _lastFrameTime = getTimer();
                 _ticker.start();
             }
@@ -150,19 +154,11 @@ public class DamageNumbers extends Module {
         _container.mouseEnabled = false;
         _container.mouseChildren = false;
 
-        _pool = [];
-        for (var i:int = 0; i < POOL_SIZE; i++) {
-            var p:DamageParticle = new DamageParticle();
-            _pool.push(p);
-            _container.addChild(p);
-        }
-
-        // Timer fires independently of the stage ENTER_FRAME loop so it never interferes with input handlers.
+        // Timer only runs while active particles exist (0 idle CPU cost).
         _lastFrameTime = getTimer();
         if (_ticker == null) {
             _ticker = new Timer(1000 / 60, 0);
             _ticker.addEventListener(TimerEvent.TIMER, onTick);
-            _ticker.start();
         }
     }
 
@@ -185,8 +181,11 @@ public class DamageNumbers extends Module {
         if (_instance == null || !_instance.enabled) {
             return;
         }
+        if (_hookedStage != null && _hookedStage.frameRate <= 4) {
+            return;
+        }
         var obj:* = e.target;
-        if (obj == null) {
+        if (!(obj is MovieClip)) {
             return;
         }
         try {
@@ -199,42 +198,49 @@ public class DamageNumbers extends Module {
     }
 
     private static function onTick(e:TimerEvent):void {
+        if (_active.length == 0 || _instance == null || !_instance.enabled || _container == null) {
+            if (_ticker != null && _ticker.running) {
+                _ticker.stop();
+            }
+            return;
+        }
+
         var now:int = getTimer();
         var dt:Number = (now - _lastFrameTime) / 1000.0;
         _lastFrameTime = now;
         if (dt > 0.1) dt = 0.1;
 
-        if (_container == null) {
-            return;
-        }
-
         var game:* = Main.instance != null ? Main.instance.getGame() : null;
-        ensureSocketHook(game);
-
-        var modEnabled:Boolean = (_instance != null && _instance.enabled);
         var active:Boolean = isInGame(game);
-
-        if (active && modEnabled) {
-            ensureInitialized(game);
-        }
-
-        syncNativeDisplay(game, active && modEnabled);
-
         var stageObj:Stage = _container.stage;
         var throttled:Boolean = (stageObj != null && stageObj.frameRate <= 4);
         var worldVisible:Boolean = (game != null && game.world != null && game.world.visible !== false);
-        var showLayer:Boolean = (active && modEnabled && worldVisible && !throttled);
+        var showLayer:Boolean = (active && worldVisible && !throttled);
 
         _container.visible = showLayer;
         if (!showLayer) {
+            clearActiveParticles();
+            if (_ticker != null && _ticker.running) {
+                _ticker.stop();
+            }
             return;
         }
 
-        for (var i:int = 0; i < _pool.length; i++) {
-            var p:DamageParticle = _pool[i] as DamageParticle;
-            if (p != null && p.inUse) {
-                p.step(dt);
+        for (var i:int = _active.length - 1; i >= 0; i--) {
+            var p:DamageParticle = _active[i] as DamageParticle;
+            if (p == null || !p.step(dt)) {
+                if (p != null) {
+                    if (p.parent == _container) {
+                        _container.removeChild(p);
+                    }
+                    _free.push(p);
+                }
+                _active.splice(i, 1);
             }
+        }
+
+        if (_active.length == 0 && _ticker != null && _ticker.running) {
+            _ticker.stop();
         }
     }
 
@@ -292,12 +298,17 @@ public class DamageNumbers extends Module {
     }
 
     private static function clearActiveParticles():void {
-        for (var i:int = 0; i < _pool.length; i++) {
-            var p:DamageParticle = _pool[i] as DamageParticle;
+        for (var i:int = _active.length - 1; i >= 0; i--) {
+            var p:DamageParticle = _active[i] as DamageParticle;
             if (p != null) {
                 p.release();
+                if (_container != null && p.parent == _container) {
+                    _container.removeChild(p);
+                }
+                _free.push(p);
             }
         }
+        _active.length = 0;
     }
 
     // -------------------------------------------------------------------------
@@ -688,26 +699,31 @@ public class DamageNumbers extends Module {
     }
 
     private static function acquireParticle():DamageParticle {
-        var oldestIdx:int = 0;
-        var maxLifeFound:Number = -1.0;
-        for (var i:int = 0; i < _pool.length; i++) {
-            var p:DamageParticle = _pool[i] as DamageParticle;
-            if (!p.inUse) {
-                if (_container != null && _container.numChildren > 1) {
-                    _container.setChildIndex(p, _container.numChildren - 1);
-                }
-                return p;
-            }
-            if (p.life > maxLifeFound) {
-                maxLifeFound = p.life;
-                oldestIdx = i;
-            }
+        var p:DamageParticle = null;
+        if (_free.length > 0) {
+            p = _free.pop() as DamageParticle;
+        } else if (_totalAllocated < POOL_SIZE) {
+            p = new DamageParticle();
+            _totalAllocated++;
+        } else if (_active.length > 0) {
+            // Recycle the oldest active particle (front of _active)
+            p = _active.shift() as DamageParticle;
         }
-        var recycled:DamageParticle = _pool[oldestIdx] as DamageParticle;
-        if (_container != null && _container.numChildren > 1) {
-            _container.setChildIndex(recycled, _container.numChildren - 1);
+
+        if (p == null) {
+            return null;
         }
-        return recycled;
+
+        if (_container != null) {
+            _container.addChild(p);
+        }
+        _active.push(p);
+
+        if (_ticker != null && !_ticker.running) {
+            _lastFrameTime = getTimer();
+            _ticker.start();
+        }
+        return p;
     }
 
     private static function computeTargetScreenCenter(targetMC:*, fallbackY:Number, bodyFraction:Number, clampMinHeight:Number):Point {
@@ -733,7 +749,9 @@ public class DamageNumbers extends Module {
 
         var globalCenter:Point = null;
         try {
-            globalCenter = targetMC.localToGlobal(new Point(localCenterX, localCenterY));
+            _scratchPoint.x = localCenterX;
+            _scratchPoint.y = localCenterY;
+            globalCenter = targetMC.localToGlobal(_scratchPoint);
         } catch (ptErr:Error) {
             return null;
         }
@@ -863,9 +881,12 @@ public class DamageNumbers extends Module {
 }
 }
 
+import flash.display.Bitmap;
+import flash.display.BitmapData;
 import flash.display.Sprite;
 import flash.filters.BitmapFilterQuality;
 import flash.filters.GlowFilter;
+import flash.geom.Matrix;
 import flash.text.TextField;
 import flash.text.TextFieldAutoSize;
 import flash.text.TextFormat;
@@ -873,16 +894,25 @@ import flash.text.TextFormatAlign;
 
 /**
  * Lightweight, pooled particle for floating combat text numbers.
+ * Bakes the outlined TextField into a BitmapData once on spawn so per-frame
+ * animation only moves/scales/fades a Bitmap with zero text or filter cost.
  */
 class DamageParticle extends Sprite {
     private static const FONT_FAMILY:String = "_sans";
+    private static const BAKE_PAD:int = 6;
 
     // Static cached filter arrays to avoid per-particle allocations while keeping a crisp solid black outline
     private static var FILTERS_NORMAL:Array = [new GlowFilter(0x000000, 1.0, 2, 2, 8, BitmapFilterQuality.MEDIUM)];
     private static var FILTERS_CRIT:Array   = [new GlowFilter(0x000000, 1.0, 3, 3, 10, BitmapFilterQuality.MEDIUM)];
     private static var FILTERS_REWARD:Array = [new GlowFilter(0x000000, 1.0, 3, 3, 8, BitmapFilterQuality.MEDIUM)];
 
-    public var tf:TextField;
+    // Shared scratch objects reused across all spawns
+    private static var _scratchTf:TextField = null;
+    private static var _scratchFmt:TextFormat = new TextFormat(FONT_FAMILY, 14, 0xFFFFFF, true);
+    private static var _scratchMat:Matrix = new Matrix();
+
+    public var bmp:Bitmap;
+    private var _bd:BitmapData = null;
     public var vx:Number = 0;
     public var vy:Number = 0;
     public var life:Number = 0;
@@ -899,11 +929,48 @@ class DamageParticle extends Sprite {
         mouseChildren = false;
         visible = false;
 
-        tf = new TextField();
-        tf.autoSize = TextFieldAutoSize.CENTER;
-        tf.selectable = false;
-        tf.mouseEnabled = false;
-        addChild(tf);
+        bmp = new Bitmap(null, "auto", true);
+        addChild(bmp);
+    }
+
+    private function bakeText(text:String, color:uint, fontSize:int, filters:Array):void {
+        if (_scratchTf == null) {
+            _scratchTf = new TextField();
+            _scratchTf.autoSize = TextFieldAutoSize.CENTER;
+            _scratchTf.selectable = false;
+            _scratchTf.mouseEnabled = false;
+            _scratchFmt.align = TextFormatAlign.CENTER;
+        }
+
+        _scratchFmt.size = fontSize;
+        _scratchFmt.color = color;
+        _scratchTf.defaultTextFormat = _scratchFmt;
+        _scratchTf.text = text;
+        _scratchTf.filters = filters;
+
+        var tw:Number = _scratchTf.width;
+        var th:Number = _scratchTf.height;
+        var w:int = Math.ceil(tw) + BAKE_PAD * 2;
+        var h:int = Math.ceil(th) + BAKE_PAD * 2;
+        if (w < 1) w = 1;
+        if (h < 1) h = 1;
+
+        if (_bd == null || _bd.width < w || _bd.height < h || _bd.width > w * 2) {
+            if (_bd != null) {
+                _bd.dispose();
+            }
+            _bd = new BitmapData(w, h, true, 0x00000000);
+            bmp.bitmapData = _bd;
+        } else {
+            _bd.fillRect(_bd.rect, 0x00000000);
+        }
+
+        _scratchMat.tx = (_bd.width - tw) * 0.5;
+        _scratchMat.ty = (_bd.height - th) * 0.5;
+        _bd.draw(_scratchTf, _scratchMat, null, null, null, true);
+
+        bmp.x = -_bd.width * 0.5;
+        bmp.y = -_bd.height * 0.5;
     }
 
     public function spawn(text:String, color:uint, fontSize:int, isCritical:Boolean, startX:Number, startY:Number, isDamageOverTime:Boolean):void {
@@ -914,16 +981,7 @@ class DamageParticle extends Sprite {
         life = 0;
         maxLife = isCrit ? 1.05 : (isDot ? 0.95 : 0.85);
 
-        var fmt:TextFormat = new TextFormat(FONT_FAMILY, fontSize, color, true);
-        fmt.align = TextFormatAlign.CENTER;
-        tf.defaultTextFormat = fmt;
-        tf.text = text;
-
-        // Crisp opaque black pixel outline for contrast against bright spell effects and backgrounds
-        tf.filters = isCrit ? FILTERS_CRIT : FILTERS_NORMAL;
-
-        tf.x = -tf.width * 0.5;
-        tf.y = -tf.height * 0.5;
+        bakeText(text, color, fontSize, isCrit ? FILTERS_CRIT : FILTERS_NORMAL);
 
         x = startX;
         y = startY;
@@ -960,15 +1018,7 @@ class DamageParticle extends Sprite {
         life = 0;
         maxLife = 1.25;
 
-        var fmt:TextFormat = new TextFormat(FONT_FAMILY, fontSize, color, true);
-        fmt.align = TextFormatAlign.CENTER;
-        tf.defaultTextFormat = fmt;
-        tf.text = text;
-
-        tf.filters = FILTERS_REWARD;
-
-        tf.x = -tf.width * 0.5;
-        tf.y = -tf.height * 0.5;
+        bakeText(text, color, fontSize, FILTERS_REWARD);
 
         x = startX;
         y = startY;
