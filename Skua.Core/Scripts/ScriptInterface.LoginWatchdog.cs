@@ -382,10 +382,23 @@ public partial class ScriptInterface
     private void WatchdogRelogin(int delay)
     {
         CancellationTokenSource cts = new();
+        CancellationTokenSource? previousCts;
         lock (_reloginLock)
         {
+            if (_disposed || Servers.IsIntentionalLogout)
+            {
+                _waitForLogin = false;
+                cts.Dispose();
+                return;
+            }
+            previousCts = _reloginCTS;
             _reloginCTS = cts;
             _waitForLogin = true;
+        }
+        if (previousCts is not null)
+        {
+            try { previousCts.Cancel(); } catch (ObjectDisposedException) { }
+            try { previousCts.Dispose(); } catch { }
         }
         try
         {
@@ -468,6 +481,12 @@ public partial class ScriptInterface
                 return;
             }
 
+            if (_disposed || Servers.IsIntentionalLogout)
+            {
+                _waitForLogin = false;
+                return;
+            }
+
             // Same path as auto re-login: picks a server (avoiding the one that got stuck), logs in,
             // and restarts the script if one was running.
             // Spread out: when AQW hiccups, every client in the army recovers at once.
@@ -511,9 +530,9 @@ public partial class ScriptInterface
             // With Auto Relogin on, VibeSkua's own re-login takes care of it; give it a moment to start.
             for (int i = 0; i < 20 && Options.AutoRelogin && !_waitForLogin && !_disposed; i++)
                 await Task.Delay(500);
-            if (_disposed || _waitForLogin || _wdBusy || (Player.Playing && Flash.IsWorldLoaded))
+            if (_disposed || Servers.IsIntentionalLogout || _waitForLogin || _wdBusy || (Player.Playing && Flash.IsWorldLoaded))
             {
-                if (!_disposed)
+                if (!_disposed && !Servers.IsIntentionalLogout)
                     WdLog(" the game window restarted while in game (crash, freeze, memory limit or graphics switch); auto relogin is logging back in.");
                 return;
             }
@@ -523,13 +542,23 @@ public partial class ScriptInterface
                 WdLog(" no saved login for this client, log in again by hand.");
                 return;
             }
-            _waitForLogin = true;
+            lock (_reloginLock)
+            {
+                if (_disposed || Servers.IsIntentionalLogout)
+                    return;
+                _waitForLogin = true;
+            }
             // The old run was talking to the crashed player; stop it so it can start fresh once back in
             // game (VibeSkua refuses to start a script that is still running).
             if (Manager.ScriptRunning)
             {
                 WdLog(" stopping the script; it starts again once back in game.");
                 await Manager.StopScript();
+            }
+            if (_disposed || Servers.IsIntentionalLogout)
+            {
+                _waitForLogin = false;
+                return;
             }
             WatchdogRelogin(3000 + Random.Shared.Next(0, 5000));
         });

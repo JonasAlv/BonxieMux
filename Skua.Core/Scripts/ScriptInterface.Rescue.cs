@@ -579,12 +579,18 @@ public partial class ScriptInterface
             {
                 if (session is not null)
                 {
+                    bool restoredQuests = false;
                     if (ownQuests is not null && session.InOriginalSession && Player.Playing && Flash.IsWorldLoaded)
+                    {
                         SetQuestStrings(ownQuests);
+                        restoredQuests = true;
+                    }
                     WdLog($" rescue ending; interrupted={session.Interrupted}, in game={Player.Playing && Flash.IsWorldLoaded}; returning to {session.Room}.");
                     _rsPhase = "Returning / restoring original state";
                     if (_rsOutcome.Length == 0) _rsOutcome = session.Interrupted ? "Interrupted by another action." : "Rescue ended; restoring original state.";
                     await session.CompleteAsync();
+                    if (!restoredQuests && ownQuests is not null && session.InOriginalSession && Player.Playing && Flash.IsWorldLoaded)
+                        SetQuestStrings(ownQuests);
                 }
             }
             catch (Exception ex) { _rsOutcome = "Cleanup could not finish; see the local log."; WdLog($" rescue cleanup failed: {ex.Message}"); }

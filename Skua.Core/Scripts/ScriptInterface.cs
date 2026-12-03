@@ -319,7 +319,8 @@ public partial class ScriptInterface : IScriptInterface, IScriptInterfaceManager
             }
         }
 
-        await Wait.ForTrueAsync(() => !_timerRunning, 20).ConfigureAwait(false);
+        for (int i = 0; i < 20 && _timerRunning; i++)
+            await Task.Delay(100).ConfigureAwait(false);
 
         lock (_lifecycleLock)
         {

@@ -519,7 +519,8 @@ public partial class ScriptManager : ObservableObject, IScriptManager, IDisposab
         }
 
         await autoStop.ConfigureAwait(false);
-        await Wait.ForTrueAsync(() => Volatile.Read(ref _scriptCts) == null, 30).ConfigureAwait(false);
+        for (int i = 0; i < 30 && Volatile.Read(ref _scriptCts) is not null; i++)
+            await Task.Delay(100).ConfigureAwait(false);
 
         Thread? thread;
         lock (_threadLock)
@@ -852,6 +853,9 @@ public partial class ScriptManager : ObservableObject, IScriptManager, IDisposab
 
             if (newlinePos < 0)
                 break;
+            if (newlinePos < 0)
+                break;
+
             start += newlinePos + 1;
         }
 
@@ -1309,6 +1313,9 @@ public partial class ScriptManager : ObservableObject, IScriptManager, IDisposab
                         dependencies.Add(includePath);
                 }
             }
+
+            if (newlinePos < 0)
+                break;
 
             start += newlinePos + 1;
         }
