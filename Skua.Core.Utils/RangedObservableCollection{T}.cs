@@ -17,7 +17,6 @@ public class RangedObservableCollection<T> : ObservableCollection<T>
 {
     private const string CountName = "Count";
     private const string IndexerName = "Item[]";
-    private readonly object _lock = new();
 
     /// <summary>
     /// Initializes a new instance of RangedObservableCollection that is empty and has default initial capacity.
@@ -50,16 +49,17 @@ public class RangedObservableCollection<T> : ObservableCollection<T>
     /// <exception cref="ArgumentNullException"> <paramref name="collection"/> is a null reference </exception>
     public void AddRange(IEnumerable<T> collection)
     {
-        if (collection?.Any() != true)
+        if (collection is null)
             return;
 
         CheckReentrancy();
 
-        lock (_lock)
-        {
-            foreach (T i in collection)
-                Items.Add(i);
-        }
+        int startCount = Items.Count;
+        foreach (T i in collection)
+            Items.Add(i);
+
+        if (Items.Count == startCount)
+            return;
 
         OnCountPropertyChanged();
         OnIndexerPropertyChanged();
@@ -82,12 +82,9 @@ public class RangedObservableCollection<T> : ObservableCollection<T>
 
         CheckReentrancy();
 
-        lock (_lock)
-        {
-            Items.Clear();
-            foreach (T i in collection)
-                Items.Add(i);
-        }
+        Items.Clear();
+        foreach (T i in collection)
+            Items.Add(i);
 
         OnCountPropertyChanged();
         OnIndexerPropertyChanged();
@@ -105,25 +102,19 @@ public class RangedObservableCollection<T> : ObservableCollection<T>
     /// <exception cref="ArgumentNullException"> <paramref name="collection"/> is a null reference </exception>
     public void RemoveRange(IEnumerable<T> collection)
     {
-        if (collection?.Any() != true)
+        if (collection is null)
             return;
 
         CheckReentrancy();
 
-        List<T> changedItems = new(collection);
-        lock (_lock)
+        bool changed = false;
+        foreach (T item in collection)
         {
-            for (int i = 0; i < changedItems.Count; i++)
-            {
-                if (!Items.Remove(changedItems[i]))
-                {
-                    changedItems.RemoveAt(i);
-                    i--;
-                }
-            }
+            if (Items.Remove(item))
+                changed = true;
         }
 
-        if (changedItems.Count > 0)
+        if (changed)
         {
             OnCountPropertyChanged();
             OnIndexerPropertyChanged();
@@ -142,11 +133,8 @@ public class RangedObservableCollection<T> : ObservableCollection<T>
 
         CheckReentrancy();
 
-        lock (_lock)
-        {
-            Items.Clear();
-            Items.Add(item);
-        }
+        Items.Clear();
+        Items.Add(item);
 
         OnCountPropertyChanged();
         OnIndexerPropertyChanged();

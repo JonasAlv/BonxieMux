@@ -24,7 +24,7 @@ public static class StringUtils
 
     public static bool IsNumber(this string text)
     {
-        return !RemoveLetter.IsMatch(text);
+        return !string.IsNullOrEmpty(text) && !RemoveLetter.IsMatch(text);
     }
 
     public static string JoinWithPipeCharacter(this IEnumerable<string> items)

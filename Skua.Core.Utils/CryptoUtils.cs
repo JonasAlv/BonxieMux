@@ -116,16 +116,28 @@ public static class CryptoUtils
         return "enc2:" + Convert.ToBase64String(combined);
     }
 
-    public static string Decrypt(string cipherText)
+    public static bool TryDecrypt(string? cipherText, out string plainText)
     {
-        if (string.IsNullOrEmpty(cipherText) || !cipherText.StartsWith("enc2:", StringComparison.Ordinal))
-            return cipherText;
+        if (string.IsNullOrEmpty(cipherText))
+        {
+            plainText = string.Empty;
+            return true;
+        }
+
+        if (!cipherText.StartsWith("enc2:", StringComparison.Ordinal))
+        {
+            plainText = cipherText;
+            return true;
+        }
 
         try
         {
             byte[] combined = Convert.FromBase64String(cipherText.Substring(5));
             if (combined.Length < GcmNonceBytes + GcmTagBytes)
-                return cipherText;
+            {
+                plainText = string.Empty;
+                return false;
+            }
 
             byte[] key = GetOrCreateMasterKey();
             int cipherLen = combined.Length - GcmNonceBytes - GcmTagBytes;
@@ -137,12 +149,19 @@ public static class CryptoUtils
 
             using AesGcm aesGcm = new(key, GcmTagBytes);
             aesGcm.Decrypt(nonce, cipher, tag, plainBytes);
-            return Encoding.UTF8.GetString(plainBytes);
+            plainText = Encoding.UTF8.GetString(plainBytes);
+            return true;
         }
         catch (Exception ex)
         {
             System.Diagnostics.Trace.WriteLine($"[CryptoUtils.Decrypt] Failed (enc2): {ex.Message}");
-            return cipherText;
+            plainText = string.Empty;
+            return false;
         }
+    }
+
+    public static string Decrypt(string cipherText)
+    {
+        return TryDecrypt(cipherText, out string plainText) ? plainText : string.Empty;
     }
 }

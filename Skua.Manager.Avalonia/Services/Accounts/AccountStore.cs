@@ -73,8 +73,8 @@ public sealed class AccountStore : IAccountStore
         foreach (KeyValuePair<string, AccountData> kvp in accs)
         {
             string password = kvp.Value.Password ?? string.Empty;
-            if (CryptoUtils.IsEncrypted(password))
-                password = CryptoUtils.Decrypt(password);
+            if (CryptoUtils.IsEncrypted(password) && !CryptoUtils.TryDecrypt(password, out password))
+                System.Diagnostics.Trace.WriteLine($"[AccountStore] Failed to decrypt password for '{kvp.Key}'.");
 
             result.Add(new AccountRecord(
                 kvp.Key,

@@ -210,6 +210,12 @@ public static class ValidatedHttpExtensions
         return string.IsNullOrWhiteSpace(content) ? throw new InvalidDataException("Response content is empty or null") : content;
     }
 
+    private static bool IsTransientStatus(HttpStatusCode? statusCode) =>
+        statusCode is null
+            or >= HttpStatusCode.InternalServerError
+            or HttpStatusCode.RequestTimeout
+            or HttpStatusCode.TooManyRequests;
+
     /// <summary>
     /// Gets string content with validation and retries that throws on failure
     /// </summary>
@@ -227,29 +233,24 @@ public static class ValidatedHttpExtensions
                 response.EnsureSuccessStatusCode();
                 return response;
             }
-            catch (HttpRequestException ex) when (attempt < MaxRetries - 1 && !cancellationToken.IsCancellationRequested)
+            catch (HttpRequestException ex) when (attempt < MaxRetries - 1 && !cancellationToken.IsCancellationRequested && IsTransientStatus(ex.StatusCode))
             {
                 response?.Dispose();
                 lastException = ex;
                 await Task.Delay(delayMs, cancellationToken);
                 delayMs *= 2;
             }
-            catch (TaskCanceledException ex) when (attempt < MaxRetries - 1 && !ex.CancellationToken.IsCancellationRequested)
+            catch (TaskCanceledException ex) when (attempt < MaxRetries - 1 && !cancellationToken.IsCancellationRequested && !ex.CancellationToken.IsCancellationRequested)
             {
                 response?.Dispose();
                 lastException = ex;
                 await Task.Delay(delayMs, cancellationToken);
                 delayMs *= 2;
             }
-            catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+            catch
             {
                 response?.Dispose();
-                lastException = ex;
-                if (attempt >= MaxRetries - 1)
-                    break;
-
-                await Task.Delay(delayMs, cancellationToken);
-                delayMs *= 2;
+                throw;
             }
         }
 
