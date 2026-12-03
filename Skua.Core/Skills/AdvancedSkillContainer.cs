@@ -22,7 +22,7 @@ public class AdvancedSkillContainer : ObservableRecipient, IAdvancedSkillContain
 
     public List<AdvancedSkill> LoadedSkills
     {
-        get => _loadedSkills;
+        get => Volatile.Read(ref _loadedSkills);
         set => SetProperty(ref _loadedSkills, value, true);
     }
 
@@ -43,7 +43,8 @@ public class AdvancedSkillContainer : ObservableRecipient, IAdvancedSkillContain
     {
         lock (_sync)
         {
-            _loadedSkills.Add(skill);
+            var next = new List<AdvancedSkill>(_loadedSkills) { skill };
+            Volatile.Write(ref _loadedSkills, next);
         }
         Save();
     }
@@ -52,7 +53,9 @@ public class AdvancedSkillContainer : ObservableRecipient, IAdvancedSkillContain
     {
         lock (_sync)
         {
-            _loadedSkills.Remove(skill);
+            var next = new List<AdvancedSkill>(_loadedSkills);
+            next.Remove(skill);
+            Volatile.Write(ref _loadedSkills, next);
         }
         Save();
     }
@@ -61,15 +64,13 @@ public class AdvancedSkillContainer : ObservableRecipient, IAdvancedSkillContain
     {
         lock (_sync)
         {
-            if (!_loadedSkills.Contains(skill))
-            {
-                _loadedSkills.Add(skill);
-            }
+            var next = new List<AdvancedSkill>(_loadedSkills);
+            int index = next.IndexOf(skill);
+            if (index < 0)
+                next.Add(skill);
             else
-            {
-                int index = _loadedSkills.IndexOf(skill);
-                _loadedSkills[index] = skill;
-            }
+                next[index] = skill;
+            Volatile.Write(ref _loadedSkills, next);
         }
         Save();
     }
@@ -97,18 +98,18 @@ public class AdvancedSkillContainer : ObservableRecipient, IAdvancedSkillContain
             _saveCts?.Cancel();
             cts = new CancellationTokenSource();
             _saveCts = cts;
-            _saveTask = RunSerializedAsync(async ct =>
+            _saveTask = Task.Run(() => RunSerializedAsync(ct =>
             {
                 _CopyDefaultSkills();
-                await Task.CompletedTask;
-                LoadSkillsInternal(ct);
-            }, cts);
+                LoadSkillsInternal(ct, notify: false);
+                return Task.CompletedTask;
+            }, cts, notifyAfterGate: true));
         }
     }
 
-    public void LoadSkills() => LoadSkillsInternal(CancellationToken.None);
+    public void LoadSkills() => LoadSkillsInternal(CancellationToken.None, notify: true);
 
-    private void LoadSkillsInternal(CancellationToken ct)
+    private void LoadSkillsInternal(CancellationToken ct, bool notify)
     {
         if (ct.IsCancellationRequested)
             return;
@@ -127,13 +128,19 @@ public class AdvancedSkillContainer : ObservableRecipient, IAdvancedSkillContain
         {
             lock (_sync)
             {
-                _loadedSkills.Clear();
+                Volatile.Write(ref _loadedSkills, new List<AdvancedSkill>());
                 _jsonConfig = null;
             }
         }
 
+        if (notify)
+            NotifyLoadedSkillsChanged();
+    }
+
+    private void NotifyLoadedSkillsChanged()
+    {
         OnPropertyChanged(nameof(LoadedSkills));
-        Broadcast(new(), _loadedSkills, nameof(LoadedSkills));
+        Broadcast(new(), Volatile.Read(ref _loadedSkills), nameof(LoadedSkills));
     }
 
     private void LoadFromJson(string jsonContent)
@@ -172,8 +179,7 @@ public class AdvancedSkillContainer : ObservableRecipient, IAdvancedSkillContain
             lock (_sync)
             {
                 _jsonConfig = parsed;
-                _loadedSkills.Clear();
-                _loadedSkills.AddRange(loadedList);
+                Volatile.Write(ref _loadedSkills, loadedList);
             }
         }
         catch (Exception ex)
@@ -344,23 +350,27 @@ public class AdvancedSkillContainer : ObservableRecipient, IAdvancedSkillContain
             if (!jsonPath.EndsWith(".json"))
                 jsonPath = Path.ChangeExtension(jsonPath, ".json");
 
-            _saveTask = RunSerializedAsync(ct =>
+            _saveTask = Task.Run(() => RunSerializedAsync(ct =>
             {
                 SaveToJson(jsonPath, snapshot);
                 return Task.CompletedTask;
-            }, cts);
+            }, cts, notifyAfterGate: false));
         }
     }
 
-    private async Task RunSerializedAsync(Func<CancellationToken, Task> work, CancellationTokenSource cts)
+    private async Task RunSerializedAsync(Func<CancellationToken, Task> work, CancellationTokenSource cts, bool notifyAfterGate)
     {
         bool acquired = false;
+        bool completed = false;
         try
         {
             await _ioGate.WaitAsync(cts.Token).ConfigureAwait(false);
             acquired = true;
             if (!cts.IsCancellationRequested)
+            {
                 await work(cts.Token).ConfigureAwait(false);
+                completed = true;
+            }
         }
         catch (OperationCanceledException)
         {
@@ -380,6 +390,9 @@ public class AdvancedSkillContainer : ObservableRecipient, IAdvancedSkillContain
             }
             cts.Dispose();
         }
+
+        if (completed && notifyAfterGate && !_disposed)
+            NotifyLoadedSkillsChanged();
     }
 
     private static void SaveToJson(string filePath, List<AdvancedSkill> skills)
@@ -411,9 +424,20 @@ public class AdvancedSkillContainer : ObservableRecipient, IAdvancedSkillContain
         };
 
         string json = JsonSerializer.Serialize(config, options);
-        string tmp = filePath + ".tmp";
-        File.WriteAllText(tmp, json);
-        File.Move(tmp, filePath, overwrite: true);
+        string tmp = $"{filePath}.{Environment.ProcessId}.{Guid.NewGuid():N}.tmp";
+        try
+        {
+            File.WriteAllText(tmp, json);
+            File.Move(tmp, filePath, overwrite: true);
+            tmp = string.Empty;
+        }
+        finally
+        {
+            if (!string.IsNullOrEmpty(tmp))
+            {
+                try { File.Delete(tmp); } catch { }
+            }
+        }
     }
 
     private bool _disposed = false;
@@ -445,7 +469,7 @@ public class AdvancedSkillContainer : ObservableRecipient, IAdvancedSkillContain
             _ioGate.Dispose();
             lock (_sync)
             {
-                _loadedSkills.Clear();
+                Volatile.Write(ref _loadedSkills, new List<AdvancedSkill>());
             }
         }
         else

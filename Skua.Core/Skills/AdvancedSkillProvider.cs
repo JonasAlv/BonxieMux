@@ -59,287 +59,49 @@ public class AdvancedSkillProvider : ISkillProvider
 
     private UseRule[] ParseUseRule(string useRule)
     {
-        if (string.IsNullOrWhiteSpace(useRule))
+        ParsedSkillStep parsed = SkillRuleParser.Parse(useRule);
+        if (parsed.Rules.Count == 0 && !parsed.ShouldSkip)
             return new[] { new UseRule(SkillRule.None) };
 
         List<UseRule> rules = new();
         List<AuraCheck> multiAuraChecks = new();
-        int multiAuraOp = 0;
-        bool shouldSkip = useRule.Length > 0 && useRule[^1] == 's';
 
-        int pos = 0;
-        while (pos < useRule.Length)
+        foreach (ParsedSkillRule r in parsed.Rules)
         {
-            if (char.IsWhiteSpace(useRule[pos]))
+            switch (r.Kind)
             {
-                pos++;
-                continue;
-            }
-
-            if (pos + 1 < useRule.Length && useRule[pos] == 'm' && useRule[pos + 1] == 'a')
-            {
-                pos += 2;
-                bool isGreater = false;
-                if (pos < useRule.Length && useRule[pos] == '>')
-                {
-                    isGreater = true;
-                    pos++;
-                }
-                else if (pos < useRule.Length && useRule[pos] == '<')
-                {
-                    pos++;
-                }
-
-                string auraName = "";
-                float auraValue = 0;
-
-                if (pos < useRule.Length && useRule[pos] == '"')
-                {
-                    pos++;
-                    int nameStart = pos;
-                    while (pos < useRule.Length && useRule[pos] != '"')
-                    {
-                        if (useRule[pos] == '\\' && pos + 1 < useRule.Length && useRule[pos + 1] == '"')
-                            pos += 2;
-                        else
-                            pos++;
-                    }
-                    string rawName = useRule[nameStart..pos];
-                    auraName = rawName.Replace("\\\"", "\"").Trim();
-                    if (pos < useRule.Length && useRule[pos] == '"')
-                        pos++;
-                }
-
-                while (pos < useRule.Length && useRule[pos] == ' ')
-                    pos++;
-
-                int numStart = pos;
-                while (pos < useRule.Length && (char.IsDigit(useRule[pos]) || useRule[pos] == '.'))
-                    pos++;
-                if (pos > numStart && float.TryParse(useRule[numStart..pos], NumberStyles.Float, CultureInfo.InvariantCulture, out float parsed))
-                    auraValue = parsed;
-
-                while (pos < useRule.Length && useRule[pos] == ' ')
-                    pos++;
-
-                string auraTarget = "self";
-                if (pos < useRule.Length && char.IsLetter(useRule[pos]))
-                {
-                    int targetStart = pos;
-                    while (pos < useRule.Length && char.IsLetter(useRule[pos]))
-                        pos++;
-                    if (useRule[targetStart..pos].Contains("TARGET", StringComparison.OrdinalIgnoreCase))
-                        auraTarget = "target";
-                }
-
-                while (pos < useRule.Length && useRule[pos] == ' ')
-                    pos++;
-
-                if (pos < useRule.Length && (useRule[pos] == '&' || useRule[pos] == ':'))
-                {
-                    multiAuraOp = useRule[pos] switch
-                    {
-                        ':' => 1,
-                        _ => 0
-                    };
-                    pos++;
-                }
-
-                if (!string.IsNullOrEmpty(auraName))
-                {
+                case ParsedRuleKind.Wait:
+                    rules.Add(new UseRule(SkillRule.Wait, true, (int)r.Value, parsed.ShouldSkip));
+                    break;
+                case ParsedRuleKind.PartyHealth:
+                    rules.Add(new UseRule(SkillRule.PartyHealth, r.IsGreater, (int)r.Value, parsed.ShouldSkip, r.IsPercentage));
+                    break;
+                case ParsedRuleKind.Health:
+                    rules.Add(new UseRule(SkillRule.Health, r.IsGreater, (int)r.Value, parsed.ShouldSkip, r.IsPercentage));
+                    break;
+                case ParsedRuleKind.Mana:
+                    rules.Add(new UseRule(SkillRule.Mana, r.IsGreater, (int)r.Value, parsed.ShouldSkip, r.IsPercentage));
+                    break;
+                case ParsedRuleKind.Aura when !string.IsNullOrEmpty(r.AuraName):
+                    rules.Add(new UseRule(SkillRule.Aura, parsed.ShouldSkip, r.AuraName, r.AuraTarget, r.IsGreater, r.Value));
+                    break;
+                case ParsedRuleKind.MultiAura when !string.IsNullOrEmpty(r.AuraName):
                     multiAuraChecks.Add(new AuraCheck
                     {
-                        AuraName = auraName,
-                        StackCount = auraValue,
-                        Greater = isGreater,
-                        AuraTarget = auraTarget
+                        AuraName = r.AuraName,
+                        StackCount = r.Value,
+                        Greater = r.IsGreater,
+                        AuraTarget = r.AuraTarget
                     });
-                }
-                continue;
+                    break;
             }
-
-            if (pos + 1 < useRule.Length && (useRule[pos] == 'p' || useRule[pos] == 'P') && (useRule[pos + 1] == 'h' || useRule[pos + 1] == 'H'))
-            {
-                pos += 2;
-                bool isGreater = pos < useRule.Length && useRule[pos] == '>';
-                if (isGreater || (pos < useRule.Length && useRule[pos] == '<'))
-                    pos++;
-                int numStart = pos;
-                while (pos < useRule.Length && char.IsDigit(useRule[pos]))
-                    pos++;
-                if (pos > numStart && int.TryParse(useRule[numStart..pos], NumberStyles.Integer, CultureInfo.InvariantCulture, out int value))
-                {
-                    bool isPercentage = true;
-                    if (pos < useRule.Length && useRule[pos] == '#')
-                    {
-                        isPercentage = false;
-                        pos++;
-                    }
-                    else if (pos < useRule.Length && useRule[pos] == '%')
-                    {
-                        pos++;
-                    }
-                    rules.Add(new UseRule(SkillRule.PartyHealth, isGreater, value, shouldSkip, isPercentage));
-                }
-                continue;
-            }
-
-            if (useRule[pos] is 'h' or 'H')
-            {
-                pos++;
-                bool isGreater = pos < useRule.Length && useRule[pos] == '>';
-                if (isGreater || (pos < useRule.Length && useRule[pos] == '<'))
-                    pos++;
-                int numStart = pos;
-                while (pos < useRule.Length && char.IsDigit(useRule[pos]))
-                    pos++;
-                if (pos > numStart && int.TryParse(useRule[numStart..pos], NumberStyles.Integer, CultureInfo.InvariantCulture, out int value))
-                {
-                    bool isPercentage = true;
-                    if (pos < useRule.Length && useRule[pos] == '#')
-                    {
-                        isPercentage = false;
-                        pos++;
-                    }
-                    else if (pos < useRule.Length && useRule[pos] == '%')
-                    {
-                        pos++;
-                    }
-                    rules.Add(new UseRule(SkillRule.Health, isGreater, value, shouldSkip, isPercentage));
-                }
-                continue;
-            }
-
-            if (useRule[pos] is 'm' or 'M')
-            {
-                pos++;
-                bool isGreater = pos < useRule.Length && useRule[pos] == '>';
-                if (isGreater || (pos < useRule.Length && useRule[pos] == '<'))
-                    pos++;
-                int numStart = pos;
-                while (pos < useRule.Length && char.IsDigit(useRule[pos]))
-                    pos++;
-                if (pos > numStart && int.TryParse(useRule[numStart..pos], NumberStyles.Integer, CultureInfo.InvariantCulture, out int value))
-                {
-                    bool isPercentage = true;
-                    if (pos < useRule.Length && useRule[pos] == '#')
-                    {
-                        isPercentage = false;
-                        pos++;
-                    }
-                    else if (pos < useRule.Length && useRule[pos] == '%')
-                    {
-                        pos++;
-                    }
-                    rules.Add(new UseRule(SkillRule.Mana, isGreater, value, shouldSkip, isPercentage));
-                }
-                continue;
-            }
-
-            if (useRule[pos] is 'a' or 'A')
-            {
-                pos++;
-                bool isGreater = false;
-                if (pos < useRule.Length && useRule[pos] == '>')
-                {
-                    isGreater = true;
-                    pos++;
-                }
-                else if (pos < useRule.Length && useRule[pos] == '<')
-                {
-                    pos++;
-                }
-
-                string auraName = "";
-                float auraValue = 0;
-
-                if (pos < useRule.Length && useRule[pos] == '"')
-                {
-                    pos++;
-                    int nameStart = pos;
-                    while (pos < useRule.Length && useRule[pos] != '"')
-                    {
-                        if (useRule[pos] == '\\' && pos + 1 < useRule.Length && useRule[pos + 1] == '"')
-                            pos += 2;
-                        else
-                            pos++;
-                    }
-                    string rawName = useRule[nameStart..pos];
-                    auraName = rawName.Replace("\\\"", "\"").Trim();
-                    if (pos < useRule.Length && useRule[pos] == '"')
-                        pos++;
-                }
-                else
-                {
-                    int nameStart = pos;
-                    while (pos < useRule.Length && useRule[pos] != ' ' && !char.IsDigit(useRule[pos]) && useRule[pos] != '.')
-                        pos++;
-                    auraName = useRule[nameStart..pos];
-                }
-
-                while (pos < useRule.Length && useRule[pos] == ' ')
-                    pos++;
-
-                int numStart = pos;
-                while (pos < useRule.Length && (char.IsDigit(useRule[pos]) || useRule[pos] == '.'))
-                    pos++;
-                if (pos > numStart && float.TryParse(useRule[numStart..pos], NumberStyles.Float, CultureInfo.InvariantCulture, out float parsed))
-                    auraValue = parsed;
-
-                while (pos < useRule.Length && useRule[pos] == ' ')
-                    pos++;
-
-                string auraTarget = "self";
-                if (pos < useRule.Length && char.IsLetter(useRule[pos]))
-                {
-                    int targetStart = pos;
-                    while (pos < useRule.Length && char.IsLetter(useRule[pos]))
-                        pos++;
-                    if (useRule[targetStart..pos].Contains("TARGET", StringComparison.OrdinalIgnoreCase))
-                        auraTarget = "target";
-                }
-
-                if (!string.IsNullOrEmpty(auraName))
-                {
-                    rules.Add(new UseRule(SkillRule.Aura, shouldSkip, auraName, auraTarget, isGreater, auraValue));
-                }
-                continue;
-            }
-
-            if (useRule[pos] is 'w' or 'W')
-            {
-                pos++;
-                if (pos < useRule.Length && useRule[pos] == 'w')
-                    pos++;
-                int numStart = pos;
-                while (pos < useRule.Length && char.IsDigit(useRule[pos]))
-                    pos++;
-                if (pos > numStart && int.TryParse(useRule[numStart..pos], NumberStyles.Integer, CultureInfo.InvariantCulture, out int waitVal))
-                    rules.Add(new UseRule(SkillRule.Wait, true, waitVal, shouldSkip));
-                continue;
-            }
-
-            if (useRule[pos] is 's' or 'S')
-            {
-                pos++;
-                continue;
-            }
-
-            pos++;
         }
 
         if (multiAuraChecks.Count > 0)
-        {
-            MultiAuraOperator op = multiAuraOp switch
-            {
-                1 => MultiAuraOperator.Or,
-                _ => MultiAuraOperator.And
-            };
-            rules.Add(new UseRule(SkillRule.MultiAura, shouldSkip, multiAuraChecks, op));
-        }
+            rules.Add(new UseRule(SkillRule.MultiAura, parsed.ShouldSkip, multiAuraChecks, parsed.MultiAuraOperator));
 
         // A step with nothing but the skip flag ("3S") keeps it: use the skill if it can be used now, else move on.
-        return rules.Count == 0 ? new[] { new UseRule(SkillRule.None) { ShouldSkip = shouldSkip } } : rules.ToArray();
+        return rules.Count == 0 ? new[] { new UseRule(SkillRule.None) { ShouldSkip = parsed.ShouldSkip } } : rules.ToArray();
     }
 
     public void Save(string file)

@@ -112,373 +112,39 @@ public static class AdvancedSkillsParser
 
     private static List<SkillRuleJson> ParseRules(string rulesPart, out string multiAuraOperator)
     {
-        List<SkillRuleJson> rules = new();
-        multiAuraOperator = "AND";
+        ParsedSkillStep parsed = SkillRuleParser.Parse(rulesPart);
+        multiAuraOperator = parsed.MultiAuraOperator == MultiAuraOperator.Or ? "OR" : "AND";
 
-        int pos = 0;
+        List<SkillRuleJson> rules = new();
         List<SkillRuleJson> singleAuraRules = new();
         List<SkillRuleJson> multiAuraRules = new();
-        while (pos < rulesPart.Length)
+
+        foreach (ParsedSkillRule r in parsed.Rules)
         {
-            if (char.ToUpper(rulesPart[pos]) == 'W' && pos + 1 < rulesPart.Length && char.ToUpper(rulesPart[pos + 1]) == 'W')
+            string comparison = r.IsGreater ? "greater" : "less";
+            switch (r.Kind)
             {
-                pos += 2;
-                int numStart = pos;
-                while (pos < rulesPart.Length && char.IsDigit(rulesPart[pos]))
-                    pos++;
-
-                if (pos > numStart && int.TryParse(rulesPart[numStart..pos], NumberStyles.Integer, CultureInfo.InvariantCulture, out int timeout))
-                {
-                    SkillRuleJson waitRule = new()
-                    {
-                        Type = "Wait"
-                    };
-                    if (timeout > 0)
-                        waitRule.Timeout = timeout;
+                case ParsedRuleKind.Wait:
+                    SkillRuleJson waitRule = new() { Type = "Wait" };
+                    if ((int)r.Value > 0)
+                        waitRule.Timeout = (int)r.Value;
                     rules.Add(waitRule);
-                }
-
-                while (pos < rulesPart.Length && rulesPart[pos] == ' ')
-                    pos++;
-            }
-            else if (pos + 1 < rulesPart.Length && char.ToUpper(rulesPart[pos]) == 'P' && char.ToUpper(rulesPart[pos + 1]) == 'H')
-            {
-                pos += 2;
-                string comparison = "less";
-                if (pos < rulesPart.Length && rulesPart[pos] == '>')
-                {
-                    comparison = "greater";
-                    pos++;
-                }
-                else if (pos < rulesPart.Length && rulesPart[pos] == '<')
-                {
-                    pos++;
-                }
-
-                int numStart = pos;
-                while (pos < rulesPart.Length && char.IsDigit(rulesPart[pos]))
-                    pos++;
-
-                if (pos > numStart && int.TryParse(rulesPart[numStart..pos], NumberStyles.Integer, CultureInfo.InvariantCulture, out int value))
-                {
-                    bool isPercentage = true;
-                    if (pos < rulesPart.Length && rulesPart[pos] == '#')
-                    {
-                        isPercentage = false;
-                        pos++;
-                    }
-                    else if (pos < rulesPart.Length && rulesPart[pos] == '%')
-                    {
-                        pos++;
-                    }
-                    rules.Add(new SkillRuleJson
-                    {
-                        Type = "PartyHealth",
-                        Value = value,
-                        Comparison = comparison,
-                        IsPercentage = isPercentage
-                    });
-                }
-
-                while (pos < rulesPart.Length && rulesPart[pos] == ' ')
-                    pos++;
-            }
-            else if (char.ToUpper(rulesPart[pos]) == 'H')
-            {
-                pos++;
-                string comparison = "less";
-                if (pos < rulesPart.Length && rulesPart[pos] == '>')
-                {
-                    comparison = "greater";
-                    pos++;
-                }
-                else if (pos < rulesPart.Length && rulesPart[pos] == '<')
-                {
-                    pos++;
-                }
-
-                int numStart = pos;
-                while (pos < rulesPart.Length && char.IsDigit(rulesPart[pos]))
-                    pos++;
-
-                if (pos > numStart && int.TryParse(rulesPart[numStart..pos], NumberStyles.Integer, CultureInfo.InvariantCulture, out int value))
-                {
-                    bool isPercentage = true;
-                    if (pos < rulesPart.Length && rulesPart[pos] == '#')
-                    {
-                        isPercentage = false;
-                        pos++;
-                    }
-                    else if (pos < rulesPart.Length && rulesPart[pos] == '%')
-                    {
-                        pos++;
-                    }
-                    rules.Add(new SkillRuleJson
-                    {
-                        Type = "Health",
-                        Value = value,
-                        Comparison = comparison,
-                        IsPercentage = isPercentage
-                    });
-                }
-
-                while (pos < rulesPart.Length && rulesPart[pos] == ' ')
-                    pos++;
-            }
-            else if (pos + 1 < rulesPart.Length && char.ToUpper(rulesPart[pos]) == 'M' && char.ToUpper(rulesPart[pos + 1]) == 'A')
-            {
-                pos += 2;
-                string comparison = "less";
-                if (pos < rulesPart.Length && rulesPart[pos] == '>')
-                {
-                    comparison = "greater";
-                    pos++;
-                }
-                else if (pos < rulesPart.Length && rulesPart[pos] == '<')
-                {
-                    pos++;
-                }
-
-                string auraName = "";
-                float auraValue = 0;
-
-                if (pos < rulesPart.Length && rulesPart[pos] == '"')
-                {
-                    pos++;
-                    int nameStart = pos;
-                    while (pos < rulesPart.Length && rulesPart[pos] != '"')
-                    {
-                        if (rulesPart[pos] == '\\' && pos + 1 < rulesPart.Length && rulesPart[pos + 1] == '"')
-                            pos += 2;
-                        else
-                            pos++;
-                    }
-                    string rawName = rulesPart[nameStart..pos];
-                    auraName = rawName.Replace("\\\"", "\"").Trim();
-                    if (pos < rulesPart.Length && rulesPart[pos] == '"')
-                        pos++;
-                }
-
-                while (pos < rulesPart.Length && rulesPart[pos] == ' ')
-                    pos++;
-
-                int valueStart = pos;
-                while (pos < rulesPart.Length && (char.IsDigit(rulesPart[pos]) || rulesPart[pos] == '.'))
-                    pos++;
-                if (valueStart < pos && float.TryParse(rulesPart[valueStart..pos], NumberStyles.Float, CultureInfo.InvariantCulture, out float parsedValue))
-                    auraValue = parsedValue;
-
-                while (pos < rulesPart.Length && rulesPart[pos] == ' ')
-                    pos++;
-
-                string auraTarget = "self";
-                if (pos < rulesPart.Length && char.IsLetter(rulesPart[pos]))
-                {
-                    int targetStart = pos;
-                    while (pos < rulesPart.Length && char.IsLetter(rulesPart[pos]))
-                        pos++;
-
-                    string targetStr = rulesPart[targetStart..pos];
-                    if (targetStr.Contains("TARGET", StringComparison.OrdinalIgnoreCase))
-                        auraTarget = "target";
-                }
-
-                string operatorIndex = "AND";
-                if (pos < rulesPart.Length && (rulesPart[pos] == '&' || rulesPart[pos] == ':'))
-                {
-                    operatorIndex = rulesPart[pos] switch
-                    {
-                        ':' => "OR",
-                        _ => "AND"
-                    };
-                    multiAuraOperator = operatorIndex;
-                    pos++;
-                }
-
-                if (!string.IsNullOrEmpty(auraName))
-                {
-                    SkillRuleJson rule = new()
-                    {
-                        Type = "MultiAura",
-                        AuraName = auraName,
-                        AuraTarget = auraTarget,
-                        Value = auraValue,
-                        Comparison = comparison
-                    };
-                    multiAuraRules.Add(rule);
-                }
-
-                while (pos < rulesPart.Length && rulesPart[pos] == ' ')
-                    pos++;
-            }
-            else if (char.ToUpper(rulesPart[pos]) == 'M')
-            {
-                pos++;
-                string comparison = "less";
-                if (pos < rulesPart.Length && rulesPart[pos] == '>')
-                {
-                    comparison = "greater";
-                    pos++;
-                }
-                else if (pos < rulesPart.Length && rulesPart[pos] == '<')
-                {
-                    pos++;
-                }
-
-                int numStart = pos;
-                while (pos < rulesPart.Length && char.IsDigit(rulesPart[pos]))
-                    pos++;
-
-                if (pos > numStart && int.TryParse(rulesPart[numStart..pos], NumberStyles.Integer, CultureInfo.InvariantCulture, out int value))
-                {
-                    bool isPercentage = true;
-                    if (pos < rulesPart.Length && rulesPart[pos] == '#')
-                    {
-                        isPercentage = false;
-                        pos++;
-                    }
-                    else if (pos < rulesPart.Length && rulesPart[pos] == '%')
-                    {
-                        pos++;
-                    }
-                    rules.Add(new SkillRuleJson
-                    {
-                        Type = "Mana",
-                        Value = value,
-                        Comparison = comparison,
-                        IsPercentage = isPercentage
-                    });
-                }
-
-                while (pos < rulesPart.Length && rulesPart[pos] == ' ')
-                    pos++;
-            }
-            else if (char.ToUpper(rulesPart[pos]) == 'A')
-            {
-                pos++;
-                string comparison = "less";
-                if (pos < rulesPart.Length && rulesPart[pos] == '>')
-                {
-                    comparison = "greater";
-                    pos++;
-                }
-                else if (pos < rulesPart.Length && rulesPart[pos] == '<')
-                {
-                    pos++;
-                }
-
-                string auraName = "";
-                float auraValue = 0;
-
-                if (pos < rulesPart.Length && rulesPart[pos] == '"')
-                {
-                    pos++;
-                    int nameStart = pos;
-                    while (pos < rulesPart.Length && rulesPart[pos] != '"')
-                    {
-                        if (rulesPart[pos] == '\\' && pos + 1 < rulesPart.Length && rulesPart[pos + 1] == '"')
-                            pos += 2;
-                        else
-                            pos++;
-                    }
-                    string rawName = rulesPart[nameStart..pos];
-                    auraName = rawName.Replace("\\\"", "\"").Trim();
-                    if (pos < rulesPart.Length && rulesPart[pos] == '"')
-                        pos++;
-
-                    while (pos < rulesPart.Length && rulesPart[pos] == ' ')
-                        pos++;
-
-                    int valueStart = pos;
-                    while (pos < rulesPart.Length && (char.IsDigit(rulesPart[pos]) || rulesPart[pos] == '.'))
-                        pos++;
-                    if (valueStart < pos && float.TryParse(rulesPart[valueStart..pos], NumberStyles.Float, CultureInfo.InvariantCulture, out float parsedValue))
-                        auraValue = parsedValue;
-                }
-                else
-                {
-                    int nameStart = pos;
-                    int lastDigitStart = -1;
-                    int lastDigitEnd = -1;
-
-                    while (pos < rulesPart.Length && rulesPart[pos] != ' ')
-                    {
-                        if (char.IsDigit(rulesPart[pos]))
-                        {
-                            if (lastDigitStart == -1)
-                                lastDigitStart = pos;
-                            lastDigitEnd = pos + 1;
-                        }
-                        else if (lastDigitStart != -1 && lastDigitEnd == pos)
-                        {
-                            lastDigitStart = -1;
-                        }
-                        pos++;
-                    }
-
-                    while (pos < rulesPart.Length && rulesPart[pos] == ' ')
-                        pos++;
-
-                    int valueStart = pos;
-                    while (pos < rulesPart.Length && (char.IsDigit(rulesPart[pos]) || rulesPart[pos] == '.'))
-                        pos++;
-
-                    if (lastDigitStart >= 0 && lastDigitEnd > lastDigitStart)
-                    {
-                        auraName = rulesPart[nameStart..lastDigitStart].Trim();
-                        if (float.TryParse(rulesPart[lastDigitStart..lastDigitEnd], NumberStyles.Float, CultureInfo.InvariantCulture, out float val1))
-                            auraValue = val1;
-                    }
-                    else if (valueStart < pos && float.TryParse(rulesPart[valueStart..pos], NumberStyles.Float, CultureInfo.InvariantCulture, out float val2))
-                    {
-                        auraName = rulesPart[nameStart..valueStart].Trim();
-                        auraValue = val2;
-                    }
-                }
-
-                while (pos < rulesPart.Length && rulesPart[pos] == ' ')
-                    pos++;
-
-                string auraTarget = "self";
-                if (pos < rulesPart.Length && char.IsLetter(rulesPart[pos]))
-                {
-                    int targetStart = pos;
-                    while (pos < rulesPart.Length && char.IsLetter(rulesPart[pos]))
-                        pos++;
-
-                    string targetStr = rulesPart[targetStart..pos];
-                    if (targetStr.Contains("TARGET", StringComparison.OrdinalIgnoreCase))
-                        auraTarget = "target";
-                }
-
-                if (!string.IsNullOrEmpty(auraName))
-                {
-                    SkillRuleJson auraRule = new()
-                    {
-                        Type = "Aura",
-                        Value = auraValue,
-                        Comparison = comparison
-                    };
-                    if (!string.IsNullOrEmpty(auraName))
-                        auraRule.AuraName = auraName;
-                    if (!string.IsNullOrEmpty(auraTarget))
-                        auraRule.AuraTarget = auraTarget;
-                    singleAuraRules.Add(auraRule);
-                }
-
-                while (pos < rulesPart.Length && rulesPart[pos] == ' ')
-                    pos++;
-            }
-            else if (char.ToUpper(rulesPart[pos]) == 'S')
-            {
-                pos++;
-
-                while (pos < rulesPart.Length && rulesPart[pos] == ' ')
-                    pos++;
-            }
-            else
-            {
-                pos++;
+                    break;
+                case ParsedRuleKind.PartyHealth:
+                    rules.Add(new SkillRuleJson { Type = "PartyHealth", Value = (int)r.Value, Comparison = comparison, IsPercentage = r.IsPercentage });
+                    break;
+                case ParsedRuleKind.Health:
+                    rules.Add(new SkillRuleJson { Type = "Health", Value = (int)r.Value, Comparison = comparison, IsPercentage = r.IsPercentage });
+                    break;
+                case ParsedRuleKind.Mana:
+                    rules.Add(new SkillRuleJson { Type = "Mana", Value = (int)r.Value, Comparison = comparison, IsPercentage = r.IsPercentage });
+                    break;
+                case ParsedRuleKind.Aura:
+                    singleAuraRules.Add(new SkillRuleJson { Type = "Aura", Value = r.Value, Comparison = comparison, AuraName = r.AuraName, AuraTarget = r.AuraTarget });
+                    break;
+                case ParsedRuleKind.MultiAura:
+                    multiAuraRules.Add(new SkillRuleJson { Type = "MultiAura", Value = r.Value, Comparison = comparison, AuraName = r.AuraName, AuraTarget = r.AuraTarget });
+                    break;
             }
         }
 
@@ -486,9 +152,7 @@ public static class AdvancedSkillsParser
         rules.AddRange(multiAuraRules);
 
         if (rules.Count == 0)
-        {
             rules.Add(new SkillRuleJson { Type = "None" });
-        }
 
         return rules;
     }

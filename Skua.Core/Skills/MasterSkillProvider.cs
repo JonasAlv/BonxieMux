@@ -148,6 +148,9 @@ public class MasterSkillProvider : ISkillProvider
 
     public bool OnTargetReset()
     {
+        if (P is null)
+            return false;
+
         if (!ResetOnTarget)
         {
             if (!P.HasTarget)
@@ -188,12 +191,12 @@ public class MasterSkillProvider : ISkillProvider
 
     private string? GetCurrentTargetKey()
     {
-        var target = P.Target;
+        var target = P?.Target;
         if (target == null) return null;
         return $"{target.MapID}:{target.ID}:{target.Cell}:{target.Name}";
     }
 
-    public void Stop() { C.CancelAutoAttack(); C.CancelTarget(); _lastTargetKey = null; X = 0; AdaptiveCombat.Reset(); }
+    public void Stop() { C?.CancelAutoAttack(); C?.CancelTarget(); _lastTargetKey = null; X = 0; AdaptiveCombat.Reset(); }
     public void OnPlayerDeath() { _lastTargetKey = null; X = 0; AdaptiveCombat.Reset(); }
     public void Save(string file) { }
     public void Load(string file) { }
@@ -305,7 +308,7 @@ public static class ClassRoutineCache
         (n => n.Contains("archivist of time"), (n, seq) => new ArchivistOfTimeRoutine(seq)),
         (n => n.Contains("chronomancer"), (n, seq) => new ChronomancerRoutine(n, seq)),
         (n => n.Contains("paladin") || n.Contains("silver paladin"), (n, seq) => new PaladinRoutine(n, seq)),
-        (n => n.Contains("time"), (n, seq) => new ChronomancerRoutine(n, seq)),
+        (n => n.Contains("time") && !n.Contains("dark caster"), (n, seq) => new ChronomancerRoutine(n, seq)),
         (n => n.Contains("chaos slayer") || n.Contains("dark chaos berserker"), (n, seq) => new ChaosSlayerRoutine(seq)),
         (n => n.Contains("rustbucket") || n.Contains("enforcer") || n.Contains("protosartorium"), (n, seq) => new RustbucketRoutine(seq)),
         (n => n.Contains("naval commander") || n.Contains("highseas commander") || n.Contains("pirate") || n.Contains("alpha pirate"), (n, seq) => new NavalCommanderRoutine(seq)),
