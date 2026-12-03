@@ -259,6 +259,7 @@ public partial class ScriptOption : ObservableRecipient, IScriptOption, IOptionD
             flash.SetGameObject("litePreference.data.bDisWepAnim", true);
             flash.SetGameObject("litePreference.data.bDisSkillAnim", true);
             flash.SetGameObject("litePreference.data.bDisAuraAnim", true);
+            flash.SetGameObject("litePreference.data.bDisDmgDisplay", true);
 
             if (!flash.GetGameObject<bool>("ui.monsterIcon.redX.visible"))
                 flash.CallGameFunction("world.toggleMonsters");
@@ -365,6 +366,10 @@ public partial class ScriptOption : ObservableRecipient, IScriptOption, IOptionD
 
         try
         {
+            var flash = _lazyFlash.Value;
+            if (flash != null && flash.IsWorldLoaded)
+                flash.SetGameObject("litePreference.data.bDisDmgDisplay", false);
+
             _suppressUserLagKillerSave = true;
             try
             {
@@ -378,7 +383,6 @@ public partial class ScriptOption : ObservableRecipient, IScriptOption, IOptionD
                 _suppressUserLagKillerSave = false;
             }
 
-            var flash = _lazyFlash.Value;
             if (flash == null || !flash.IsWorldLoaded)
                 return;
 
