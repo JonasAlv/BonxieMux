@@ -32,8 +32,21 @@ def rel(p: Path) -> str:
 
 
 def strip_line_comment(line: str) -> str:
-    idx = line.find("//")
-    return line[:idx] if idx >= 0 else line
+    in_string = False
+    escape = False
+    for i, ch in enumerate(line):
+        if escape:
+            escape = False
+            continue
+        if ch == "\\" and in_string:
+            escape = True
+            continue
+        if ch == '"':
+            in_string = not in_string
+            continue
+        if not in_string and ch == "/" and i + 1 < len(line) and line[i + 1] == "/":
+            return line[:i]
+    return line
 
 
 def check_no_cmdline_passwords(cs_files: list[Path]) -> list[str]:
