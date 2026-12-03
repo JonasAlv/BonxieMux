@@ -18,7 +18,6 @@ public sealed class SkuaStartupHandler : IDisposable
     private readonly IThemeService _themeService;
     private readonly Lazy<ScriptLoaderViewModel> _scriptLoader;
     private readonly AppLaunchOptions _options;
-    private bool _clientLoadRequested;
     private bool _loginTriggered;
     private bool _disposed;
 
@@ -98,12 +97,10 @@ public sealed class SkuaStartupHandler : IDisposable
 
     private void LoadGame(string function, params object[] args)
     {
-        if (function != "requestLoadGame" || _clientLoadRequested)
+        if (function != "requestLoadGame")
             return;
 
-        _clientLoadRequested = true;
         _bot.Flash.Call("loadClient");
-        _bot.Flash.FlashCall -= LoadGame;
     }
 
     private void Login(string function, params object[] args)

@@ -237,7 +237,6 @@ public class ScriptWatchdogService : IScriptWatchdogService, IDisposable
             else
             {
                 try { Combat.CancelTarget(); } catch { }
-                try { Flash.Call("world.cancelTarget"); } catch { }
                 try { Map.Jump(Player.Cell, Player.Pad); } catch { }
             }
         }
