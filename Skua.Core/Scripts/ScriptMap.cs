@@ -117,7 +117,7 @@ public partial class ScriptMap : IScriptMap
     [ObjectBinding("world.uoTree", Default = "new()")]
     private readonly Dictionary<string, PlayerInfo> _playersDictionary = new();
 
-    public List<PlayerInfo> Players => _playersDictionary.Values.ToList();
+    public List<PlayerInfo> Players => PlayersDictionary.Values.ToList();
     public List<PlayerInfo> CellPlayers => Players.FindAll(p => p.Cell == Player.Cell);
 
     public bool Loaded => !Loading
@@ -180,9 +180,6 @@ public partial class ScriptMap : IScriptMap
         if (string.IsNullOrWhiteSpace(username))
             return null;
         string lowerUsername = username.ToLower();
-
-        if (_playersDictionary.TryGetValue(lowerUsername, out PlayerInfo? cachedPlayer))
-            return cachedPlayer;
 
         for (int attempt = 0; attempt < 3; attempt++)
         {

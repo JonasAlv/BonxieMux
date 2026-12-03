@@ -375,10 +375,9 @@ public partial class ScriptQuest : ObservableRecipient, IScriptQuest, IDisposabl
             Drop.Start();
 
         // Cancel previous load task if still running
-        _loadQuestsCTS?.Cancel();
-        _loadQuestsCTS?.Dispose();
-        _loadQuestsCTS = new CancellationTokenSource();
-        CancellationToken token = _loadQuestsCTS.Token;
+        CancellationTokenSource newLoadCts = new();
+        CancellationToken token = newLoadCts.Token;
+        SwapLoadQuestsCts(newLoadCts);
 
         // Load quest data and add requirements in background
         Task.Run(() =>
@@ -492,9 +491,7 @@ public partial class ScriptQuest : ObservableRecipient, IScriptQuest, IDisposabl
         WeakReferenceMessenger.Default.Send(new PropertyChangedMessage<IEnumerable<int>>(this, nameof(Registered), Registered, Registered));
 
         // Cancel load quests task
-        _loadQuestsCTS?.Cancel();
-        _loadQuestsCTS?.Dispose();
-        _loadQuestsCTS = null;
+        SwapLoadQuestsCts(null);
 
         CancellationTokenSource? cts;
         Task? task;
@@ -512,6 +509,21 @@ public partial class ScriptQuest : ObservableRecipient, IScriptQuest, IDisposabl
         if (waitForStop && task is { IsCompleted: false })
         {
             Wait.ForTrue(() => task.IsCompleted, 20);
+        }
+    }
+
+    private void SwapLoadQuestsCts(CancellationTokenSource? next)
+    {
+        CancellationTokenSource? prev;
+        lock (_pollLifecycleLock)
+        {
+            prev = _loadQuestsCTS;
+            _loadQuestsCTS = next;
+        }
+        if (prev is not null)
+        {
+            try { prev.Cancel(); } catch (ObjectDisposedException) { }
+            try { prev.Dispose(); } catch { }
         }
     }
 
