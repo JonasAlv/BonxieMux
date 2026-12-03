@@ -317,13 +317,13 @@ public partial class TabbedHostWindow
 
         Border closeBtn = new Border
         {
-            Background = Brushes.Transparent,
             Cursor = new global::Avalonia.Input.Cursor(global::Avalonia.Input.StandardCursorType.Hand),
             Width = 18,
             Height = 18,
             CornerRadius = new CornerRadius(9),
             VerticalAlignment = VerticalAlignment.Center
         };
+        closeBtn.Classes.Add("tab-close-btn");
         TextBlock closeTxt = new TextBlock
         {
             Text = "✕",
@@ -332,7 +332,6 @@ public partial class TabbedHostWindow
             VerticalAlignment = VerticalAlignment.Center
         };
         UiTokens.Bind(closeTxt, TextBlock.FontSizeProperty, UiTokens.UiFontMicro);
-        UiTokens.Bind(closeTxt, TextBlock.ForegroundProperty, UiTokens.SkuaMutedTextBrush);
         closeBtn.Child = closeTxt;
 
         Codicon detachedIcon = new()
@@ -364,17 +363,6 @@ public partial class TabbedHostWindow
         headerPanel.Children.Add(editTitle);
         headerPanel.Children.Add(titleHost);
         headerPanel.Children.Add(closeBtn);
-
-        closeBtn.PointerEntered += (s, ev) =>
-        {
-            Skua.Shared.Avalonia.Theming.UiTokens.Bind(closeTxt, TextBlock.ForegroundProperty, Skua.Shared.Avalonia.Theming.UiTokens.SkuaDangerForegroundBrush);
-            Skua.Shared.Avalonia.Theming.UiTokens.Bind(closeBtn, Border.BackgroundProperty, Skua.Shared.Avalonia.Theming.UiTokens.SkuaDangerBrush);
-        };
-        closeBtn.PointerExited += (s, ev) =>
-        {
-            Skua.Shared.Avalonia.Theming.UiTokens.Bind(closeTxt, TextBlock.ForegroundProperty, Skua.Shared.Avalonia.Theming.UiTokens.SkuaMutedTextBrush);
-            closeBtn.Background = Brushes.Transparent;
-        };
         
         TabInfo info = new TabInfo
         {

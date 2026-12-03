@@ -165,6 +165,18 @@
                                             <Setter Property="TextElement.Foreground" Value="{DynamicResource SkuaTextBrush}" />
                                             <Setter Property="TextElement.FontWeight" Value="SemiBold" />
                                         </Style>
+                                        <Style Selector="Border.tab-close-btn">
+                                            <Setter Property="Background" Value="Transparent" />
+                                        </Style>
+                                        <Style Selector="Border.tab-close-btn:pointerover">
+                                            <Setter Property="Background" Value="{DynamicResource SkuaDangerBrush}" />
+                                        </Style>
+                                        <Style Selector="Border.tab-close-btn > TextBlock">
+                                            <Setter Property="Foreground" Value="{DynamicResource SkuaMutedTextBrush}" />
+                                        </Style>
+                                        <Style Selector="Border.tab-close-btn:pointerover > TextBlock">
+                                            <Setter Property="Foreground" Value="{DynamicResource SkuaDangerForegroundBrush}" />
+                                        </Style>
                                         <Style Selector="TabItem:selected /template/ Border#PART_SelectedPipe">
                                             <Setter Property="IsVisible" Value="True" />
                                             <Setter Property="VerticalAlignment" Value="Top" />
