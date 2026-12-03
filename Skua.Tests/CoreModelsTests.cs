@@ -62,4 +62,30 @@ public sealed class CoreModelsTests
         string? trimmed = JsonConvert.DeserializeObject<string>("123", new TrimConverter());
         Assert.Equal("123", trimmed);
     }
+
+    [Fact]
+    public void WholeNumberConverterHandlesFloatStringsAndNullStrings()
+    {
+        var conv = new WholeNumberConverter();
+        Assert.Equal(123, JsonConvert.DeserializeObject<int>("\"123.0\"", conv));
+        Assert.Equal(456L, JsonConvert.DeserializeObject<long>("456.0", conv));
+        Assert.Null(JsonConvert.DeserializeObject<int?>("\"null\"", conv));
+        Assert.Equal(0, JsonConvert.DeserializeObject<int>("\"null\"", conv));
+    }
+
+    [Fact]
+    public void DictionaryListAndQuestRewardConvertersHandleArraysAndRoundTrip()
+    {
+        var dictConv = new DictionaryListConverter<int, int>();
+        Assert.Empty(JsonConvert.DeserializeObject<List<int>>("[]", dictConv)!);
+        string dictJson = JsonConvert.SerializeObject(new List<int> { 10, 20 }, dictConv);
+        Assert.Equal([10, 20], JsonConvert.DeserializeObject<List<int>>(dictJson, dictConv));
+
+        var rewardConv = new QuestRewardConverter();
+        Assert.Empty(JsonConvert.DeserializeObject<List<ItemBase>>("[]", rewardConv)!);
+        string rewardJson = JsonConvert.SerializeObject(new List<ItemBase> { new() { ID = 7, Name = "Gold" } }, rewardConv);
+        List<ItemBase>? roundTripped = JsonConvert.DeserializeObject<List<ItemBase>>(rewardJson, rewardConv);
+        Assert.Single(roundTripped!);
+        Assert.Equal(7, roundTripped![0].ID);
+    }
 }

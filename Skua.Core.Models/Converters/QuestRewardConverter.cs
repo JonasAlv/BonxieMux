@@ -10,16 +10,35 @@ public class QuestRewardConverter : JsonConverter
         return objectType == typeof(List<ItemBase>);
     }
 
-    public override object ReadJson(JsonReader reader, Type objectType, object existingValue, JsonSerializer serializer)
+    public override object ReadJson(JsonReader reader, Type objectType, object? existingValue, JsonSerializer serializer)
     {
-        Dictionary<string, Dictionary<int, ItemBase>>? dict = serializer.Deserialize<Dictionary<string, Dictionary<int, ItemBase>>>(reader);
-        return dict is null
-            ? new List<ItemBase>()
-            : dict.Values.Where(static x => x is not null).SelectMany(static x => x.Values).ToList();
+        if (reader.TokenType == JsonToken.Null)
+            return new List<ItemBase>();
+
+        if (reader.TokenType == JsonToken.StartArray)
+        {
+            List<ItemBase> list = new();
+            while (reader.Read() && reader.TokenType != JsonToken.EndArray)
+            {
+                ItemBase? item = serializer.Deserialize<ItemBase>(reader);
+                if (item is not null)
+                    list.Add(item);
+            }
+            return list;
+        }
+
+        return serializer.Deserialize<Dictionary<string, Dictionary<int, ItemBase>>>(reader)?
+            .Values.Where(static x => x is not null).SelectMany(static x => x.Values).ToList() ?? new List<ItemBase>();
     }
 
-    public override void WriteJson(JsonWriter writer, object value, JsonSerializer serializer)
+    public override void WriteJson(JsonWriter writer, object? value, JsonSerializer serializer)
     {
-        serializer.Serialize(writer, value);
+        writer.WriteStartArray();
+        if (value is IEnumerable<ItemBase> items)
+        {
+            foreach (ItemBase item in items)
+                serializer.Serialize(writer, item);
+        }
+        writer.WriteEndArray();
     }
 }

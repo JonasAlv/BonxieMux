@@ -1,4 +1,5 @@
 using Newtonsoft.Json;
+using System.Globalization;
 
 namespace Skua.Core.Models.Converters;
 
@@ -19,10 +20,23 @@ public sealed class WholeNumberConverter : JsonConverter
 
     public override object? ReadJson(JsonReader reader, Type objectType, object? existingValue, JsonSerializer serializer)
     {
-        if (reader.TokenType == JsonToken.Null || reader.Value is null or "")
-            return Nullable.GetUnderlyingType(objectType) is null ? Activator.CreateInstance(objectType) : null;
+        bool isNullable = Nullable.GetUnderlyingType(objectType) is not null;
+        if (reader.TokenType == JsonToken.Null || reader.Value is null)
+            return isNullable ? null : Activator.CreateInstance(objectType);
 
         Type type = Nullable.GetUnderlyingType(objectType) ?? objectType;
-        return Convert.ChangeType(reader.Value, type, System.Globalization.CultureInfo.InvariantCulture);
+        if (reader.Value is string raw)
+        {
+            string trimmed = raw.Trim();
+            if (trimmed.Length == 0 || string.Equals(trimmed, "null", StringComparison.OrdinalIgnoreCase))
+                return isNullable ? null : Activator.CreateInstance(objectType);
+
+            if (!decimal.TryParse(trimmed, NumberStyles.Number, CultureInfo.InvariantCulture, out decimal parsed))
+                throw new JsonSerializationException($"Cannot convert string '{raw}' to {type.Name}.");
+
+            return Convert.ChangeType(parsed, type, CultureInfo.InvariantCulture);
+        }
+
+        return Convert.ChangeType(reader.Value, type, CultureInfo.InvariantCulture);
     }
 }
