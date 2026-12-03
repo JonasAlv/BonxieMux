@@ -8,15 +8,26 @@ public class DisableCollisions extends Module {
     }
 
     override public function onToggle(game:*):void {
+        if (!game || !game.world) {
+            return;
+        }
         var world:* = game.world;
         if (enabled) {
-            _old = world.arrSolid;
-            _oldR = world.arrSolidR;
+            if (world.arrSolid && world.arrSolid.length > 0) {
+                _old = world.arrSolid;
+            }
+            if (world.arrSolidR && world.arrSolidR.length > 0) {
+                _oldR = world.arrSolidR;
+            }
             world.arrSolid = [];
             world.arrSolidR = [];
         } else {
-            world.arrSolid = _old;
-            world.arrSolidR = _oldR;
+            if (_old != null) {
+                world.arrSolid = _old;
+            }
+            if (_oldR != null) {
+                world.arrSolidR = _oldR;
+            }
         }
     }
 

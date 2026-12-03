@@ -9,6 +9,9 @@ public class QuestItemRates extends Module {
     }
 
     override public function onFrame(game:*):void {
+        if (!game || !game.ui || !game.ui.ModalStack) {
+            return;
+        }
         var modalStack:* = game.ui.ModalStack;
         if (modalStack.numChildren) {
             var cFrame:* = modalStack.getChildAt(0);

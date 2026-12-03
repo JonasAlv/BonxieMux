@@ -41,15 +41,28 @@ public class Auras {
         }
     }
 
+    private static function getSubjectLeaf(subject:String):* {
+        var game:* = Main.instance.game;
+        if (!game || !game.world) {
+            return null;
+        }
+        var world:* = game.world;
+        if (subject == "Self") {
+            if (!world.uoTree || !game.sfc || !game.sfc.myUserName) {
+                return null;
+            }
+            return world.uoTree[game.sfc.myUserName.toLowerCase()];
+        }
+        return world.myAvatar && world.myAvatar.target != null ? world.myAvatar.target.dataLeaf : null;
+    }
+
     public static function GetAuraSnapshots(subject:String):String {
-        var world:* = Main.instance.game.world;
-        var leaf:* = subject == "Self"
-            ? world.uoTree[Main.instance.game.sfc.myUserName.toLowerCase()]
-            : (world.myAvatar.target != null ? world.myAvatar.target.dataLeaf : null);
+        var leaf:* = getSubjectLeaf(subject);
         var snapshots:Array = [];
         if (leaf == null || leaf.hudAuras == null) {
             return JSON.stringify(snapshots);
         }
+        var world:* = Main.instance.game.world;
         var now:int = getTimer();
         for (var name:String in leaf.hudAuras) {
             var aura:* = leaf.hudAuras[name];
@@ -76,10 +89,7 @@ public class Auras {
      * higher. Both are read from the same leaf in one call, so they describe the same moment and the same target.
      */
     public static function GetAuraRuleStacks(subject:String, auraName:String):String {
-        var world:* = Main.instance.game.world;
-        var leaf:* = subject == "Self"
-            ? world.uoTree[Main.instance.game.sfc.myUserName.toLowerCase()]
-            : (world.myAvatar.target != null ? world.myAvatar.target.dataLeaf : null);
+        var leaf:* = getSubjectLeaf(subject);
         if (leaf == null || auraName == null) {
             return "0";
         }
@@ -107,19 +117,27 @@ public class Auras {
     }
 
     public static function getSubjectAuras(subject:String):Array {
+        var game:* = Main.instance.game;
+        if (!game || !game.world) {
+            return [];
+        }
+        var world:* = game.world;
         if (subject == 'Self')
         {
-            var userObj:* = Main.instance.game.world.uoTree[Main.instance.game.sfc.myUserName.toLowerCase()];
-            return rebuildAuraArray(userObj.auras)
+            if (!world.uoTree || !game.sfc || !game.sfc.myUserName) {
+                return [];
+            }
+            var userObj:* = world.uoTree[game.sfc.myUserName.toLowerCase()];
+            return userObj ? rebuildAuraArray(userObj.auras) : [];
         }
         else
         {
             var monID:int = 0;
-            if (Main.instance.game.world.myAvatar.target != null) {
-                monID = Main.instance.game.world.myAvatar.target.dataLeaf.MonMapID;
+            if (world.myAvatar && world.myAvatar.target != null && world.myAvatar.target.dataLeaf) {
+                monID = world.myAvatar.target.dataLeaf.MonMapID;
             }
-            var monObj:* = Main.instance.game.world.monTree[monID];
-            return rebuildAuraArray(monObj.auras)
+            var monObj:* = world.monTree ? world.monTree[monID] : null;
+            return monObj ? rebuildAuraArray(monObj.auras) : [];
         }
     }
 

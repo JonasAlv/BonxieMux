@@ -86,9 +86,12 @@ public class Shop {
     }
 
     public static function getShopItem(name:String):* {
+        if (!name || !Main.instance.game || !Main.instance.game.world || !Main.instance.game.world.shopinfo || !Main.instance.game.world.shopinfo.items) {
+            return null;
+        }
         var lowerName:String = name.toLowerCase();
         for each (var item:* in Main.instance.game.world.shopinfo.items) {
-            if (item && item.sName.toLowerCase() == lowerName) {
+            if (item && item.sName && item.sName.toLowerCase() == lowerName) {
                 return getShopItemByID(item.ItemID, item.ShopItemID);
             }
         }
@@ -96,6 +99,9 @@ public class Shop {
     }
 
     public static function getShopItemByID(itemID:int, shopItemID:int):* {
+        if (!Main.instance.game || !Main.instance.game.world || !Main.instance.game.world.shopinfo || !Main.instance.game.world.shopinfo.items) {
+            return null;
+        }
         for each (var item:* in Main.instance.game.world.shopinfo.items) {
             if (item && item.ItemID == itemID && (shopItemID == -1 || item.ShopItemID == shopItemID)) {
                 return item;

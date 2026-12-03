@@ -191,17 +191,25 @@ public class Server {
 
     private static function showModal(message:String, glow:String, buttons:String):void {
         try {
-            var modal:ModalMC = new ModalMC();
+            var game:* = Main.instance.game;
+            if (!game || !game.mcLogin || !("ModalStack" in game.mcLogin) || game.mcLogin.ModalStack == null) {
+                return;
+            }
+            var modalClass:Class = game.loaderInfo && game.loaderInfo.applicationDomain && game.loaderInfo.applicationDomain.hasDefinition("ModalMC")
+                ? game.loaderInfo.applicationDomain.getDefinition("ModalMC") as Class
+                : null;
+            if (modalClass == null) {
+                return;
+            }
+            var modal:* = new modalClass();
             var params:Object = {
                 strBody: message,
                 params: {},
                 glow: glow,
                 btns: buttons
             };
-            if (Main.instance.game != null && Main.instance.game.mcLogin != null && "ModalStack" in Main.instance.game.mcLogin && Main.instance.game.mcLogin.ModalStack != null) {
-                Main.instance.game.mcLogin.ModalStack.addChild(modal);
-                modal.init(params);
-            }
+            game.mcLogin.ModalStack.addChild(modal);
+            modal.init(params);
         } catch (e:Error) {}
     }
 

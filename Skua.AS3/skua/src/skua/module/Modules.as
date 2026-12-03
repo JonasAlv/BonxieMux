@@ -55,7 +55,10 @@ public class Modules {
         for (var name:String in _modules) {
             var module:Module = _modules[name];
             if (module.enabled) {
-                module.onFrame(game);
+                try {
+                    module.onFrame(game);
+                } catch (err:Error) {
+                }
             }
         }
     }

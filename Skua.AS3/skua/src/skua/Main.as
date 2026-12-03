@@ -286,6 +286,9 @@ public class Main extends MovieClip {
     }
 
     public function key_StageGame(kbArgs:KeyboardEvent):void {
+        if (!this.game || !this.game.world || !this.game.stage || !this.game.litePreference || !this.game.litePreference.data || !this.game.litePreference.data.keys) {
+            return;
+        }
         if (!(kbArgs.target is TextField || kbArgs.currentTarget is TextField)) {
             if (kbArgs.keyCode == this.game.litePreference.data.keys['Bank']) {
                 if (this.game.stage.focus == null || (this.game.stage.focus != null && !('text' in this.game.stage.focus))) {

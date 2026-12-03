@@ -155,18 +155,24 @@ public class World {
     }
 
     public static function disableFX(enabled:Boolean):void {
+        if (!Main.instance.game || !Main.instance.game.world || !Main.instance.game.world.avatars) {
+            return;
+        }
         if (!_fxLastOpt && enabled) {
             _fxStore = {};
         }
         _fxLastOpt = enabled;
         for each (var avatar:* in Main.instance.game.world.avatars) {
+            if (!avatar || !avatar.pMC) {
+                continue;
+            }
             if (enabled) {
                 if (avatar.pMC.spFX != null) {
-                    _fxStore[avatar.uid] = avatar.rootClass.spFX;
+                    _fxStore[avatar.uid] = avatar.pMC.spFX;
                 }
-                avatar.rootClass.spFX = null;
-            } else {
-                avatar.rootClass.spFX = _fxStore[avatar.uid];
+                avatar.pMC.spFX = null;
+            } else if (avatar.uid in _fxStore) {
+                avatar.pMC.spFX = _fxStore[avatar.uid];
             }
         }
     }

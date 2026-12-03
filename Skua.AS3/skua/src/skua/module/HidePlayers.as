@@ -5,6 +5,9 @@ public class HidePlayers extends Module {
     }
 
     override public function onToggle(game:*):void {
+        if (!game || !game.world || !game.world.avatars) {
+            return;
+        }
         var avatars:* = game.world.avatars;
         for (var id:* in avatars) {
             var avatar:* = avatars[id];

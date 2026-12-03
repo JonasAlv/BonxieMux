@@ -9,19 +9,22 @@ public class DisableFX extends Module {
     }
 
     override public function onToggle(game:*):void {
+        if (!game || !game.world) {
+            return;
+        }
         var world:* = game.world;
         var monsters:* = world.monsters;
         var currentFrame:String = world.strFrame;
         
         for (var mid:* in monsters) {
             var monster:* = monsters[mid];
-            if (monster.dataLeaf && monster.dataLeaf.strFrame == currentFrame && monster.pMC && monster.dataLeaf.intState > 0) {
+            if (monster && monster.dataLeaf && monster.dataLeaf.strFrame == currentFrame && monster.pMC && monster.dataLeaf.intState > 0) {
                 var mmc:MovieClip = monster.pMC as MovieClip;
                 if (enabled) {
-                    mmc = mmc.getChildAt(1) as MovieClip;
+                    mmc = mmc && mmc.numChildren > 1 ? mmc.getChildAt(1) as MovieClip : null;
                 }
                 toggleAnims(mmc, !enabled);
-                if (enabled) {
+                if (enabled && mmc) {
                     mmc.gotoAndStop("Idle");
                 }
             }
@@ -29,9 +32,13 @@ public class DisableFX extends Module {
 
         for (var aid:* in world.avatars) {
             var avatar:* = world.avatars[aid];
-            if (avatar.objData && avatar.pMC) {
-                toggleAnims(avatar.pMC.mcChar.weapon.mcWeapon as MovieClip, !enabled);
-                toggleAnims(avatar.pMC.mcChar.weaponOff.getChildAt(0) as MovieClip, !enabled);
+            if (avatar && avatar.objData && avatar.pMC && avatar.pMC.mcChar) {
+                if (avatar.pMC.mcChar.weapon) {
+                    toggleAnims(avatar.pMC.mcChar.weapon.mcWeapon as MovieClip, !enabled);
+                }
+                if (avatar.pMC.mcChar.weaponOff && avatar.pMC.mcChar.weaponOff.numChildren > 0) {
+                    toggleAnims(avatar.pMC.mcChar.weaponOff.getChildAt(0) as MovieClip, !enabled);
+                }
             }
         }
     }
@@ -41,6 +48,9 @@ public class DisableFX extends Module {
     }
 
     private function toggleAnims(root:MovieClip, enabled:Boolean):void {
+        if (root == null) {
+            return;
+        }
         toggleAnim(root, enabled);
         for (var i:int = 0; i < root.numChildren; i++) {
             var child:* = root.getChildAt(i);
