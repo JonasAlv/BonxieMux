@@ -29,6 +29,9 @@ public partial class GenericFieldAttributeGenerator<TInfo>
                 propertyName = propertyName.TrimStart('_');
             }
 
+            if (string.IsNullOrEmpty(propertyName))
+                return fieldSymbol.Name;
+
             return $"{char.ToUpper(propertyName[0], CultureInfo.InvariantCulture)}{propertyName.Substring(1)}";
         }
 

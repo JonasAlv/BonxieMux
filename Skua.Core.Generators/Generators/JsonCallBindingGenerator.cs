@@ -74,7 +74,7 @@ public class JsonCallBindingGenerator : GenericFieldAttributeGenerator<JsonCallB
             diagnostics = builder.ToImmutable();
             return null;
         }
-        bool get = true, hasSetter = false;
+        bool get = true, hasSetter = false, foundValidBinding = false;
         string functionName = string.Empty;
         string? defaultValue = null;
         // Gather attributes info
@@ -83,6 +83,7 @@ public class JsonCallBindingGenerator : GenericFieldAttributeGenerator<JsonCallB
             // Gather dependent property and command names
             if (Execute.TryGatherBindingName(fieldSymbol, attributeData, attributeFullName, builder, JsonCallBindingFunctionNameNullorEmpty, out functionName))
             {
+                foundValidBinding = true;
                 get = attributeData.GetNamedArgument("Get", true);
                 hasSetter = attributeData.GetNamedArgument("HasSetter", false);
                 defaultValue = attributeData.GetNamedArgument<string?>("Default", null);
@@ -91,6 +92,8 @@ public class JsonCallBindingGenerator : GenericFieldAttributeGenerator<JsonCallB
         }
 
         diagnostics = builder.ToImmutable();
+        if (!foundValidBinding)
+            return null;
 
         return new JsonCallBindingPropertyInfo(
             fieldName,

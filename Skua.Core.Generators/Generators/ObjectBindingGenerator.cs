@@ -44,13 +44,14 @@ public partial class ObjectBindingGenerator : GenericFieldAttributeGenerator<Obj
         }
         string[] paths = Array.Empty<string>();
         string? select = null, requireNotNull = null, defaultValue = null;
-        bool set = true, get = true, isStatic = true, hasSetter = false;
+        bool set = true, get = true, isStatic = true, hasSetter = false, foundValidBinding = false;
         // Gather attributes info
         foreach (AttributeData attributeData in fieldSymbol.GetAttributes())
         {
             // Gather dependent property and command names
             if (Execute.TryGatherBindingNames(fieldSymbol, attributeData, attributeFullName, builder, ObjectBindingPathNullorEmpty, out paths))
             {
+                foundValidBinding = true;
                 set = attributeData.GetNamedArgument("Set", true);
                 get = attributeData.GetNamedArgument("Get", true);
                 isStatic = attributeData.GetNamedArgument("IsStatic", false);
@@ -63,6 +64,8 @@ public partial class ObjectBindingGenerator : GenericFieldAttributeGenerator<Obj
         }
 
         diagnostics = builder.ToImmutable();
+        if (!foundValidBinding)
+            return null;
 
         return new ObjectBindingPropertyInfo(
             fieldName,
@@ -75,6 +78,9 @@ public partial class ObjectBindingGenerator : GenericFieldAttributeGenerator<Obj
 
     protected override void GenerateProperties(StringBuilder source, ObjectBindingPropertyInfo info)
     {
+        if (info.Values.Paths.Length == 0)
+            return;
+
         string defaultValue = info.Values.Default is not null ? info.Values.Default : Default.Get(info.PropertyType);
         source.Append($"public {info.PropertyType} {info.PropertyName}{{get{{");
         if (info.Values.Get)

@@ -85,6 +85,7 @@ internal static class AttributeDataExtensions
                 if (constant.IsNull)
                 {
                     yield return null;
+                    continue;
                 }
 
                 if (constant.Kind == TypedConstantKind.Primitive &&

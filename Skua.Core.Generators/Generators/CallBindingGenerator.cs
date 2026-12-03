@@ -84,7 +84,7 @@ public class CallBindingGenerator : GenericFieldAttributeGenerator<CallBindingPr
             diagnostics = builder.ToImmutable();
             return null;
         }
-        bool set = true, get = true, useValue = true, hasSetter = false;
+        bool set = true, get = true, useValue = true, hasSetter = false, foundValidBinding = false;
         string path = string.Empty;
         string? defaultValue = null;
         // Gather attributes info
@@ -93,6 +93,7 @@ public class CallBindingGenerator : GenericFieldAttributeGenerator<CallBindingPr
             // Gather dependent property and command names
             if (Execute.TryGatherBindingName(fieldSymbol, attributeData, attributeFullName, builder, CallBindingPathNullorEmpty, out path))
             {
+                foundValidBinding = true;
                 set = attributeData.GetNamedArgument("Set", true);
                 get = attributeData.GetNamedArgument("Get", true);
                 useValue = attributeData.GetNamedArgument("UseValue", true);
@@ -103,6 +104,8 @@ public class CallBindingGenerator : GenericFieldAttributeGenerator<CallBindingPr
         }
 
         diagnostics = builder.ToImmutable();
+        if (!foundValidBinding)
+            return null;
 
         return new CallBindingPropertyInfo(
             fieldName,

@@ -53,17 +53,21 @@ public class ModuleBindingGenerator : GenericFieldAttributeGenerator<ModuleBindi
             return null;
         }
         string name = string.Empty;
+        bool foundValidBinding = false;
         // Gather attributes info
         foreach (AttributeData attributeData in fieldSymbol.GetAttributes())
         {
             // Gather dependent property and command names
             if (Execute.TryGatherBindingName(fieldSymbol, attributeData, attributeFullName, builder, ModuleBindingPathNullorEmpty, out name))
             {
+                foundValidBinding = true;
                 break;
             }
         }
 
         diagnostics = builder.ToImmutable();
+        if (!foundValidBinding)
+            return null;
 
         return new ModuleBindingPropertyInfo(
             fieldName,

@@ -49,7 +49,7 @@ public partial class MethodCallBindingGenerator
                 diagnostics = builder.ToImmutable();
                 return null;
             }
-            bool runMethodPre = false, runMethodPost = false, gameFunction = false, parseFromJson = false;
+            bool runMethodPre = false, runMethodPost = false, gameFunction = false, parseFromJson = false, foundValidBinding = false;
             string path = string.Empty;
             string? defaultValue = null;
             // Gather attributes info
@@ -58,6 +58,7 @@ public partial class MethodCallBindingGenerator
                 // Gather dependent property and command names
                 if (TryGatherBindingName(methodSymbol, attributeData, Attributes.MethodCallBindingFullName, builder, CallBindingPathNullorEmpty, out path))
                 {
+                    foundValidBinding = true;
                     defaultValue = attributeData.GetNamedArgument<string?>("Default", null);
                     runMethodPre = attributeData.GetNamedArgument("RunMethodPre", false);
                     runMethodPost = attributeData.GetNamedArgument("RunMethodPost", false);
@@ -67,6 +68,8 @@ public partial class MethodCallBindingGenerator
                 }
             }
             diagnostics = builder.ToImmutable();
+            if (!foundValidBinding)
+                return null;
 
             return new MethodCallBindingPropertyInfo(
                 methodName,
@@ -178,6 +181,9 @@ public partial class MethodCallBindingGenerator
             {
                 propertyName = propertyName.TrimStart('_');
             }
+
+            if (string.IsNullOrEmpty(propertyName))
+                return methodSymbol.Name;
 
             return $"{char.ToUpper(propertyName[0], CultureInfo.InvariantCulture)}{propertyName.Substring(1)}";
         }
