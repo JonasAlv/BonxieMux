@@ -246,6 +246,12 @@ public partial class ScriptLoaderViewModel : BotControlViewModelBase
 
     private async void StartScript(ScriptLoaderViewModel recipient, StartScriptMessage message)
     {
+        if (recipient.IsOtherAccount)
+        {
+            recipient.SendStartToAccount(message.Path);
+            return;
+        }
+
         ToggleScriptEnabled = false;
 
         try
@@ -299,6 +305,12 @@ public partial class ScriptLoaderViewModel : BotControlViewModelBase
 
     private void LoadScript(ScriptLoaderViewModel recipient, LoadScriptMessage message)
     {
+        if (recipient.IsOtherAccount)
+        {
+            recipient.SendLoadToAccount(message.Path);
+            return;
+        }
+
         recipient.LoadScript(message.Path);
     }
 

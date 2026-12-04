@@ -5,7 +5,7 @@ namespace Skua.Shared.Avalonia.ViewModels;
 
 public class BotControlViewModelBase : ObservableRecipient, IManagedWindow
 {
-    public string Title { get; }
+    public string Title { get; protected set; }
     public int Width { get; set; }
     public int Height { get; set; }
     public bool CanResize { get; }

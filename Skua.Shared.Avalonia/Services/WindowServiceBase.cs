@@ -94,6 +94,9 @@ public class WindowServiceBase : IWindowService
         _managedWindowFactories[key] = factory;
     }
 
+    public bool IsManagedWindowVisible(string key)
+        => _managedWindows.TryGetValue(key, out Window? window) && window.IsVisible;
+
     protected virtual void ShowHostWindow(Window window)
     {
         window.Show();

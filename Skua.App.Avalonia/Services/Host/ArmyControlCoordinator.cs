@@ -64,6 +64,8 @@ public sealed class ArmyControlCoordinator
 
     public HostArmyJumpStore JumpStore => _armyJumpStore;
 
+    public bool IsArmySchedulerVisible => _windowService.IsManagedWindowVisible("Scheduler");
+
     public void StartArmyScheduler(ScriptSchedulerViewModel.ArmySchedulerMessage message)
     {
         message.Handled = true;
@@ -107,7 +109,9 @@ public sealed class ArmyControlCoordinator
     {
         try
         {
-            _windowService.RegisterManagedWindow("Scheduler", _getSchedulerVm());
+            var scheduler = _getSchedulerVm();
+            scheduler.IsArmyMode = true;
+            _windowService.RegisterManagedWindow("Scheduler", scheduler);
             _windowService.RegisterManagedWindow("Script Repo", _getScriptRepoVm());
             _windowService.ShowManagedWindow("Scheduler");
         }

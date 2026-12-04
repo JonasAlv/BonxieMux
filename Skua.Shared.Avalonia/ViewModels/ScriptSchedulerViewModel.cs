@@ -1,3 +1,4 @@
+using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using CommunityToolkit.Mvvm.Messaging;
@@ -11,6 +12,7 @@ using System.Collections.ObjectModel;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -24,8 +26,11 @@ public partial class ScriptSchedulerViewModel : BotControlViewModelBase, IScript
     private readonly IDialogService _dialogService;
     private readonly IDispatcherService _dispatcher;
     private readonly IMessenger _messenger;
+    private readonly ISchedulerAccountRouter? _accountRouter;
     private readonly ScriptQueueRunner _runner;
     private CancellationTokenSource? _queueCts;
+    private DispatcherTimer? _accountTimer;
+    private bool _syncingAccounts;
     private bool _disposed;
 
     public ScriptSchedulerViewModel(
@@ -35,7 +40,8 @@ public partial class ScriptSchedulerViewModel : BotControlViewModelBase, IScript
         IDialogService dialogService,
         IDispatcherService dispatcher,
         IScriptPlayer? player = null,
-        IMessenger? messenger = null)
+        IMessenger? messenger = null,
+        ISchedulerAccountRouter? accountRouter = null)
         : base("Scheduler")
     {
         _manager = manager;
@@ -44,8 +50,16 @@ public partial class ScriptSchedulerViewModel : BotControlViewModelBase, IScript
         _dialogService = dialogService;
         _dispatcher = dispatcher;
         _messenger = messenger ?? StrongReferenceMessenger.Default;
+        _accountRouter = accountRouter;
         _runner = new ScriptQueueRunner(manager, player);
         _scriptQueue.CollectionChanged += ScriptQueue_CollectionChanged;
+
+        if (_accountRouter is not null)
+        {
+            var self = _accountRouter.GetSelfAccount();
+            _selectedAccount = self;
+            Accounts.Add(self);
+        }
 
         _messenger.Register<ScriptSchedulerViewModel, ScriptStoppedMessage, int>(
             this, (int)MessageChannels.ScriptStatus, (r, _) => r._runner.NotifyScriptStopped());
@@ -61,7 +75,83 @@ public partial class ScriptSchedulerViewModel : BotControlViewModelBase, IScript
 
         _messenger.UnregisterAll(this);
         _scriptQueue.CollectionChanged -= ScriptQueue_CollectionChanged;
+        _accountTimer?.Stop();
         try { _queueCts?.Cancel(); } catch { }
+    }
+
+    [ObservableProperty]
+    private bool _isArmyMode;
+
+    partial void OnIsArmyModeChanged(bool value)
+    {
+        Title = value ? "Army Scheduler" : "Scheduler";
+        OnPropertyChanged(nameof(Title));
+        OnPropertyChanged(nameof(ShowAccountSwitcher));
+    }
+
+    public bool ShowAccountSwitcher => _accountRouter is not null && !IsArmyMode;
+
+    public ObservableCollection<SchedulerAccountChoice> Accounts { get; } = new();
+
+    private SchedulerAccountChoice? _selectedAccount;
+    public SchedulerAccountChoice? SelectedAccount
+    {
+        get => _selectedAccount;
+        set
+        {
+            if (value is null || _syncingAccounts || value == _selectedAccount)
+                return;
+            _selectedAccount = value;
+            OnPropertyChanged(nameof(SelectedAccount));
+        }
+    }
+
+    public void SetAccountPolling(bool enabled)
+    {
+        if (_accountRouter is null || IsArmyMode)
+            return;
+
+        if (enabled)
+        {
+            RefreshAccounts();
+            _accountTimer ??= new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1500) };
+            _accountTimer.Tick -= OnAccountPollTick;
+            _accountTimer.Tick += OnAccountPollTick;
+            _accountTimer.Start();
+        }
+        else
+        {
+            _accountTimer?.Stop();
+        }
+    }
+
+    private void OnAccountPollTick(object? sender, EventArgs e) => RefreshAccounts();
+
+    private void RefreshAccounts()
+    {
+        if (_accountRouter is null)
+            return;
+
+        List<SchedulerAccountChoice> wanted = new() { _accountRouter.GetSelfAccount() };
+        wanted.AddRange(_accountRouter.GetOtherAccounts());
+        if (Accounts.SequenceEqual(wanted))
+            return;
+
+        _syncingAccounts = true;
+        try
+        {
+            Accounts.Clear();
+            foreach (SchedulerAccountChoice account in wanted)
+                Accounts.Add(account);
+
+            int targetPid = _selectedAccount?.ProcessId ?? Environment.ProcessId;
+            _selectedAccount = wanted.FirstOrDefault(a => a.ProcessId == targetPid) ?? wanted[0];
+            OnPropertyChanged(nameof(SelectedAccount));
+        }
+        finally
+        {
+            _syncingAccounts = false;
+        }
     }
 
     private void OnQueueScript(QueueScriptMessage message)
@@ -259,6 +349,15 @@ public partial class ScriptSchedulerViewModel : BotControlViewModelBase, IScript
         if (msg.Handled)
             return;
 
+        if (SelectedAccount is { IsSelf: false } remote && _accountRouter is not null)
+        {
+            List<ScriptPlaylistEntry> entries = ScriptQueue
+                .Select(x => new ScriptPlaylistEntry { Path = x.Path, Id = x.Id, Name = x.Name })
+                .ToList();
+            _accountRouter.StartRemoteQueue(remote.ProcessId, JsonSerializer.Serialize(entries));
+            return;
+        }
+
         IsRunningQueue = true;
         QueueStartedTime = $"Started at {DateTime.Now:HH:mm:ss}";
         CurrentIndex = 0;
@@ -311,6 +410,12 @@ public partial class ScriptSchedulerViewModel : BotControlViewModelBase, IScript
         _messenger.Send(msg);
         if (msg.Handled)
             return;
+
+        if (SelectedAccount is { IsSelf: false } remote && _accountRouter is not null)
+        {
+            _accountRouter.StopRemoteQueue(remote.ProcessId);
+            return;
+        }
 
         IsRunningQueue = false;
         QueueStartedTime = string.Empty;

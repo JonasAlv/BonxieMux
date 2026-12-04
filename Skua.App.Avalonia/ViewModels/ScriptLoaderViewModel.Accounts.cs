@@ -149,10 +149,21 @@ public partial class ScriptLoaderViewModel
         RaiseShown();
     }
 
-    private void SendLoadToAccount(string path)
+    internal void SendLoadToAccount(string path)
     {
         Skua.Backend.Ipc.TabIpc.SendBusMessage(SelectedAccount.ProcessId, new Skua.Backend.Ipc.LoadScriptBusMessage(path));
         _remoteScriptPath = path;
+        RaiseShown();
+    }
+
+    internal void SendStartToAccount(string path)
+    {
+        Skua.Backend.Ipc.TabIpc.SendBusMessage(SelectedAccount.ProcessId, new Skua.Backend.Ipc.LoadScriptBusMessage(path));
+        Skua.Backend.Ipc.TabIpc.SendBusMessage(
+            SelectedAccount.ProcessId,
+            new Skua.Backend.Ipc.SetHostOptionMessage(Skua.Backend.Ipc.HostOptionKind.ToggleScriptRun, true));
+        _remoteScriptPath = path;
+        _remoteRunning = true;
         RaiseShown();
     }
 }

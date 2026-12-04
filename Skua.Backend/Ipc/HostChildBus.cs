@@ -56,6 +56,7 @@ public sealed record SetHostOptionMessage(HostOptionKind Option, bool Value) : H
 [JsonDerivedType(typeof(QuickLaunchRequestMessage), "quick_launch")]
 [JsonDerivedType(typeof(ArtworkSyncMessage), "artwork")]
 [JsonDerivedType(typeof(ThemeSyncMessage), "theme")]
+[JsonDerivedType(typeof(QueueScriptBusMessage), "queue_script")]
 public abstract record ChildToHostMessage;
 
 public sealed record HeadlessStateMessage(int ChildPid, bool Manual, bool Auto, long Seq) : ChildToHostMessage;
@@ -69,6 +70,7 @@ public sealed record FullscreenToggleMessage() : ChildToHostMessage;
 public sealed record GameOnlyToggleMessage() : ChildToHostMessage;
 public sealed record QuickLaunchRequestMessage() : ChildToHostMessage;
 public sealed record ArtworkSyncMessage(string? ArtworkPath) : ChildToHostMessage;
+public sealed record QueueScriptBusMessage(string ScriptPath) : ChildToHostMessage;
 public sealed record ThemeSyncMessage(
     bool IsDark,
     string PrimaryHex,

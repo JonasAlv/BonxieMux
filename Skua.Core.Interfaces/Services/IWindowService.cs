@@ -15,4 +15,6 @@ public interface IWindowService
     void RegisterManagedWindow<TViewModel>(string key) where TViewModel : class, IManagedWindow;
 
     void RegisterManagedWindow(string key, System.Func<IManagedWindow> factory);
+
+    bool IsManagedWindowVisible(string key);
 }

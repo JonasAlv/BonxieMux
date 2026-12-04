@@ -142,6 +142,7 @@ public static class Services
 
         services.AddSingleton<JumpViewModel>();
         
+        services.AddSingleton<ISchedulerAccountRouter, Skua.App.Avalonia.Services.Host.SchedulerAccountRouter>();
         services.AddSingleton<ScriptSchedulerViewModel>();
 
         services.AddTransient<FastTravelViewModel>();

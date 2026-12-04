@@ -10,8 +10,17 @@
              mc:Ignorable="d" d:DesignWidth="800" d:DesignHeight="450"
              x:Class="Skua.Shared.Avalonia.Views.ScriptSchedulerView">
 
-    <Grid Margin="12" RowDefinitions="Auto,*,Auto" RowSpacing="{DynamicResource UiGapBase}">
-        <Grid Grid.Row="0" ColumnDefinitions="Auto,*,Auto,Auto,Auto" ColumnSpacing="{DynamicResource UiGapMd}">
+    <Grid Margin="12" RowDefinitions="Auto,Auto,*,Auto" RowSpacing="{DynamicResource UiGapBase}">
+        <Grid Grid.Row="0" ColumnDefinitions="Auto,*" ColumnSpacing="{DynamicResource UiGapMd}"
+              IsVisible="{Binding ShowAccountSwitcher}">
+            <TextBlock Grid.Column="0" Text="Account" VerticalAlignment="Center" />
+            <ComboBox Grid.Column="1" HorizontalAlignment="Stretch"
+                      ItemsSource="{Binding Accounts}"
+                      SelectedItem="{Binding SelectedAccount, Mode=TwoWay}"
+                      ToolTip.Tip="Pick another open account: Start queue sends this playlist to that account" />
+        </Grid>
+
+        <Grid Grid.Row="1" ColumnDefinitions="Auto,*,Auto,Auto,Auto" ColumnSpacing="{DynamicResource UiGapMd}">
             <Button Grid.Column="0"
                     Classes="skua-button w140"
                     Classes.skua-danger="{Binding IsRunningQueue}"
@@ -32,7 +41,7 @@
 </Button>
         </Grid>
 
-        <Border Grid.Row="1" Classes="option-list">
+        <Border Grid.Row="2" Classes="option-list">
             <Grid RowDefinitions="Auto,*">
                 <Border Grid.Row="0" Height="{DynamicResource UiTitleBarHeight}" Background="{DynamicResource SkuaSurfaceAltBrush}"
                         BorderBrush="{DynamicResource SkuaBorderBrush}" BorderThickness="0,0,0,1">
@@ -133,6 +142,6 @@
             </Grid>
         </Border>
 
-        <TextBlock Grid.Row="2" Text="Double-click a name to rename it" FontSize="{DynamicResource UiFontSmall}" Foreground="{DynamicResource SkuaMutedTextBrush}" />
+        <TextBlock Grid.Row="3" Text="Double-click a name to rename it" FontSize="{DynamicResource UiFontSmall}" Foreground="{DynamicResource SkuaMutedTextBrush}" />
     </Grid>
 </UserControl>

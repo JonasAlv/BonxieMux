@@ -1,6 +1,7 @@
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using Skua.Shared.Avalonia.ViewModels;
 using System.Linq;
 
 namespace Skua.Shared.Avalonia.Views;
@@ -10,6 +11,8 @@ public partial class ScriptSchedulerView : UserControl
     public ScriptSchedulerView()
     {
         InitializeComponent();
+        AttachedToVisualTree += (_, _) => (DataContext as ScriptSchedulerViewModel)?.SetAccountPolling(true);
+        DetachedFromVisualTree += (_, _) => (DataContext as ScriptSchedulerViewModel)?.SetAccountPolling(false);
     }
 
     private void QueueList_ContainerPrepared(object? sender, ContainerPreparedEventArgs e)
