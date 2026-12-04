@@ -40,7 +40,7 @@ public partial class ScriptSchedulerViewModel : BotControlViewModelBase, IScript
         IDialogService dialogService,
         IDispatcherService dispatcher,
         IScriptPlayer? player = null,
-        IMessenger? messenger = null,
+        StrongReferenceMessenger? messenger = null,
         ISchedulerAccountRouter? accountRouter = null)
         : base("Scheduler")
     {

@@ -1,11 +1,15 @@
+using CommunityToolkit.Mvvm.Messaging;
 using Skua.Core.Interfaces;
 using Skua.Core.Models;
+using Skua.Core.Models.GitHub;
 using Skua.Shared.Avalonia.Services.Scripts;
 using Skua.Shared.Avalonia.Services.Theming;
 using Skua.Shared.Avalonia.ViewModels;
+using Skua.Shared.Avalonia.ViewModels.ScriptRepo;
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Threading.Tasks;
 using Xunit;
 
 namespace Skua.Tests;
@@ -106,6 +110,44 @@ public sealed class SharedAvaloniaTests
         finally
         {
             try { Directory.Delete(root, recursive: true); } catch { }
+        }
+    }
+
+    private sealed class ImmediateDispatcherService : IDispatcherService
+    {
+        public void Invoke(Action action) => action();
+    }
+
+    [Fact]
+    public void ScriptInfo_QueueScriptCommand_AddsScriptToSchedulerQueue()
+    {
+        StrongReferenceMessenger messenger = new();
+        using ScriptSchedulerViewModel scheduler = new(
+            manager: null!,
+            fileDialog: null!,
+            windowService: null!,
+            dialogService: null!,
+            dispatcher: new ImmediateDispatcherService(),
+            player: null,
+            messenger: messenger);
+
+        string tempFile = Path.Combine(Path.GetTempPath(), $"skua-queue-test-{Guid.NewGuid():N}.cs");
+        File.WriteAllText(tempFile, "// test");
+        try
+        {
+            ScriptInfo info = new() { Name = "TestScript.cs", FilePath = "Evil/TestScript.cs", Size = 7 };
+            ScriptInfoViewModel item = new(info, localFileOverride: tempFile, isCustom: true, isDownloaded: true, localSize: 7, isPinned: false, messenger: messenger);
+
+            item.QueueScriptCommand.Execute(null);
+
+            Assert.Single(scheduler.ScriptQueue);
+            Assert.Equal(tempFile, scheduler.ScriptQueue[0].Path);
+            Assert.Equal("1 script", scheduler.QueueSummary);
+        }
+        finally
+        {
+            if (File.Exists(tempFile))
+                File.Delete(tempFile);
         }
     }
 

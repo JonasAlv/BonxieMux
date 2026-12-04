@@ -68,6 +68,8 @@ internal class MainMenu
     {
         IWindowService windowService = s.GetRequiredService<IWindowService>();
         RegisterManagedWindows(windowService);
+        // Keep queue messages observable even before the Scheduler window is opened.
+        s.GetRequiredService<ScriptSchedulerViewModel>();
 
         List<MainMenuItemViewModel> menuItems = new()
         {

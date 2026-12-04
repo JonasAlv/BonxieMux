@@ -79,16 +79,6 @@ public partial class TabbedHostWindow
                 OpenQuickLaunchFromHotkey();
                 break;
 
-            case QueueScriptBusMessage queueScript:
-                Dispatcher.UIThread.Post(() =>
-                {
-                    if (ArmyCoordinator.IsArmySchedulerVisible)
-                        CommunityToolkit.Mvvm.Messaging.StrongReferenceMessenger.Default.Send<Skua.Core.Messaging.QueueScriptMessage, int>(
-                            new(queueScript.ScriptPath),
-                            (int)Skua.Core.Messaging.MessageChannels.ScriptStatus);
-                });
-                break;
-
             case ArtworkSyncMessage artwork:
                 Dispatcher.UIThread.Post(() =>
                 {

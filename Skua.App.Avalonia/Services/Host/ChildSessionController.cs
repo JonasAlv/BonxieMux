@@ -106,15 +106,6 @@ internal sealed class ChildSessionController
             if (_flash is FlashUtil player)
                 player.SendInput(new { input = "muted", muted });
         });
-        _messenger.Register<ChildSessionController, Skua.Core.Messaging.QueueScriptMessage, int>(
-            this,
-            (int)Skua.Core.Messaging.MessageChannels.ScriptStatus,
-            (r, m) =>
-            {
-                string pipe = r._hostPipeName();
-                if (!string.IsNullOrEmpty(pipe) && !r._windowService.IsManagedWindowVisible("Scheduler"))
-                    HostChildBus.SendToHost(pipe, new QueueScriptBusMessage(m.Path));
-            });
     }
 
     public static ChildSessionController CreateFromIoc(MainMenuViewModel mainMenuVm, Func<string> hostPipeName) =>
