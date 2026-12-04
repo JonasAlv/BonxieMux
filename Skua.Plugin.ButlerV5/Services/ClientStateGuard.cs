@@ -8,14 +8,9 @@ namespace ButlerV5;
 /// </summary>
 internal sealed class ClientStateGuard
 {
-    private readonly record struct AntiLagSnapshot(
-        bool LagKiller, bool FreezeMonsterPosition, bool DisableMonsterAnimation,
-        bool DisableDamageStrobe, bool DisableSelfAnimation, bool DisableWeaponAnimation,
-        bool DisableSkillAnimation, bool DisableAuraAnimations, bool MonstersHidden, string CrowdMode);
-
     private readonly IScriptInterface _bot;
     private bool _antiLagApplied;
-    private AntiLagSnapshot? _antiLagPrior;
+    private bool _antiLagPrior;
     private bool _butlerOptsApplied;
     private (bool InfiniteRange, bool SkipCutscenes)? _butlerOptsPrior;
 
@@ -31,11 +26,12 @@ internal sealed class ClientStateGuard
 
         if (!_antiLagApplied)
         {
-            _antiLagPrior = CaptureAntiLagState();
+            _antiLagPrior = _bot.Options.AntiLag;
             _antiLagApplied = true;
             DebugLog.Log("Follower", $"AntiLag ON (source={source})");
         }
-        SetAntiLag(true);
+        if (!_bot.Options.AntiLag)
+            _bot.Options.AntiLag = true;
     }
 
     public void RevertAntiLag()
@@ -43,8 +39,9 @@ internal sealed class ClientStateGuard
         if (!_antiLagApplied)
             return;
         _antiLagApplied = false;
-        RestoreAntiLag(_antiLagPrior);
-        _antiLagPrior = null;
+        if (_bot.Options.AntiLag != _antiLagPrior)
+            _bot.Options.AntiLag = _antiLagPrior;
+        _antiLagPrior = false;
         DebugLog.Log("Follower", "AntiLag OFF (restored pre-follow settings)");
     }
 
@@ -101,89 +98,5 @@ internal sealed class ClientStateGuard
     {
         if (_bot.Options.SkipCutscenes != on)
             _bot.Options.SkipCutscenes = on;
-    }
-
-    private AntiLagSnapshot? CaptureAntiLagState()
-    {
-        try
-        {
-            return new AntiLagSnapshot(
-                _bot.Options.LagKiller,
-                _bot.Lite.FreezeMonsterPosition,
-                _bot.Lite.DisableMonsterAnimation,
-                _bot.Lite.DisableDamageStrobe,
-                _bot.Lite.DisableSelfAnimation,
-                _bot.Lite.DisableWeaponAnimation,
-                _bot.Lite.DisableSkillAnimation,
-                _bot.Lite.DisableAuraAnimations,
-                _bot.Flash.GetGameObject<bool>("ui.monsterIcon.redX.visible"),
-                _bot.Flash.GetGameObject<string>("litePreference.data.sCrowd") ?? "off");
-        }
-        catch (Exception ex)
-        {
-            DebugLog.Log("Follower", $"AntiLag capture failed: {ex.Message}");
-            return null;
-        }
-    }
-
-    private void RestoreAntiLag(AntiLagSnapshot? snapshot)
-    {
-        if (snapshot is not { } s)
-        {
-            SetAntiLag(false);
-            return;
-        }
-
-        try
-        {
-            _bot.Options.LagKiller = s.LagKiller;
-            _bot.Lite.FreezeMonsterPosition = s.FreezeMonsterPosition;
-            _bot.Lite.DisableMonsterAnimation = s.DisableMonsterAnimation;
-            _bot.Lite.DisableDamageStrobe = s.DisableDamageStrobe;
-            _bot.Lite.DisableSelfAnimation = s.DisableSelfAnimation;
-            _bot.Lite.DisableWeaponAnimation = s.DisableWeaponAnimation;
-            _bot.Lite.DisableSkillAnimation = s.DisableSkillAnimation;
-            _bot.Lite.DisableAuraAnimations = s.DisableAuraAnimations;
-
-            string restoreCrowd = !string.IsNullOrEmpty(s.CrowdMode) ? s.CrowdMode : "off";
-            _bot.Flash.SetGameObject("litePreference.data.sCrowd", restoreCrowd);
-            _bot.Flash.SetGameObject("world.rootClass.crowdOn", restoreCrowd == "on");
-            _bot.Flash.CallGameFunction("world.rootClass.applyPlayerCache");
-
-            bool hidden = _bot.Flash.GetGameObject<bool>("ui.monsterIcon.redX.visible");
-            if (hidden != s.MonstersHidden)
-                _bot.Flash.CallGameFunction("world.toggleMonsters");
-        }
-        catch (Exception ex)
-        {
-            DebugLog.Log("Follower", $"AntiLag restore failed: {ex.Message}");
-        }
-    }
-
-    private void SetAntiLag(bool on)
-    {
-        try
-        {
-            _bot.Options.LagKiller = on;
-            _bot.Lite.FreezeMonsterPosition = on;
-            _bot.Lite.DisableMonsterAnimation = on;
-            _bot.Lite.DisableDamageStrobe = on;
-            _bot.Lite.DisableSelfAnimation = on;
-            _bot.Lite.DisableWeaponAnimation = on;
-            _bot.Lite.DisableSkillAnimation = on;
-            _bot.Lite.DisableAuraAnimations = on;
-
-            _bot.Flash.SetGameObject("litePreference.data.sCrowd", on ? "on" : "off");
-            _bot.Flash.SetGameObject("world.rootClass.crowdOn", on);
-            _bot.Flash.CallGameFunction("world.rootClass.applyPlayerCache");
-
-            bool hidden = _bot.Flash.GetGameObject<bool>("ui.monsterIcon.redX.visible");
-            if (hidden != on)
-                _bot.Flash.CallGameFunction("world.toggleMonsters");
-        }
-        catch (Exception ex)
-        {
-            DebugLog.Log("Follower", $"AntiLag set {on} failed: {ex.Message}");
-        }
     }
 }
