@@ -135,30 +135,33 @@ public partial class ScriptInfoViewModel : ObservableObject
     public string StatusText => IsCustom ? "Local" : Outdated ? "Update Available" : Downloaded ? "Downloaded" : "Available";
 
     [RelayCommand]
-    private void LoadScript(ScriptInfoViewModel selectedScript)
+    private void LoadScript(ScriptInfoViewModel? selectedScript)
     {
-        if (selectedScript is null || !selectedScript.Downloaded)
+        ScriptInfoViewModel target = selectedScript ?? this;
+        if (!target.Downloaded)
             return;
 
-        _messenger.Send<LoadScriptMessage, int>(new(selectedScript.LocalFile), (int)MessageChannels.ScriptStatus);
+        _messenger.Send<LoadScriptMessage, int>(new(target.LocalFile), (int)MessageChannels.ScriptStatus);
     }
 
     [RelayCommand]
-    private void QueueScript(ScriptInfoViewModel selectedScript)
+    private void QueueScript(ScriptInfoViewModel? selectedScript)
     {
-        if (selectedScript is null || !selectedScript.Downloaded)
+        ScriptInfoViewModel target = selectedScript ?? this;
+        if (!target.Downloaded)
             return;
 
-        _messenger.Send<QueueScriptMessage, int>(new(selectedScript.LocalFile), (int)MessageChannels.ScriptStatus);
+        _messenger.Send<QueueScriptMessage, int>(new(target.LocalFile), (int)MessageChannels.ScriptStatus);
     }
 
     [RelayCommand]
-    private void StartScript(ScriptInfoViewModel selectedScript)
+    private void StartScript(ScriptInfoViewModel? selectedScript)
     {
-        if (selectedScript is null || !selectedScript.Downloaded)
+        ScriptInfoViewModel target = selectedScript ?? this;
+        if (!target.Downloaded)
             return;
 
-        _messenger.Send<StartScriptMessage, int>(new(selectedScript.LocalFile), (int)MessageChannels.ScriptStatus);
+        _messenger.Send<StartScriptMessage, int>(new(target.LocalFile), (int)MessageChannels.ScriptStatus);
     }
 
     public override string ToString()

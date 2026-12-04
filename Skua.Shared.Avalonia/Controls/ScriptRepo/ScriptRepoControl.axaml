@@ -149,17 +149,17 @@
                                     <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="{DynamicResource UiGapSm}" VerticalAlignment="Center">
                                         <Button Classes="skua-button skua-primary w90" Height="{DynamicResource UiControlHeight}" MinHeight="{DynamicResource UiControlHeight}"
                                                 IsVisible="{Binding #Root.((scriptRepo:ScriptRepoViewModel)DataContext).ShowStartButton}"
-                                                Command="{Binding StartScriptCommand}" CommandParameter="{Binding .}"
+                                                Command="{Binding StartScriptCommand}" CommandParameter="{Binding}"
                                                 IsEnabled="{Binding Downloaded}" ToolTip.Tip="Start this script now">
   <TextBlock Text="Start" VerticalAlignment="Center" />
 </Button>
                                         <Button Classes="skua-button w90" Height="{DynamicResource UiControlHeight}" MinHeight="{DynamicResource UiControlHeight}"
-                                                Command="{Binding LoadScriptCommand}" CommandParameter="{Binding .}"
+                                                Command="{Binding LoadScriptCommand}" CommandParameter="{Binding}"
                                                 IsEnabled="{Binding Downloaded}" ToolTip.Tip="Load into the Script Loader">
   <TextBlock Text="Load" VerticalAlignment="Center" />
 </Button>
                                         <Button Classes="skua-button w90" Height="{DynamicResource UiControlHeight}" MinHeight="{DynamicResource UiControlHeight}"
-                                                Command="{Binding QueueScriptCommand}" CommandParameter="{Binding .}"
+                                                Command="{Binding QueueScriptCommand}" CommandParameter="{Binding}"
                                                 IsEnabled="{Binding Downloaded}" ToolTip.Tip="Add to the Scheduler queue">
   <TextBlock Text="Queue" VerticalAlignment="Center" />
 </Button>
@@ -169,21 +169,21 @@
                                             <Button.Flyout>
                                                 <MenuFlyout Placement="BottomEdgeAlignedRight">
                                                     <MenuItem Header="{Binding PinToolTip}"
-                                                              Command="{Binding #Root.((scriptRepo:ScriptRepoViewModel)DataContext).TogglePinCommand}" CommandParameter="{Binding .}">
+                                                              Command="{Binding #Root.((scriptRepo:ScriptRepoViewModel)DataContext).TogglePinCommand}" CommandParameter="{Binding}">
                                                     </MenuItem>
                                                     <Separator />
                                                     <MenuItem Header="Download" IsVisible="{Binding !Downloaded}"
-                                                              Command="{Binding #Root.((scriptRepo:ScriptRepoViewModel)DataContext).DownloadCommand}" CommandParameter="{Binding .}">
+                                                              Command="{Binding #Root.((scriptRepo:ScriptRepoViewModel)DataContext).DownloadCommand}" CommandParameter="{Binding}">
                                                     </MenuItem>
                                                     <MenuItem Header="Update" IsVisible="{Binding Downloaded}" IsEnabled="{Binding CanUpdate}"
-                                                              Command="{Binding #Root.((scriptRepo:ScriptRepoViewModel)DataContext).DownloadCommand}" CommandParameter="{Binding .}">
+                                                              Command="{Binding #Root.((scriptRepo:ScriptRepoViewModel)DataContext).DownloadCommand}" CommandParameter="{Binding}">
                                                     </MenuItem>
                                                     <MenuItem Header="Open in VS Code" IsEnabled="{Binding Downloaded}"
-                                                              Command="{Binding #Root.((scriptRepo:ScriptRepoViewModel)DataContext).OpenScriptCommand}" CommandParameter="{Binding .}">
+                                                              Command="{Binding #Root.((scriptRepo:ScriptRepoViewModel)DataContext).OpenScriptCommand}" CommandParameter="{Binding}">
                                                     </MenuItem>
                                                     <Separator />
                                                     <MenuItem Header="Delete" IsEnabled="{Binding Downloaded}"
-                                                              Command="{Binding #Root.((scriptRepo:ScriptRepoViewModel)DataContext).DeleteCommand}" CommandParameter="{Binding .}">
+                                                              Command="{Binding #Root.((scriptRepo:ScriptRepoViewModel)DataContext).DeleteCommand}" CommandParameter="{Binding}">
                                                     </MenuItem>
                                                 </MenuFlyout>
                                             </Button.Flyout>
