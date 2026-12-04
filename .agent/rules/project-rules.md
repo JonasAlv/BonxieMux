@@ -69,3 +69,19 @@ All checks must pass with **0 violations, 0 warnings, and 0 errors** (`TreatWarn
 - **Early returns over deep nesting:** Prefer guard clauses over nested `if/else` pyramids; only extract helpers when they collapse real duplication or encapsulate an invariant (never 1-caller shallow wrappers).
 - **Comment the *why*, never the *what*:** Document non-obvious invariants, thread-affinity contracts, and native FFI/teardown ordering (e.g., stopping a native handle before freeing its `GCHandle`), never restating self-evident code.
 - **Scoped to touched code:** Apply readability cleanup only to code you are already modifying unless a god-class clears Section 5's `Strong` bar.
+
+## 7. Commit Message Convention
+
+- Match the repository's dominant Conventional-Commit-style subject format: `<type>(<scope>[, <scope>...]): <short description>`.
+- Use a lowercase type and concise lowercase scope names that identify the affected area. For changes spanning multiple areas, list scopes separated by commas.
+- Keep the subject brief and specific. Follow the established `fix`, `feat`, `perf`, `refactor`, `docs`, and similar type prefixes rather than using an unscoped, title-case subject.
+- A detailed description is optional. When useful, add it as a commit body after a blank line; GitHub displays the subject as the commit title and the body as its description. Explain additional context without repeating the subject.
+
+Examples:
+
+```text
+fix(ui, scheduler): enqueue scripts for the owning client
+
+Keep Search Scripts queue actions within the client that owns the window.
+The Scheduler now receives the same message bus used by the queue action.
+```
