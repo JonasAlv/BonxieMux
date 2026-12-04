@@ -201,7 +201,7 @@ public partial class ScriptOption : ObservableRecipient, IScriptOption, IOptionD
         }
         else
         {
-            _ = Task.Run(() => DisableAntiLagBundle(clearSnapshot: clearSnapshot));
+            _ = Task.Run(() => DisableAntiLagBundleStaggeredAsync(epoch, clearSnapshot));
         }
     }
 
@@ -351,6 +351,95 @@ public partial class ScriptOption : ObservableRecipient, IScriptOption, IOptionD
         {
             _priorLiteAnimations = null;
         }
+    }
+
+    private bool IsAntiLagRestoreEpochValid(long expectedEpoch)
+    {
+        if (_disposed)
+            return false;
+
+        lock (_antiLagSyncLock)
+        {
+            return _antiLagEpoch == expectedEpoch && !_anyAntiLagApplied;
+        }
+    }
+
+    private static void SetSuppressingUserLagKillerSave(Action apply)
+    {
+        _suppressUserLagKillerSave = true;
+        try
+        {
+            apply();
+        }
+        finally
+        {
+            _suppressUserLagKillerSave = false;
+        }
+    }
+
+    private async Task DisableAntiLagBundleStaggeredAsync(long expectedEpoch, bool clearSnapshot)
+    {
+        try
+        {
+            await Task.Delay(150).ConfigureAwait(false);
+            if (!IsAntiLagRestoreEpochValid(expectedEpoch))
+                return;
+
+            if (clearSnapshot)
+            {
+                lock (_antiLagSyncLock)
+                {
+                    _priorLiteAnimations = null;
+                    _scriptAntiLagActive = false;
+                }
+            }
+
+            var flash = _lazyFlash.Value;
+
+            // Step 1: restore world visibility and lightweight animation flags
+            SetSuppressingUserLagKillerSave(() => LagKiller = false);
+            if (flash != null && flash.IsWorldLoaded)
+            {
+                flash.SetGameObject("litePreference.data.bFreezeMons", false);
+                flash.SetGameObject("litePreference.data.bDisDmgStrobe", false);
+                flash.SetGameObject("litePreference.data.bDisSelfMAnim", false);
+                flash.SetGameObject("litePreference.data.bDisWepAnim", false);
+                flash.SetGameObject("litePreference.data.bDisAuraAnim", false);
+            }
+
+            await Task.Delay(60).ConfigureAwait(false);
+            if (!IsAntiLagRestoreEpochValid(expectedEpoch))
+                return;
+
+            // Step 2: restore monsters and custom damage numbers
+            if (flash != null && flash.IsWorldLoaded)
+            {
+                flash.SetGameObject("litePreference.data.bDisDmgDisplay", false);
+                flash.SetGameObject("litePreference.data.bDisMonAnim", false);
+                if (flash.GetGameObject<bool>("ui.monsterIcon.redX.visible"))
+                    flash.CallGameFunction("world.toggleMonsters");
+            }
+            SetSuppressingUserLagKillerSave(() => DamageNumbers = true);
+
+            await Task.Delay(60).ConfigureAwait(false);
+            if (!IsAntiLagRestoreEpochValid(expectedEpoch))
+                return;
+
+            // Step 3: restore skill/combat FX
+            SetSuppressingUserLagKillerSave(() => DisableFX = false);
+            if (flash != null && flash.IsWorldLoaded)
+                flash.SetGameObject("litePreference.data.bDisSkillAnim", false);
+
+            await Task.Delay(60).ConfigureAwait(false);
+            if (!IsAntiLagRestoreEpochValid(expectedEpoch))
+                return;
+
+            // Step 4: restore other players and crowd mode last
+            SetSuppressingUserLagKillerSave(() => HidePlayers = false);
+            if (flash != null && flash.IsWorldLoaded)
+                ApplyCrowdMode(false, "off");
+        }
+        catch { }
     }
 
     private void DisableAntiLagBundle(bool clearSnapshot = true)
