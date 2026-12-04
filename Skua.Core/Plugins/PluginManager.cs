@@ -6,6 +6,7 @@ using Skua.Core.Models;
 using Skua.Core.Utils;
 using System.Diagnostics;
 using System.Reflection;
+using System.Security.Cryptography;
 
 namespace Skua.Core.Plugins;
 
@@ -23,36 +24,153 @@ public class PluginManager : IPluginManager
         }
     }
 
+    private const string BuiltInManifestFile = ".builtin-plugins";
+    private const string SyncLockFile = ".builtin-sync.lock";
+
     public void Initialize()
     {
         Directory.CreateDirectory(Path.Combine(ClientFileSources.SkuaPluginsDIR, "options"));
 
         string localPluginsDir = Path.Combine(AppContext.BaseDirectory, "plugins");
         if (Directory.Exists(localPluginsDir))
-        {
-            foreach (string file in Directory.GetFiles(localPluginsDir, "*.dll"))
-            {
-                string dest = Path.Combine(ClientFileSources.SkuaPluginsDIR, Path.GetFileName(file));
-                try
-                {
-                    if (!File.Exists(dest) || File.GetLastWriteTimeUtc(file) > File.GetLastWriteTimeUtc(dest))
-                        File.Copy(file, dest, true);
-                }
-                catch (Exception ex)
-                {
-                    Trace.WriteLine($"Error while copying plugin '{file}' to '{dest}': {ex.Message}");
-                }
-            }
-        }
+            SyncBuiltInPlugins(localPluginsDir, ClientFileSources.SkuaPluginsDIR);
 
         Directory.GetFiles(ClientFileSources.SkuaPluginsDIR)
-            .Where(f => f.EndsWith(".dll"))
+            .Where(f => f.EndsWith(".dll", StringComparison.OrdinalIgnoreCase))
             .ForEach(f =>
             {
                 Exception? e = Load(f);
                 if (e is not null)
                     Trace.WriteLine($"Error while loading plugin '{f}': {e.Message}");
             });
+    }
+
+    /// <summary>
+    /// Syncs built-in plugins into <paramref name="userPluginsDir"/> by SHA-256 content hash
+    /// (ignoring filesystem timestamps) and removes previously synced built-ins that are no
+    /// longer shipped, while preserving third-party plugins and <c>options/*.cfg</c>.
+    /// </summary>
+    public static void SyncBuiltInPlugins(string localPluginsDir, string userPluginsDir)
+    {
+        if (!Directory.Exists(localPluginsDir))
+            return;
+
+        Directory.CreateDirectory(userPluginsDir);
+        using FileStream? syncLock = AcquireSyncLock(Path.Combine(userPluginsDir, SyncLockFile));
+
+        string manifestPath = Path.Combine(userPluginsDir, BuiltInManifestFile);
+        HashSet<string> previousBuiltIns = ReadManifest(manifestPath);
+        HashSet<string> currentBuiltIns = new(StringComparer.OrdinalIgnoreCase);
+
+        foreach (string srcFile in Directory.GetFiles(localPluginsDir, "*.dll"))
+        {
+            string fileName = Path.GetFileName(srcFile);
+            currentBuiltIns.Add(fileName);
+            string destFile = Path.Combine(userPluginsDir, fileName);
+
+            try
+            {
+                if (!File.Exists(destFile) || !FilesHaveSameSha256(srcFile, destFile))
+                    CopyAtomically(srcFile, destFile);
+            }
+            catch (Exception ex)
+            {
+                Trace.WriteLine($"Error while syncing plugin '{srcFile}' to '{destFile}': {ex.Message}");
+            }
+        }
+
+        foreach (string obsoleteBuiltIn in previousBuiltIns)
+        {
+            if (currentBuiltIns.Contains(obsoleteBuiltIn))
+                continue;
+
+            string obsoletePath = Path.Combine(userPluginsDir, obsoleteBuiltIn);
+            try
+            {
+                if (File.Exists(obsoletePath))
+                    File.Delete(obsoletePath);
+            }
+            catch (Exception ex)
+            {
+                Trace.WriteLine($"Error while removing retired built-in plugin '{obsoletePath}': {ex.Message}");
+            }
+        }
+
+        try
+        {
+            WriteManifestAtomically(manifestPath, currentBuiltIns);
+        }
+        catch (Exception ex)
+        {
+            Trace.WriteLine($"Error while writing built-in plugin manifest '{manifestPath}': {ex.Message}");
+        }
+    }
+
+    private static FileStream? AcquireSyncLock(string lockPath)
+    {
+        for (int attempt = 0; attempt < 20; attempt++)
+        {
+            try
+            {
+                return new FileStream(lockPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+            }
+            catch (IOException)
+            {
+                Thread.Sleep(50);
+            }
+        }
+
+        return null;
+    }
+
+    private static HashSet<string> ReadManifest(string manifestPath)
+    {
+        HashSet<string> set = new(StringComparer.OrdinalIgnoreCase);
+        if (!File.Exists(manifestPath))
+            return set;
+
+        try
+        {
+            foreach (string line in File.ReadAllLines(manifestPath))
+            {
+                string trimmed = line.Trim();
+                if (!string.IsNullOrEmpty(trimmed))
+                    set.Add(Path.GetFileName(trimmed));
+            }
+        }
+        catch (Exception ex)
+        {
+            Trace.WriteLine($"Error while reading built-in plugin manifest '{manifestPath}': {ex.Message}");
+        }
+
+        return set;
+    }
+
+    private static void WriteManifestAtomically(string manifestPath, IEnumerable<string> fileNames)
+    {
+        string tempPath = $"{manifestPath}.{Environment.ProcessId}.tmp";
+        File.WriteAllLines(tempPath, fileNames.OrderBy(static n => n, StringComparer.OrdinalIgnoreCase));
+        File.Move(tempPath, manifestPath, overwrite: true);
+    }
+
+    private static void CopyAtomically(string sourceFile, string destFile)
+    {
+        string tempPath = $"{destFile}.{Environment.ProcessId}.tmp";
+        File.Copy(sourceFile, tempPath, overwrite: true);
+        File.Move(tempPath, destFile, overwrite: true);
+    }
+
+    private static bool FilesHaveSameSha256(string leftPath, string rightPath)
+    {
+        byte[] leftHash = ComputeSha256(leftPath);
+        byte[] rightHash = ComputeSha256(rightPath);
+        return leftHash.AsSpan().SequenceEqual(rightHash);
+    }
+
+    private static byte[] ComputeSha256(string path)
+    {
+        using FileStream stream = new(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+        return SHA256.HashData(stream);
     }
 
     public Exception? Load(string path)
