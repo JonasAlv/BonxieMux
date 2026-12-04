@@ -138,14 +138,13 @@ public class StreamerMode extends Module {
             }
             var dOpts:* = data.dOptions;
 
-            // Force Hide Player Names, Hide Players, Hide Ground Items & Hide Healing Bubbles ON,
-            // with all suboption checkboxes OFF.
-            data.bHideNames = true;
+            // Keep nameplates visible for the redacted overlays while hiding player models.
+            data.bHideNames = false;
             dOpts["hideGuild"] = false;
             dOpts["hideSelf"] = false;
 
             data.bHidePlayers = true;
-            dOpts["showNames"] = false;
+            dOpts["showNames"] = true;
             dOpts["showShadows"] = false;
 
             data.bDisGround = true;
@@ -162,6 +161,9 @@ public class StreamerMode extends Module {
                 var data:* = game.litePreference.data;
                 data.bHideNames = false;
                 data.bHidePlayers = false;
+                if (data.dOptions != null) {
+                    data.dOptions["showNames"] = false;
+                }
                 data.bDisGround = false;
                 data.bDisHealBubble = false;
             }
@@ -364,7 +366,6 @@ public class StreamerMode extends Module {
                 if (other.pMC.shadow != null && other.pMC.shadow.visible) other.pMC.shadow.visible = false;
                 if (other.petMC != null && other.petMC.visible) other.petMC.visible = false;
                 if (other.pMC.pname != null) {
-                    if (other.pMC.pname.visible) other.pMC.pname.visible = false;
                     var otherName:String = getClassDisplayName(other);
                     applyTextOverlay(other.pMC.pname.ti as TextField, OVERLAY_TI, otherName);
                     applyTextOverlay(other.pMC.pname.tg as TextField, OVERLAY_TG, "");
