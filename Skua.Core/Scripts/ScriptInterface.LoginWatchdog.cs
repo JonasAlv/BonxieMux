@@ -175,10 +175,17 @@ public partial class ScriptInterface
             return;
         }
 
-        // AQW reports a dead character as not Playing even though it remains logged in and may still be in the same
-        // loaded map. Keep an active rescue request alive across that temporary state.
-        if (MaintainRescueCallDuringDeath(Environment.TickCount))
+        int deathCheckAt = Environment.TickCount;
+        // AQW reports a dead character as not Playing even though it remains logged in. Keep that
+        // temporary state out of the leave/restart path, but still restart a script that stopped on death.
+        if (MaintainRescueCallDuringDeath(deathCheckAt))
             return;
+        if (_wdWasInGame && !_waitForLogin && Player.LoggedIn && !Player.Alive)
+        {
+            if (!Manager.ScriptRunning && (_wdScriptWhenInGame || ScriptRanRecently))
+                _wdRestartScript = true;
+            return;
+        }
 
         // Just left the game. A script that was running then is started again once it's back in, however it
         // gets back (crash, freeze, memory restart, disconnect, stuck login); unless someone logged out on purpose.
