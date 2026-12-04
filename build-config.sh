@@ -33,7 +33,7 @@ APP_VERSION="${Version:-$(read_prop Version)}"
 SKUA_PLAYER_VERSION="$(read_prop SkuaPlayerVersion)"
 SKUA_PLAYER_OS="$(read_prop SkuaPlayerOs)"
 
-BINARY_DIR="$BUILD_DIR/BonxieMux-${APP_VERSION}-linux-x86_64"
+BINARY_DIR="$BUILD_DIR/BonxieMux-${APP_VERSION}-x86_64"
 APPIMAGE_BUNDLE_DIR="$BUILD_DIR/BonxieMux-${APP_VERSION}-AppImage-x86_64"
 
 if [[ -z "$APP_VERSION" || -z "$SKUA_PLAYER_VERSION" || -z "$SKUA_PLAYER_OS" ]]; then
@@ -120,27 +120,34 @@ fetch_mugetsu_to_dir() {
     return 0
 }
 
-# Compress a release directory inside $BUILD_DIR into .zip and .tar.gz in parallel
+# Compress a release directory inside $BUILD_DIR into .zip and .tar.gz in parallel.
+# An optional archive name keeps the source directory and published asset names independent.
 compress_release_dir() {
-    local dir_name="$1"
+    local source_dir="$1"
+    local archive_name="${2:-$source_dir}"
+    if [[ ! -d "$BUILD_DIR/$source_dir" ]]; then
+        echo "Error: release directory not found: $BUILD_DIR/$source_dir" >&2
+        return 1
+    fi
+
     (
         cd "$BUILD_DIR"
-        rm -f "${dir_name}.zip" "${dir_name}.tar.gz"
+        rm -f "${archive_name}.zip" "${archive_name}.tar.gz"
 
         local pids=()
         if command -v zip &>/dev/null; then
-            zip -q -r "${dir_name}.zip" "$dir_name" &
+            zip -q -r "${archive_name}.zip" "$source_dir" &
             pids+=($!)
         elif command -v bsdtar &>/dev/null; then
-            bsdtar -a -cf "${dir_name}.zip" "$dir_name" &
+            bsdtar -a -cf "${archive_name}.zip" "$source_dir" &
             pids+=($!)
         fi
 
         if command -v pigz &>/dev/null; then
-            tar -I pigz -cf "${dir_name}.tar.gz" "$dir_name" &
+            tar -I pigz -cf "${archive_name}.tar.gz" "$source_dir" &
             pids+=($!)
         else
-            tar -czf "${dir_name}.tar.gz" "$dir_name" &
+            tar -czf "${archive_name}.tar.gz" "$source_dir" &
             pids+=($!)
         fi
 
@@ -166,6 +173,7 @@ assemble_payload() {
 
     echo "--- Running pre-build lint & test gates ---"
     python3 "$SCRIPT_DIR/scripts/lint-ui.py"
+    python3 "$SCRIPT_DIR/scripts/lint-security.py"
     if command -v cargo &>/dev/null; then
         cargo clippy --locked --manifest-path "$SCRIPT_DIR/Skua.WaylandHost/Cargo.toml" --all-targets -- -D warnings
         cargo test --locked --manifest-path "$SCRIPT_DIR/Skua.WaylandHost/Cargo.toml" --quiet

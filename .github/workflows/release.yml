@@ -38,6 +38,9 @@ jobs:
       - name: Lint UI tokens and conventions
         run: python3 ./scripts/lint-ui.py
 
+      - name: Lint security and replicability invariants
+        run: python3 ./scripts/lint-security.py
+
       - name: Cache Rust toolchain build
         uses: Swatinem/rust-cache@v2
         with:
@@ -77,18 +80,26 @@ jobs:
 
       - name: Determine Version Tag
         id: get_version
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_TAG: ${{ github.event.inputs.tag }}
         run: |
           source ./build-config.sh
-          if [ "${{ github.ref_type }}" = "tag" ]; then
-            TAG="${{ github.ref_name }}"
-          elif [ -n "${{ github.event.inputs.tag }}" ]; then
-            TAG="${{ github.event.inputs.tag }}"
+          if [ "$REF_TYPE" = "tag" ]; then
+            TAG="$REF_NAME"
+          elif [ -n "$INPUT_TAG" ]; then
+            TAG="$INPUT_TAG"
           else
             TAG="v${APP_VERSION}"
           fi
+          if [[ "$TAG" == *$'\n'* || "$TAG" == *$'\r'* || ! "$TAG" =~ ^v[0-9]+([.][0-9]+){2}(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "Error: release tag must be vMAJOR.MINOR.PATCH with an optional prerelease suffix." >&2
+            exit 1
+          fi
           VERSION="${TAG#v}"
-          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
-          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          printf 'tag=%s\n' "$TAG" >> "$GITHUB_OUTPUT"
+          printf 'version=%s\n' "$VERSION" >> "$GITHUB_OUTPUT"
           echo "Building release for tag: $TAG (version: $VERSION)"
 
       - name: Package Linux AppImages

@@ -36,6 +36,9 @@ jobs:
       - name: Lint UI tokens and conventions
         run: python3 ./scripts/lint-ui.py
 
+      - name: Lint security and replicability invariants
+        run: python3 ./scripts/lint-security.py
+
       - name: Cache Rust toolchain build
         uses: Swatinem/rust-cache@v2
         with:

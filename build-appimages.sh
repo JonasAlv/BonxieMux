@@ -163,6 +163,6 @@ cp -f "$BUILD_DIR/BonxieMux-${APP_VERSION}-x86_64.AppImage" "$APPIMAGE_BUNDLE_DI
 cp -f "$BUILD_DIR/BonxieMux-Manager-${APP_VERSION}-x86_64.AppImage" "$APPIMAGE_BUNDLE_DIR/"
 
 echo "Compressing AppImage release archives..."
-compress_release_dir "BonxieMux-${APP_VERSION}-x86_64"
+compress_release_dir "$(basename "$APPIMAGE_BUNDLE_DIR")" "BonxieMux-${APP_VERSION}-x86_64"
 
 echo "=== AppImage Packaging Complete! ==="
