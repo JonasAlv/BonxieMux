@@ -22,10 +22,9 @@ internal class Options
 {
     private static readonly Dictionary<string, (string Label, string Description)> HeadlessTexts = new()
     {
-        [nameof(IScriptOption.HeadlessMode)] = ("Headless Mode", "Manual. Hides this client's game and suspends GPU rendering while keeping game/script ticks at full speed until you turn it off. Automatic headless never turns it off."),
-        [nameof(IScriptOption.AutoHeadless)] = ("Auto Headless", "Master switch. Puts all tabs in headless automatically based on focus, using the exclusions below."),
-        [nameof(IScriptOption.AutoHeadlessExcludeFocused)] = ("Exclude focused tab", "Needs Auto Headless. Focusing a tab disables Auto Headless for that tab."),
-        [nameof(IScriptOption.AutoHeadlessExcludeGridView)] = ("Exclude Grid View", "Needs Auto Headless. Keeps Grid View tiles out of Auto Headless while the window is focused."),
+        [nameof(IScriptOption.AutoHeadless)] = ("Auto Headless", "(global) Master switch. Puts all tabs in headless automatically based on focus, using the exclusions below."),
+        [nameof(IScriptOption.AutoHeadlessExcludeFocused)] = ("Exclude focused tab", "(global) Needs Auto Headless. Focusing a tab disables Auto Headless for that tab."),
+        [nameof(IScriptOption.AutoHeadlessExcludeGridView)] = ("Exclude Grid View", "(global) Needs Auto Headless. Keeps Grid View tiles out of Auto Headless while the window is focused."),
         [nameof(IScriptOption.AntiLag)] = ("Anti-Lag", "Manual. Applies the full Anti-Lag bundle (Lag Killer, disabled animations, hidden monsters, Crowd Mode) across all tabs until you turn it off."),
         [nameof(IScriptOption.AutoAntiLag)] = ("Auto Anti-Lag", "Master switch. Applies Anti-Lag to all tabs automatically based on focus, using the exclusions below."),
         [nameof(IScriptOption.AutoAntiLagExcludeFocused)] = ("Exclude focused tab", "Needs Auto Anti-Lag. Focusing a tab disables Auto Anti-Lag for that tab."),

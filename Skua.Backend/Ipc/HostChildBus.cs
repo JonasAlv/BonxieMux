@@ -11,18 +11,17 @@ namespace Skua.Backend.Ipc;
 
 public enum HostOptionKind
 {
-    LagKiller,
-    HeadlessMode,
-    HidePlayers,
-    DisableFX,
-    InfiniteRange,
-    Magnetise,
-    SkipCutscenes,
-    UseFunctionBasedSkills,
-    StreamerMode,
-    AggroMonsters,
-    ShowCharNameInDetachedTitle,
-    ToggleScriptRun
+    LagKiller = 0,
+    HidePlayers = 2,
+    DisableFX = 3,
+    InfiniteRange = 4,
+    Magnetise = 5,
+    SkipCutscenes = 6,
+    UseFunctionBasedSkills = 7,
+    StreamerMode = 8,
+    AggroMonsters = 9,
+    ShowCharNameInDetachedTitle = 10,
+    ToggleScriptRun = 11
 }
 
 [JsonPolymorphic(TypeDiscriminatorPropertyName = "$type")]
@@ -59,7 +58,7 @@ public sealed record SetHostOptionMessage(HostOptionKind Option, bool Value) : H
 [JsonDerivedType(typeof(QueueScriptBusMessage), "queue_script")]
 public abstract record ChildToHostMessage;
 
-public sealed record HeadlessStateMessage(int ChildPid, bool Manual, bool Auto, long Seq) : ChildToHostMessage;
+public sealed record HeadlessStateMessage(int ChildPid, bool Auto, long Seq) : ChildToHostMessage;
 public sealed record ScriptStateMessage(int ChildPid, bool IsRunning, bool IsPaused, string ScriptName) : ChildToHostMessage;
 public sealed record AutoStateMessage(int ChildPid, string PayloadJson) : ChildToHostMessage;
 public sealed record JumpStateMessage(int ChildPid, string PayloadJson) : ChildToHostMessage;

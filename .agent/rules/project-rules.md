@@ -14,11 +14,13 @@ All contributors and AI agents (Antigravity / Gemini, Claude Code, Codex, Cursor
      - "Standalone" means **no project references to client internals** (`Skua.App.Avalonia`, `Skua.Manager.Avalonia`, concrete `Skua.Core` types). It does **not** mean reimplementing client behavior.
      - Plugins **must reuse** the client's public contracts (`IScriptInterface` / `IScriptOption` / `IScriptLite` / other `Skua.Core.Interfaces` APIs) instead of duplicating client features. Example: toggle `Bot.Options.AntiLag` rather than writing `LagKiller`, `Bot.Lite.*`, or `litePreference.data.*` directly, so the plugin always gets the current AntiLag bundle and its restore logic.
      - If a plugin needs client behavior that isn't exposed yet, add it to the public interface in `Skua.Core.Interfaces` (implemented in the client) rather than copying the logic into the plugin.
+   - **Script API compatibility:** Preserve all existing public `IScript*` contracts in `Skua.Core.Interfaces` (member names, types, signatures, and behavior). Do not remove, rename, or change existing members to simplify an implementation; adapt/refactor internals instead. Any intentional breaking contract change requires explicit user approval and a migration plan.
 2. **VS Code UI/UX Guidelines & `microsoft/vscode` `main` Values**
    - Follow [ui-ux.md](ui-ux.md) for all UI work: exact Dark Modern / Light Modern hexes, Compact vs. Comfortable density metrics, official Microsoft VS Code **Codicons** (`<icons:Codicon Kind="..." />`, backed by `Skua.Shared.Avalonia/Assets/codicon.ttf` — never `Material.Icons`), monochrome status bar items (color strictly reserved for genuine warning/error alerts like Watchdog `"Help!"`), and zero hardcoded UI tokens.
    - All new or modified UI tokens must stay in 1:1 parity across `Tokens.axaml`, `Colors.axaml`, and `UiTokens.cs`.
 3. **No Fallbacks**
    - BonxieMux is in active pre-release development — never add or keep compatibility shims, legacy lookup paths, dual-format loaders, or fallback branches for prototype/superseded code.
+   - Existing public `IScript*` contracts are not superseded paths: preserve them as required by Script API compatibility, and adapt their implementations internally rather than deleting them.
    - When replacing an implementation, layout, transport, or build flag, delete the old path completely and fail fast with a clear error if a required dependency or asset is missing.
    - Only keep explicit runtime branching when required by actively supported targets (e.g., `x86-64-v2` vs. `x86-64-v3` CPU builds).
 

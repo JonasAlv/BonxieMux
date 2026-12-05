@@ -32,7 +32,6 @@ public class HotKeys
         "ToggleAutoAttack",
         "ToggleAutoHunt",
         "ToggleLagKiller",
-        "ToggleHeadlessMode",
         "ToggleStreamerMode",
         "ToggleHidePlayers",
         "ToggleDisableFX",
@@ -47,7 +46,6 @@ public class HotKeys
         "ArmyLogoutAll",
         "ArmyLoadScriptAll",
         "ArmyToggleLagKiller",
-        "ArmyToggleHeadlessMode",
         "ArmyToggleHidePlayers",
         "ArmyToggleDisableFX",
         "ArmyToggleInfiniteRange",
@@ -150,7 +148,6 @@ public class HotKeys
             "ToggleHidePlayers" => "When enabled, all player avatars are hidden to reduce lag.",
             "ToggleInfiniteRange" => "Allows you to attack targets from any range without moving.",
             "ToggleLagKiller" => "Disables drawing the world to reduce lag and CPU usage.",
-            "ToggleHeadlessMode" => "Suspends DWM repaints and hides the game renderer completely to drastically drop CPU/GPU usage.",
             "ToggleMagnetise" => "When enabled, this will cause all targeted monsters to teleport directly to you.",
             "ToggleRestPackets" => "A rest packet will be sent every second, causing the player to heal when not in combat.",
             "ToggleShowFPS" => "Toggles the visibility of the in-game FPS counter.",
@@ -214,7 +211,6 @@ public class HotKeys
             "ArmyLoginAll" => "Army Control: Initiates login on all active army clients.",
             "ArmyLogoutAll" => "Army Control: Safely logs out all active army clients.",
             "ArmyToggleLagKiller" => "Army Control: Toggles Lag Killer on all active army clients.",
-            "ArmyToggleHeadlessMode" => "Army Control: Toggles Headless Mode on all active army clients.",
             "ArmyToggleHidePlayers" => "Army Control: Toggles Hide Players on all active army clients.",
             "ArmyToggleDisableFX" => "Army Control: Toggles Disable FX on all active army clients.",
             "ArmyToggleInfiniteRange" => "Army Control: Toggles Infinite Range on all active army clients.",
@@ -412,7 +408,6 @@ public class HotKeys
             _hotkeyRegistry["ToggleGameFullScreen"] = new RelayCommand(ToggleGameFullScreen);
             RegisterForwarded("OpenCommandPalette", () => OpenCommandPaletteRequested?.Invoke());
             _hotkeyRegistry["OpenQuickLaunch"] = new RelayCommand(OpenQuickLaunch);
-            RegisterToggle<IScriptOption>("ToggleHeadlessMode", o => o.HeadlessMode ^= true);
             RegisterToggle<IScriptOption>("ToggleStreamerMode", o => o.StreamerMode ^= true);
             RegisterToggle<IScriptOption>("ToggleHidePlayers", o => o.HidePlayers ^= true);
             RegisterToggle<IScriptOption>("ToggleDisableFX", o => o.DisableFX ^= true);
@@ -430,7 +425,6 @@ public class HotKeys
             _hotkeyRegistry["ArmyLoadScriptAll"] = new RelayCommand(ArmyLoadScriptAllLocal);
 
             RegisterArmyToggle("ArmyToggleLagKiller", 1, o => o.LagKiller ^= true);
-            RegisterArmyToggle("ArmyToggleHeadlessMode", 2, o => o.HeadlessMode ^= true);
             RegisterArmyToggle("ArmyToggleHidePlayers", 3, o => o.HidePlayers ^= true);
             RegisterArmyToggle("ArmyToggleDisableFX", 4, o => o.DisableFX ^= true);
             RegisterArmyToggle("ArmyToggleInfiniteRange", 5, o => o.InfiniteRange ^= true);

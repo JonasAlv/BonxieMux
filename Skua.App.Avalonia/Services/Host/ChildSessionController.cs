@@ -242,8 +242,7 @@ internal sealed class ChildSessionController
             visibility,
             IsStandaloneOrDetached: isStandaloneOrDetached,
             IsWindowVisible: isWindowVisible,
-            IsWindowFocused: isWindowFocused,
-            ManualHeadless: _options.HeadlessMode);
+            IsWindowFocused: isWindowFocused);
         return TabPresentationPolicy.Evaluate(ctx, _options);
     }
 
@@ -514,7 +513,6 @@ internal sealed class ChildSessionController
         switch (option)
         {
             case HostOptionKind.LagKiller: _options.LagKiller = value; break;
-            case HostOptionKind.HeadlessMode: _options.HeadlessMode = value; break;
             case HostOptionKind.HidePlayers: _options.HidePlayers = value; break;
             case HostOptionKind.DisableFX: _options.DisableFX = value; break;
             case HostOptionKind.InfiniteRange: _options.InfiniteRange = value; break;
@@ -551,10 +549,9 @@ internal sealed class ChildSessionController
         string pipe = _hostPipeName();
         if (string.IsNullOrEmpty(pipe))
             return;
-        bool manual = _options.HeadlessMode;
-        bool auto = _options.IsHeadlessNow() && !manual;
+        bool auto = _options.IsHeadlessNow();
         long seq = Interlocked.Increment(ref _headlessStateSeq);
-        HostChildBus.SendToHost(pipe, new HeadlessStateMessage(Environment.ProcessId, manual, auto, seq));
+        HostChildBus.SendToHost(pipe, new HeadlessStateMessage(Environment.ProcessId, auto, seq));
     }
 
     public void SendAutoStateToHost()

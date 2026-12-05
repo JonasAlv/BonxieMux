@@ -1,10 +1,12 @@
 using Skua.App.Avalonia.Services.Host;
 using Skua.Backend.Army;
+using Skua.Core.Interfaces;
 using Skua.Core.Scripts;
 using Skua.Core.Services;
 using Skua.Shared.Avalonia.Theming;
 using System;
 using System.Collections.Generic;
+using System.Reflection;
 using Xunit;
 
 namespace Skua.Tests;
@@ -93,5 +95,48 @@ public sealed class HostStatusBarPresenterTests
         Assert.True(TabPresentationPolicy.IsShownMode(TabVisibilityMode.GridInactive));
         Assert.False(TabPresentationPolicy.IsShownMode(TabVisibilityMode.DockedBackground));
         Assert.False(TabPresentationPolicy.IsShownMode(TabVisibilityMode.HostMinimized));
+    }
+
+    [Fact]
+    public void FocusedTabExcludedFromAutoHeadlessIsNotHeadless()
+    {
+        IScriptOption options = DispatchProxy.Create<IScriptOption, AutoHeadlessOptionsProxy>();
+
+        EffectivePresentationState state = TabPresentationPolicy.Evaluate(
+            new TabPresentationContext(
+                TabVisibilityMode.DockedActive,
+                IsStandaloneOrDetached: false,
+                IsWindowVisible: true,
+                IsWindowFocused: true),
+            options);
+
+        Assert.False(state.AutoHeadless);
+        Assert.False(state.EffectiveHeadless);
+        Assert.True(state.ShouldRenderHosted);
+    }
+
+    [Theory]
+    [InlineData(nameof(IScriptOption.AutoHeadless))]
+    [InlineData(nameof(IScriptOption.AutoHeadlessExcludeFocused))]
+    [InlineData(nameof(IScriptOption.AutoHeadlessExcludeGridView))]
+    [InlineData(nameof(IScriptOption.AutoAntiLag))]
+    [InlineData(nameof(IScriptOption.AutoAntiLagExcludeFocused))]
+    [InlineData(nameof(IScriptOption.AutoAntiLagExcludeGridView))]
+    public void FocusDrivenAutoOptionsAreGloballySynced(string optionName)
+    {
+        Assert.True(ScriptOption.IsGlobalSyncedOption(optionName));
+    }
+
+    public class AutoHeadlessOptionsProxy : DispatchProxy
+    {
+        protected override object? Invoke(MethodInfo? targetMethod, object?[]? args) =>
+            targetMethod?.Name switch
+            {
+                "get_AutoHeadless" => true,
+                "get_AutoHeadlessExcludeFocused" => true,
+                "get_AutoHeadlessExcludeGridView" => false,
+                "get_AutoMute" => false,
+                _ => throw new NotSupportedException($"Unexpected option access: {targetMethod?.Name}")
+            };
     }
 }

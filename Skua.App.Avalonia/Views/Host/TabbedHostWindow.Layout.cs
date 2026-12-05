@@ -366,7 +366,6 @@ public partial class TabbedHostWindow
         switch (e.PropertyName)
         {
             case "LagKiller": optionKind = HostOptionKind.LagKiller; val = options.LagKiller; break;
-            case "HeadlessMode": optionKind = HostOptionKind.HeadlessMode; val = options.HeadlessMode; break;
             case "HidePlayers": optionKind = HostOptionKind.HidePlayers; val = options.HidePlayers; break;
             case "DisableFX": optionKind = HostOptionKind.DisableFX; val = options.DisableFX; break;
             case "InfiniteRange": optionKind = HostOptionKind.InfiniteRange; val = options.InfiniteRange; break;
@@ -747,7 +746,13 @@ public partial class TabbedHostWindow
             if (!info.IsLoaded || info.LastVisibility != visibility)
             {
                 info.LastVisibility = visibility;
-                PostChildMessage(info.ChildHwnd, SkuaIpcMessages.Visibility, new IntPtr((int)visibility), IntPtr.Zero);
+                bool isFocused = IsActive &&
+                    (_isGridViewEnabled || visibility == Skua.Core.Services.TabVisibilityMode.DockedActive);
+                PostChildMessage(
+                    info.ChildHwnd,
+                    SkuaIpcMessages.Visibility,
+                    new IntPtr((int)visibility),
+                    new IntPtr(isFocused ? 1 : 0));
             }
         }
     }

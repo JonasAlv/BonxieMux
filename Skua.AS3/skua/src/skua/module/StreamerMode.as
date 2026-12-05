@@ -7,16 +7,16 @@ import flash.text.TextFormat;
 import skua.Main;
 
 /**
- * Anonymizes player identity without flickering by hiding AQW's native TextFields
- * and rendering sibling overlay TextFields (matching NativeFramesEnhancer's pattern),
- * while forcing AQW's native Hide Players & Hide Player Names (with suboptions off)
- * and restoring the user's exact prior preferences on disable.
+ * Uses AQW's native privacy settings, hides other players, and anonymizes the
+ * player's displayed name while streamer mode is active.
  */
 public class StreamerMode extends Module {
     private static var _instance:StreamerMode = null;
     private static var _customName:String = "";
     private static var _customGuild:String = "";
     private static var _hookedStage:Stage = null;
+    private static var _enabledHidePlayersForStreamer:Boolean = false;
+    private static var _modifiedTextFields:Array = [];
 
     private static const OVERLAY_TI:String = "_skuaStreamerTi";
     private static const OVERLAY_TG:String = "_skuaStreamerTg";
@@ -85,9 +85,11 @@ public class StreamerMode extends Module {
         if (!game || !game.world) return;
         if (enabled) {
             ensureStageHook(game);
+            enableHidePlayersModule();
             applyLitePreferenceOverrides(game);
             applyStreamer(game);
         } else {
+            disableHidePlayersModule();
             restoreLitePreferences(game);
             restoreVisuals(game);
         }
@@ -96,6 +98,7 @@ public class StreamerMode extends Module {
     override public function onFrame(game:*):void {
         if (!enabled) return;
         ensureStageHook(game);
+        enableHidePlayersModule();
         applyLitePreferenceOverrides(game);
         applyStreamer(game);
     }
@@ -129,6 +132,21 @@ public class StreamerMode extends Module {
     // AQW Native litePreference Overrides (Hide Player Names + Hide Players)
     // =========================================================================
 
+    private static function enableHidePlayersModule():void {
+        var hidePlayers:Module = Modules.getModule("HidePlayers");
+        if (hidePlayers != null && !hidePlayers.enabled) {
+            Modules.enable("HidePlayers");
+            _enabledHidePlayersForStreamer = true;
+        }
+    }
+
+    private static function disableHidePlayersModule():void {
+        if (_enabledHidePlayersForStreamer) {
+            Modules.disable("HidePlayers");
+            _enabledHidePlayersForStreamer = false;
+        }
+    }
+
     private static function applyLitePreferenceOverrides(game:*):void {
         try {
             if (game == null || game.litePreference == null || game.litePreference.data == null) return;
@@ -138,13 +156,12 @@ public class StreamerMode extends Module {
             }
             var dOpts:* = data.dOptions;
 
-            // Keep nameplates visible for the redacted overlays while hiding player models.
-            data.bHideNames = false;
-            dOpts["hideGuild"] = false;
-            dOpts["hideSelf"] = false;
+            data.bHideNames = true;
+            dOpts["hideGuild"] = true;
+            dOpts["hideSelf"] = true;
 
             data.bHidePlayers = true;
-            dOpts["showNames"] = true;
+            dOpts["showNames"] = false;
             dOpts["showShadows"] = false;
 
             data.bDisGround = true;
@@ -156,17 +173,20 @@ public class StreamerMode extends Module {
 
     private static function restoreLitePreferences(game:*):void {
         try {
-            if (game == null) return;
-            if (game.litePreference != null && game.litePreference.data != null) {
-                var data:* = game.litePreference.data;
-                data.bHideNames = false;
-                data.bHidePlayers = false;
-                if (data.dOptions != null) {
-                    data.dOptions["showNames"] = false;
-                }
-                data.bDisGround = false;
-                data.bDisHealBubble = false;
+            if (game == null || game.litePreference == null || game.litePreference.data == null) return;
+            var data:* = game.litePreference.data;
+            if (data.dOptions == null) {
+                data.dOptions = {};
             }
+            data.bHideNames = false;
+            data.bHidePlayers = false;
+            data.bDisGround = false;
+            data.bDisHealBubble = false;
+            data.dOptions["hideGuild"] = false;
+            data.dOptions["hideSelf"] = false;
+            data.dOptions["showNames"] = false;
+            data.dOptions["showShadows"] = false;
+            data.dOptions["groundSelf"] = false;
             // Immediately unhide players, nameplates, pets, and ground items in the current room.
             if (game.world != null && game.world.avatars != null) {
                 var myAvt:* = game.world.myAvatar;
@@ -246,6 +266,44 @@ public class StreamerMode extends Module {
         nativeField.visible = true;
     }
 
+    private static function hideTextField(nativeField:TextField, overlayName:String):void {
+        if (nativeField == null) return;
+        nativeField.visible = false;
+        if (nativeField.parent != null) {
+            var overlay:TextField = nativeField.parent.getChildByName(overlayName) as TextField;
+            if (overlay != null) {
+                overlay.visible = false;
+                overlay.text = "";
+            }
+        }
+    }
+
+    private static function setNativeText(nativeField:TextField, overlayName:String, text:String):void {
+        if (nativeField == null) return;
+        for each (var entry:Object in _modifiedTextFields) {
+            if (entry.field == nativeField) {
+                nativeField.text = text;
+                removeTextOverlay(nativeField, overlayName);
+                return;
+            }
+        }
+        _modifiedTextFields.push({field: nativeField, text: nativeField.text});
+        nativeField.text = text;
+        removeTextOverlay(nativeField, overlayName);
+    }
+
+    private static function removeTextOverlay(nativeField:TextField, overlayName:String):void {
+        if (nativeField == null || nativeField.parent == null) return;
+        var overlay:TextField = nativeField.parent.getChildByName(overlayName) as TextField;
+        if (overlay != null) {
+            try {
+                nativeField.parent.removeChild(overlay);
+            } catch (err:Error) {
+                overlay.visible = false;
+            }
+        }
+    }
+
     private static function createOverlayField(name:String, template:TextField):TextField {
         var field:TextField = new TextField();
         field.name = name;
@@ -305,6 +363,13 @@ public class StreamerMode extends Module {
 
     private function restoreVisuals(game:*):void {
         try {
+            for each (var entry:Object in _modifiedTextFields) {
+                if (entry.field != null) {
+                    entry.field.text = entry.text;
+                }
+            }
+            _modifiedTextFields = [];
+
             var avt:* = game.world.myAvatar;
             if (avt != null && avt.pMC != null && avt.pMC.pname != null) {
                 clearTextOverlay(avt.pMC.pname.ti as TextField, OVERLAY_TI);
@@ -349,42 +414,39 @@ public class StreamerMode extends Module {
         if (!game || !game.world) return;
 
         var avt:* = game.world.myAvatar;
-        var nameToDisplay:String = (_customName.length > 0) ? _customName : getClassDisplayName(avt);
-        var guildToDisplay:String = (_customGuild.length > 0) ? _customGuild : "";
+        var className:String = getClassDisplayName(avt);
 
-        // 1. Self nameplate: always overlay even while bHideNames hides pname, so hovering never leaks real name.
+        // Keep AQW's native name visibility behavior, but replace our displayed name.
         if (avt != null && avt.pMC != null && avt.pMC.pname != null) {
-            applyTextOverlay(avt.pMC.pname.ti as TextField, OVERLAY_TI, nameToDisplay);
-            applyTextOverlay(avt.pMC.pname.tg as TextField, OVERLAY_TG, guildToDisplay);
+            setNativeText(avt.pMC.pname.ti as TextField, OVERLAY_TI, className);
+            setNativeText(avt.pMC.pname.tg as TextField, OVERLAY_TG, "");
         }
 
-        // 2. Other players: hide visuals per bHidePlayers AND overlay their nameplates with equipped class.
+        // Hide any stale name overlays on other players; HidePlayers handles their visuals.
         if (game.world.avatars != null) {
             for each (var other:* in game.world.avatars) {
                 if (other == null || other == avt || other.pMC == null) continue;
-                if (other.pMC.mcChar != null && other.pMC.mcChar.visible) other.pMC.mcChar.visible = false;
-                if (other.pMC.shadow != null && other.pMC.shadow.visible) other.pMC.shadow.visible = false;
-                if (other.petMC != null && other.petMC.visible) other.petMC.visible = false;
                 if (other.pMC.pname != null) {
-                    var otherName:String = getClassDisplayName(other);
-                    applyTextOverlay(other.pMC.pname.ti as TextField, OVERLAY_TI, otherName);
-                    applyTextOverlay(other.pMC.pname.tg as TextField, OVERLAY_TG, "");
+                    hideTextField(other.pMC.pname.ti as TextField, OVERLAY_TI);
+                    hideTextField(other.pMC.pname.tg as TextField, OVERLAY_TG);
                 }
             }
         }
 
-        // 3. Unit frames (player + target) & map/gold interface.
+        // 3. Player unit frames & map/gold interface.
         if (game.ui != null) {
             if (game.ui.mcPortrait != null) {
-                applyTextOverlay(game.ui.mcPortrait.strName as TextField, OVERLAY_NAME, nameToDisplay);
+                var selfNameField:TextField = game.ui.mcPortrait.strName as TextField;
+                setNativeText(selfNameField, OVERLAY_NAME, className);
             }
 
             if (game.ui.mcPortraitTarget != null) {
                 var targetField:TextField = game.ui.mcPortraitTarget.strName as TextField;
                 var target:* = (avt != null) ? avt.target : null;
-                if (isPlayerTarget(avt, target)) {
-                    var targetDisplay:String = (target == avt) ? nameToDisplay : getClassDisplayName(target);
-                    applyTextOverlay(targetField, OVERLAY_NAME, targetDisplay);
+                if (target == avt) {
+                    setNativeText(targetField, OVERLAY_NAME, className);
+                } else if (isPlayerTarget(avt, target)) {
+                    hideTextField(targetField, OVERLAY_NAME);
                 } else {
                     clearTextOverlay(targetField, OVERLAY_NAME);
                 }

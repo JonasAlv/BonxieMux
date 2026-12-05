@@ -153,7 +153,7 @@ public partial class TabbedHostWindow
                 break;
 
             case HeadlessStateMessage headless:
-                Dispatcher.UIThread.Post(() => ApplyChildHeadlessState(headless.ChildPid, headless.Manual, headless.Auto, headless.Seq));
+                Dispatcher.UIThread.Post(() => ApplyChildHeadlessState(headless.ChildPid, headless.Auto, headless.Seq));
                 break;
 
             case ScriptStateMessage script:

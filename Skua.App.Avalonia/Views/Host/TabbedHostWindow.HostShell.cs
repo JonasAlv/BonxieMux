@@ -207,13 +207,13 @@ public partial class TabbedHostWindow : Window
         _viewportShell.RegisterViewport(childHwnd, _viewportCanvas, viewport);
     }
 
-    private void ApplyChildHeadlessState(int childPid, bool manual, bool auto, long seq)
+    private void ApplyChildHeadlessState(int childPid, bool auto, long seq)
     {
         TabInfo? tab = _tabs.Values.FirstOrDefault(t => t.Process != null && t.Process.Id == childPid);
         if (tab == null || tab.ChildHwnd == IntPtr.Zero)
             return;
 
-        if (!_viewportShell.ApplyChildHeadlessUpdate(tab.ChildHwnd, manual, auto, seq, onlyIfShown: !tab.IsDetached))
+        if (!_viewportShell.ApplyChildHeadlessUpdate(tab.ChildHwnd, auto, seq, onlyIfShown: !tab.IsDetached))
             return;
 
         UpdateStatusBar();

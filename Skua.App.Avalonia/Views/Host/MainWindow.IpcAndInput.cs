@@ -284,6 +284,7 @@ public partial class MainWindow : Window
         else if (uMsg == SkuaIpcMessages.Visibility)
         {
             _tabVisibility = (Skua.Core.Services.TabVisibilityMode)wParam.ToInt32();
+            _isWindowFocused = lParam != IntPtr.Zero;
             void ApplyVisibilityState()
             {
                 bool isShown = Skua.Core.Services.TabPresentationPolicy.IsShownMode(_tabVisibility);
@@ -319,7 +320,7 @@ public partial class MainWindow : Window
             bool focused = wParam != IntPtr.Zero;
             _isWindowFocused = focused;
             ReleaseAllPressedKeys();
-            Dispatcher.UIThread.Post(() =>
+            void ApplyFocusState()
             {
                 if (focused)
                     UpdateBackgroundThrottleState(false);
@@ -327,7 +328,12 @@ public partial class MainWindow : Window
                 UpdateQualityFocusState();
                 SyncHostedVisibility();
                 SendHeadlessStateToHost();
-            });
+            }
+
+            if (Dispatcher.UIThread.CheckAccess())
+                ApplyFocusState();
+            else
+                Dispatcher.UIThread.Post(ApplyFocusState);
             return IntPtr.Zero;
         }
         else if (uMsg == SkuaIpcMessages.Detach)

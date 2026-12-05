@@ -54,14 +54,12 @@
                                     <MenuItem Header="Accept Quest to All..." Click="MenuItem_AcceptQuest_Click" />
                                     <Separator />
                                     <MenuItem x:Name="MiscOptionsMenu" Header="Misc Options">
-                                        <MenuItem Header="Lag Killer" ToggleType="CheckBox" StaysOpenOnClick="True" IsChecked="{Binding LagKiller, Mode=TwoWay}" />
-                                        <MenuItem Header="Headless Mode" ToggleType="CheckBox" StaysOpenOnClick="True" IsChecked="{Binding HeadlessMode, Mode=TwoWay}" />
-                                        <MenuItem Header="Hide Players" ToggleType="CheckBox" StaysOpenOnClick="True" IsChecked="{Binding HidePlayers, Mode=TwoWay}" />
-                                        <MenuItem Header="Disable FX" ToggleType="CheckBox" StaysOpenOnClick="True" IsChecked="{Binding DisableFX, Mode=TwoWay}" />
-                                        <MenuItem Header="Infinite Range" ToggleType="CheckBox" StaysOpenOnClick="True" IsChecked="{Binding InfiniteRange, Mode=TwoWay}" />
-                                        <MenuItem Header="Aggro Monsters" ToggleType="CheckBox" StaysOpenOnClick="True" IsChecked="{Binding AggroMonsters, Mode=TwoWay}"
-                                                  ToolTip.Tip="Provoke every monster in the room. Can keep you in combat and block quest turn-ins." />
+                                        <MenuItem Header="Auto Anti-Lag" ToggleType="CheckBox" StaysOpenOnClick="True" IsChecked="{Binding AutoAntiLag, Mode=TwoWay}"
+                                                  ToolTip.Tip="Applies Anti-Lag across tabs automatically, following the focus and Grid View exclusions." />
+                                        <MenuItem Header="Auto Headless" ToggleType="CheckBox" StaysOpenOnClick="True" IsChecked="{Binding AutoHeadless, Mode=TwoWay}"
+                                                  ToolTip.Tip="Puts tabs into Headless Mode automatically, following the focus and Grid View exclusions." />
                                         <MenuItem Header="Streamer Mode" ToggleType="CheckBox" StaysOpenOnClick="True" IsChecked="{Binding StreamerMode, Mode=TwoWay}" />
+                                        <MenuItem Header="Infinite Range" ToggleType="CheckBox" StaysOpenOnClick="True" IsChecked="{Binding InfiniteRange, Mode=TwoWay}" />
                                     </MenuItem>
                                     <Separator />
                                     <MenuItem Header="Dock All Windows to Tabs" Click="MenuItem_DockAllWindows_Click" />

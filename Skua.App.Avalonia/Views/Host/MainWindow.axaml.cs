@@ -238,7 +238,7 @@ public partial class MainWindow : Window
                         UpdateQualityFocusState();
                     });
                 }
-                else if (e.PropertyName is nameof(IScriptOption.HeadlessMode) or Skua.Core.Scripts.ScriptOption.AutoHeadlessActiveChanged)
+                else if (e.PropertyName == Skua.Core.Scripts.ScriptOption.AutoHeadlessActiveChanged)
                 {
                     if (Dispatcher.UIThread.CheckAccess())
                         UpdateHeadlessHostVisibility();

@@ -67,20 +67,8 @@ public partial class ScriptOption : ObservableRecipient, IScriptOption, IOptionD
 
     private PreScriptOptionsSnapshot? _preScriptOptions;
 
-    private readonly record struct LiteAnimationSnapshot(
-        bool LagKiller,
-        bool FreezeMonsterPosition,
-        bool DisableMonsterAnimation,
-        bool DisableDamageStrobe,
-        bool DisableSelfAnimation,
-        bool DisableWeaponAnimation,
-        bool DisableSkillAnimation,
-        bool DisableAuraAnimations,
-        bool MonstersHidden,
-        string CrowdMode);
-
     private readonly object _antiLagSyncLock = new();
-    private LiteAnimationSnapshot? _priorLiteAnimations;
+    private readonly SemaphoreSlim _antiLagOperationLock = new(1, 1);
     private bool _scriptAntiLagActive;
     private bool _isTabFocused = true;
     private bool _isGridTile;
@@ -173,8 +161,6 @@ public partial class ScriptOption : ObservableRecipient, IScriptOption, IOptionD
 
         bool wantManualOrAuto;
         bool wantEffective;
-        bool needCapture = false;
-        bool clearSnapshot = false;
         long epoch;
 
         lock (_antiLagSyncLock)
@@ -186,28 +172,37 @@ public partial class ScriptOption : ObservableRecipient, IScriptOption, IOptionD
 
             _anyAntiLagApplied = wantEffective;
             epoch = ++_antiLagEpoch;
-            if (wantEffective)
-                needCapture = _priorLiteAnimations == null;
-            else
-                clearSnapshot = !_scriptRunning;
         }
 
         if (wantEffective)
-        {
-            if (needCapture)
-                CaptureLiteAnimationState();
-
-            _ = Task.Run(() => ApplyFullAntiLagBundleWithGuard(epoch, reassertAfterStop: false));
-        }
+            _ = Task.Run(() => ApplyFullAntiLagBundleWithGuardAsync(epoch, reassertAfterStop: false));
         else
-        {
-            _ = Task.Run(() => DisableAntiLagBundleStaggeredAsync(epoch, clearSnapshot));
-        }
+            _ = Task.Run(() => DisableAntiLagBundleStaggeredAsync(epoch));
     }
 
-    private void ApplyFullAntiLagBundleWithGuard(long expectedEpoch, bool reassertAfterStop)
+    private bool IsAntiLagApplyEpochValid(long expectedEpoch)
     {
-        ApplyFullAntiLagBundle();
+        if (_disposed)
+            return false;
+
+        lock (_antiLagSyncLock)
+            return _antiLagEpoch == expectedEpoch && _anyAntiLagApplied;
+    }
+
+    private async Task ApplyFullAntiLagBundleWithGuardAsync(long expectedEpoch, bool reassertAfterStop)
+    {
+        await _antiLagOperationLock.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            if (!IsAntiLagApplyEpochValid(expectedEpoch))
+                return;
+
+            ApplyFullAntiLagBundle();
+        }
+        finally
+        {
+            _antiLagOperationLock.Release();
+        }
 
         if (!reassertAfterStop)
             return;
@@ -221,12 +216,9 @@ public partial class ScriptOption : ObservableRecipient, IScriptOption, IOptionD
             foreach (int delay in delaysMs)
             {
                 await Task.Delay(delay).ConfigureAwait(false);
-                lock (_antiLagSyncLock)
-                {
-                    if (_antiLagEpoch != expectedEpoch || !_anyAntiLagApplied)
-                        return;
-                }
-                ApplyFullAntiLagBundle();
+                if (!IsAntiLagApplyEpochValid(expectedEpoch))
+                    return;
+                await ApplyFullAntiLagBundleWithGuardAsync(expectedEpoch, reassertAfterStop: false).ConfigureAwait(false);
             }
         });
     }
@@ -271,14 +263,12 @@ public partial class ScriptOption : ObservableRecipient, IScriptOption, IOptionD
 
     private void ScriptStarted(ScriptOption recipient, ScriptStartedMessage message)
     {
-        bool needCapture;
         lock (recipient._antiLagSyncLock)
         {
             recipient._scriptRunning = true;
             recipient._scriptAntiLagActive = false;
             if (!recipient._anyAntiLagApplied)
                 recipient._userLagKiller = recipient._lagKiller;
-            needCapture = recipient._priorLiteAnimations == null;
         }
 
         recipient._preScriptOptions = new PreScriptOptionsSnapshot(
@@ -288,9 +278,6 @@ public partial class ScriptOption : ObservableRecipient, IScriptOption, IOptionD
             recipient.Magnetise,
             recipient.HidePlayers);
 
-        if (needCapture)
-            recipient.CaptureLiteAnimationState();
-
         if (recipient.StreamerMode)
             recipient.ApplyStreamerMode(true);
     }
@@ -298,7 +285,6 @@ public partial class ScriptOption : ObservableRecipient, IScriptOption, IOptionD
     internal void OnLiteAntiLagTriggered()
     {
         long epoch;
-        bool needCapture;
         lock (_antiLagSyncLock)
         {
             if (!_scriptRunning || _scriptAntiLagActive)
@@ -307,50 +293,9 @@ public partial class ScriptOption : ObservableRecipient, IScriptOption, IOptionD
             _scriptAntiLagActive = true;
             _anyAntiLagApplied = true;
             epoch = ++_antiLagEpoch;
-            needCapture = _priorLiteAnimations == null;
         }
 
-        if (needCapture)
-            CaptureLiteAnimationState();
-
-        _ = Task.Run(() =>
-        {
-            lock (_antiLagSyncLock)
-            {
-                if (_antiLagEpoch != epoch || !_anyAntiLagApplied)
-                    return;
-            }
-            ApplyFullAntiLagBundle();
-        });
-    }
-
-    private void CaptureLiteAnimationState()
-    {
-        try
-        {
-            var flash = _lazyFlash.Value;
-            if (flash == null || !flash.IsWorldLoaded)
-            {
-                _priorLiteAnimations = null;
-                return;
-            }
-
-            _priorLiteAnimations = new LiteAnimationSnapshot(
-                LagKiller: _userLagKiller,
-                FreezeMonsterPosition: flash.GetGameObject<bool>("litePreference.data.bFreezeMons"),
-                DisableMonsterAnimation: flash.GetGameObject<bool>("litePreference.data.bDisMonAnim"),
-                DisableDamageStrobe: flash.GetGameObject<bool>("litePreference.data.bDisDmgStrobe"),
-                DisableSelfAnimation: flash.GetGameObject<bool>("litePreference.data.bDisSelfMAnim"),
-                DisableWeaponAnimation: flash.GetGameObject<bool>("litePreference.data.bDisWepAnim"),
-                DisableSkillAnimation: flash.GetGameObject<bool>("litePreference.data.bDisSkillAnim"),
-                DisableAuraAnimations: flash.GetGameObject<bool>("litePreference.data.bDisAuraAnim"),
-                MonstersHidden: flash.GetGameObject<bool>("ui.monsterIcon.redX.visible"),
-                CrowdMode: flash.GetGameObject<string>("litePreference.data.sCrowd") ?? "off");
-        }
-        catch
-        {
-            _priorLiteAnimations = null;
-        }
+        _ = Task.Run(() => ApplyFullAntiLagBundleWithGuardAsync(epoch, reassertAfterStop: false));
     }
 
     private bool IsAntiLagRestoreEpochValid(long expectedEpoch)
@@ -377,82 +322,77 @@ public partial class ScriptOption : ObservableRecipient, IScriptOption, IOptionD
         }
     }
 
-    private async Task DisableAntiLagBundleStaggeredAsync(long expectedEpoch, bool clearSnapshot)
+    private async Task DisableAntiLagBundleStaggeredAsync(long expectedEpoch)
     {
         try
         {
-            await Task.Delay(150).ConfigureAwait(false);
-            if (!IsAntiLagRestoreEpochValid(expectedEpoch))
-                return;
-
-            if (clearSnapshot)
+            await _antiLagOperationLock.WaitAsync().ConfigureAwait(false);
+            try
             {
+                if (!IsAntiLagRestoreEpochValid(expectedEpoch))
+                    return;
+
+                await Task.Delay(150).ConfigureAwait(false);
+                if (!IsAntiLagRestoreEpochValid(expectedEpoch))
+                    return;
+
+                var flash = _lazyFlash.Value;
+
+                SetSuppressingUserLagKillerSave(() => LagKiller = false);
+                if (flash != null && flash.IsWorldLoaded)
+                {
+                    flash.SetGameObject("litePreference.data.bFreezeMons", false);
+                    flash.SetGameObject("litePreference.data.bDisDmgStrobe", false);
+                    flash.SetGameObject("litePreference.data.bDisSelfMAnim", false);
+                    flash.SetGameObject("litePreference.data.bDisWepAnim", false);
+                    flash.SetGameObject("litePreference.data.bDisAuraAnim", false);
+                }
+
+                await Task.Delay(60).ConfigureAwait(false);
+                if (!IsAntiLagRestoreEpochValid(expectedEpoch))
+                    return;
+
+                if (flash != null && flash.IsWorldLoaded)
+                {
+                    flash.SetGameObject("litePreference.data.bDisDmgDisplay", false);
+                    flash.SetGameObject("litePreference.data.bDisMonAnim", false);
+                    if (flash.GetGameObject<bool>("ui.monsterIcon.redX.visible"))
+                        flash.CallGameFunction("world.toggleMonsters");
+                }
+                SetSuppressingUserLagKillerSave(() => DamageNumbers = true);
+
+                await Task.Delay(60).ConfigureAwait(false);
+                if (!IsAntiLagRestoreEpochValid(expectedEpoch))
+                    return;
+
+                SetSuppressingUserLagKillerSave(() => DisableFX = false);
+                if (flash != null && flash.IsWorldLoaded)
+                    flash.SetGameObject("litePreference.data.bDisSkillAnim", false);
+
+                await Task.Delay(60).ConfigureAwait(false);
+                if (!IsAntiLagRestoreEpochValid(expectedEpoch))
+                    return;
+
+                SetSuppressingUserLagKillerSave(() => HidePlayers = false);
+                if (flash != null && flash.IsWorldLoaded)
+                    ApplyCrowdMode(false, "off");
+
                 lock (_antiLagSyncLock)
                 {
-                    _priorLiteAnimations = null;
-                    _scriptAntiLagActive = false;
+                    if (_antiLagEpoch == expectedEpoch && !_anyAntiLagApplied && !_scriptRunning)
+                        _scriptAntiLagActive = false;
                 }
             }
-
-            var flash = _lazyFlash.Value;
-
-            // Step 1: restore world visibility and lightweight animation flags
-            SetSuppressingUserLagKillerSave(() => LagKiller = false);
-            if (flash != null && flash.IsWorldLoaded)
+            finally
             {
-                flash.SetGameObject("litePreference.data.bFreezeMons", false);
-                flash.SetGameObject("litePreference.data.bDisDmgStrobe", false);
-                flash.SetGameObject("litePreference.data.bDisSelfMAnim", false);
-                flash.SetGameObject("litePreference.data.bDisWepAnim", false);
-                flash.SetGameObject("litePreference.data.bDisAuraAnim", false);
+                _antiLagOperationLock.Release();
             }
-
-            await Task.Delay(60).ConfigureAwait(false);
-            if (!IsAntiLagRestoreEpochValid(expectedEpoch))
-                return;
-
-            // Step 2: restore monsters and custom damage numbers
-            if (flash != null && flash.IsWorldLoaded)
-            {
-                flash.SetGameObject("litePreference.data.bDisDmgDisplay", false);
-                flash.SetGameObject("litePreference.data.bDisMonAnim", false);
-                if (flash.GetGameObject<bool>("ui.monsterIcon.redX.visible"))
-                    flash.CallGameFunction("world.toggleMonsters");
-            }
-            SetSuppressingUserLagKillerSave(() => DamageNumbers = true);
-
-            await Task.Delay(60).ConfigureAwait(false);
-            if (!IsAntiLagRestoreEpochValid(expectedEpoch))
-                return;
-
-            // Step 3: restore skill/combat FX
-            SetSuppressingUserLagKillerSave(() => DisableFX = false);
-            if (flash != null && flash.IsWorldLoaded)
-                flash.SetGameObject("litePreference.data.bDisSkillAnim", false);
-
-            await Task.Delay(60).ConfigureAwait(false);
-            if (!IsAntiLagRestoreEpochValid(expectedEpoch))
-                return;
-
-            // Step 4: restore other players and crowd mode last
-            SetSuppressingUserLagKillerSave(() => HidePlayers = false);
-            if (flash != null && flash.IsWorldLoaded)
-                ApplyCrowdMode(false, "off");
         }
         catch { }
     }
 
-    private void DisableAntiLagBundle(bool clearSnapshot = true)
+    private void DisableAntiLagBundle()
     {
-        if (clearSnapshot)
-        {
-            lock (_antiLagSyncLock)
-            {
-                _priorLiteAnimations = null;
-                _scriptAntiLagActive = false;
-            }
-        }
-
         try
         {
             var flash = _lazyFlash.Value;
@@ -499,7 +439,7 @@ public partial class ScriptOption : ObservableRecipient, IScriptOption, IOptionD
         bool applyCrowd;
         lock (recipient._antiLagSyncLock)
         {
-            applyCrowd = recipient._anyAntiLagApplied && recipient._priorLiteAnimations != null;
+            applyCrowd = recipient._anyAntiLagApplied;
         }
 
         if (applyCrowd)
@@ -623,46 +563,73 @@ public partial class ScriptOption : ObservableRecipient, IScriptOption, IOptionD
             recipient._scriptRunning = false;
             keepAntiLag = recipient.IsManualOrAutoAntiLagWanted();
             recipient._anyAntiLagApplied = keepAntiLag;
+            recipient._scriptAntiLagActive = false;
             epoch = ++recipient._antiLagEpoch;
         }
 
         if (keepAntiLag)
         {
-            recipient._scriptAntiLagActive = false;
-            recipient.ApplyFullAntiLagBundleWithGuard(epoch, reassertAfterStop: true);
+            _ = Task.Run(() => recipient.ApplyFullAntiLagBundleWithGuardAsync(epoch, reassertAfterStop: true));
         }
         else
         {
-            recipient._scriptAntiLagActive = false;
-            recipient.RestoreUserStateWithGuard(epoch);
+            _ = Task.Run(() => recipient.RestoreUserStateWithGuardAsync(epoch));
         }
     }
 
-    private void RestoreUserStateWithGuard(long expectedEpoch)
+    private async Task RestoreUserStateWithGuardAsync(long expectedEpoch)
     {
-        _userLagKiller = false;
-        using (BeginTrustedFpsWrite())
-            SetFPS = _userSetFPS;
-        DisableAntiLagBundle(clearSnapshot: false);
+        await _antiLagOperationLock.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            if (!IsAntiLagRestoreEpochValid(expectedEpoch))
+                return;
+
+            _userLagKiller = false;
+            using (BeginTrustedFpsWrite())
+                SetFPS = _userSetFPS;
+            DisableAntiLagBundle();
+        }
+        finally
+        {
+            _antiLagOperationLock.Release();
+        }
 
         // CoreBots.StopBotAsync runs a background Task.Run on stop that resets Lite flags and
         // calls world.toggleMonsters without awaiting. Re-assert clean state after a short settle delay.
-        _ = Task.Run(async () =>
+        int[] delaysMs = [250, 600];
+        for (int i = 0; i < delaysMs.Length; i++)
         {
-            int[] delaysMs = [250, 600];
-            for (int i = 0; i < delaysMs.Length; i++)
+            await Task.Delay(delaysMs[i]).ConfigureAwait(false);
+            await _antiLagOperationLock.WaitAsync().ConfigureAwait(false);
+            try
             {
-                await Task.Delay(delaysMs[i]).ConfigureAwait(false);
                 lock (_antiLagSyncLock)
                 {
                     if (_antiLagEpoch != expectedEpoch || _anyAntiLagApplied || _scriptRunning)
                         return;
                 }
+
                 using (BeginTrustedFpsWrite())
                     SetFPS = _userSetFPS;
-                DisableAntiLagBundle(clearSnapshot: i == delaysMs.Length - 1);
+                DisableAntiLagBundle();
+
+                if (i == delaysMs.Length - 1)
+                {
+                    lock (_antiLagSyncLock)
+                    {
+                        if (_antiLagEpoch == expectedEpoch && !_anyAntiLagApplied && !_scriptRunning)
+                        {
+                            _scriptAntiLagActive = false;
+                        }
+                    }
+                }
             }
-        });
+            finally
+            {
+                _antiLagOperationLock.Release();
+            }
+        }
     }
 
     private void ApplyCrowdMode(bool enabled, string? modeOverride = null)
@@ -1263,18 +1230,21 @@ public partial class ScriptOption : ObservableRecipient, IScriptOption, IOptionD
     private bool _disableDeathAds;
 
     [ObservableProperty]
-    private bool _headlessMode;
-
-    [ObservableProperty]
     private bool _autoHeadless = true;
     [ObservableProperty]
     private bool _autoHeadlessExcludeFocused = true;
     [ObservableProperty]
     private bool _autoHeadlessExcludeGridView = true;
 
+    public bool HeadlessMode
+    {
+        get => AutoHeadless;
+        set => AutoHeadless = value;
+    }
+
     public const string AutoHeadlessActiveChanged = "AutoHeadlessActive";
     private bool _autoHeadlessActive;
-    public bool IsHeadlessNow() => _headlessMode || _autoHeadlessActive;
+    public bool IsHeadlessNow() => _autoHeadlessActive;
 
     public void SetAutoHeadless(bool active)
     {
@@ -1295,8 +1265,6 @@ public partial class ScriptOption : ObservableRecipient, IScriptOption, IOptionD
         if (before != nowHeadless)
             RequestRenderStateSync(flushGamePref: false);
     }
-
-    partial void OnHeadlessModeChanged(bool value) => RequestRenderStateSync(flushGamePref: false);
 
     private void RequestRenderStateSync(bool flushGamePref, bool triggeredFromGameUi = false, bool forceApply = false)
     {
@@ -1728,7 +1696,7 @@ public partial class ScriptOption : ObservableRecipient, IScriptOption, IOptionD
         StringCollection saveOptions = new();
         foreach (PropertyInfo pi in GetType().GetProperties())
         {
-            if (pi.Name is nameof(IsActive) or nameof(CanRenderFullQuality) or nameof(OptionDictionary) or nameof(StageQuality) or nameof(AcceptACDrops) or nameof(CustomName) or nameof(CustomGuild) or nameof(NameColor) or nameof(GuildColor) or nameof(RescueAllies) or nameof(AllowThisAccountToRescue) or nameof(RescueDelayMinutes) or nameof(RescueDeathsBeforeCalling) or nameof(RescueCooldownEnabled) or nameof(RescueCooldownMinutes) or nameof(RescueHelperDeathLimit) or nameof(RescueHoldLimitMinutes) or nameof(RescueUseBossLoadout))
+            if (pi.Name is nameof(IsActive) or nameof(CanRenderFullQuality) or nameof(OptionDictionary) or nameof(StageQuality) or nameof(AcceptACDrops) or nameof(HeadlessMode) or nameof(CustomName) or nameof(CustomGuild) or nameof(NameColor) or nameof(GuildColor) or nameof(RescueAllies) or nameof(AllowThisAccountToRescue) or nameof(RescueDelayMinutes) or nameof(RescueDeathsBeforeCalling) or nameof(RescueCooldownEnabled) or nameof(RescueCooldownMinutes) or nameof(RescueHelperDeathLimit) or nameof(RescueHoldLimitMinutes) or nameof(RescueUseBossLoadout))
                 continue;
             string key = pi.Name;
             object? value = pi.GetValue(this);
@@ -1757,7 +1725,7 @@ public partial class ScriptOption : ObservableRecipient, IScriptOption, IOptionD
 
         foreach (PropertyInfo pi in GetType().GetProperties())
         {
-            if (!pi.CanWrite || (_scriptRunning && pi.Name == nameof(LagKiller)) || pi.Name is nameof(CanRenderFullQuality) or nameof(StageQuality) or nameof(AcceptACDrops) or nameof(OptionDictionary) or nameof(CustomName) or nameof(CustomGuild) or nameof(NameColor) or nameof(GuildColor) or nameof(RescueAllies) or nameof(AllowThisAccountToRescue) or nameof(RescueDelayMinutes) or nameof(RescueDeathsBeforeCalling) or nameof(RescueCooldownEnabled) or nameof(RescueCooldownMinutes) or nameof(RescueHelperDeathLimit) or nameof(RescueHoldLimitMinutes) or nameof(RescueUseBossLoadout))
+            if (!pi.CanWrite || (_scriptRunning && pi.Name == nameof(LagKiller)) || pi.Name is nameof(CanRenderFullQuality) or nameof(StageQuality) or nameof(AcceptACDrops) or nameof(HeadlessMode) or nameof(OptionDictionary) or nameof(CustomName) or nameof(CustomGuild) or nameof(NameColor) or nameof(GuildColor) or nameof(RescueAllies) or nameof(AllowThisAccountToRescue) or nameof(RescueDelayMinutes) or nameof(RescueDeathsBeforeCalling) or nameof(RescueCooldownEnabled) or nameof(RescueCooldownMinutes) or nameof(RescueHelperDeathLimit) or nameof(RescueHoldLimitMinutes) or nameof(RescueUseBossLoadout))
                 continue;
             if (_userOptions.ContainsKey(pi.Name))
             {
@@ -1780,7 +1748,7 @@ public partial class ScriptOption : ObservableRecipient, IScriptOption, IOptionD
         ScriptOption defaults = new(_lazyFlash);
         foreach (PropertyInfo pi in GetType().GetProperties())
         {
-            if (!pi.CanWrite || (_scriptRunning && pi.Name == nameof(LagKiller)) || pi.Name is nameof(CanRenderFullQuality) or nameof(StageQuality) or nameof(AcceptACDrops) or nameof(OptionDictionary) or nameof(CustomName) or nameof(CustomGuild) or nameof(NameColor) or nameof(GuildColor) or nameof(RescueAllies) or nameof(AllowThisAccountToRescue) or nameof(RescueDelayMinutes) or nameof(RescueDeathsBeforeCalling) or nameof(RescueCooldownEnabled) or nameof(RescueCooldownMinutes) or nameof(RescueHelperDeathLimit) or nameof(RescueHoldLimitMinutes) or nameof(RescueUseBossLoadout))
+            if (!pi.CanWrite || (_scriptRunning && pi.Name == nameof(LagKiller)) || pi.Name is nameof(CanRenderFullQuality) or nameof(StageQuality) or nameof(AcceptACDrops) or nameof(HeadlessMode) or nameof(OptionDictionary) or nameof(CustomName) or nameof(CustomGuild) or nameof(NameColor) or nameof(GuildColor) or nameof(RescueAllies) or nameof(AllowThisAccountToRescue) or nameof(RescueDelayMinutes) or nameof(RescueDeathsBeforeCalling) or nameof(RescueCooldownEnabled) or nameof(RescueCooldownMinutes) or nameof(RescueHelperDeathLimit) or nameof(RescueHoldLimitMinutes) or nameof(RescueUseBossLoadout))
                 continue;
 
             pi.SetValue(this, pi.GetValue(defaults), null);
@@ -1803,6 +1771,13 @@ public partial class ScriptOption : ObservableRecipient, IScriptOption, IOptionD
             string key = option[..eq].Trim();
             string value = option[(eq + 1)..].Trim();
             parsed[key] = value;
+        }
+        if (parsed.Remove("HeadlessMode"))
+        {
+            StringCollection cleanedOptions = new();
+            foreach (var (key, value) in parsed)
+                cleanedOptions.Add($"{key}={value}");
+            _settingsService?.Set("UserOptions", cleanedOptions);
         }
         _userOptions = parsed;
     }

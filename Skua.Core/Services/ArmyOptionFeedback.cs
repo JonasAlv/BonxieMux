@@ -9,7 +9,7 @@ public sealed record ArmyOptionSnapshot(DateTime UpdatedUtc, Dictionary<string, 
 public static class ArmyOptionFeedback
 {
     public static readonly (string Name, int Command)[] Options = [
-        ("LagKiller", 1), ("HeadlessMode", 2), ("HidePlayers", 3), ("DisableFX", 4),
+        ("LagKiller", 1), ("HidePlayers", 3), ("DisableFX", 4),
         ("InfiniteRange", 5), ("StreamerMode", 9), ("AggroMonsters", 10)
     ];
     public static string StatePath(int processId) => Path.Combine(ClientFileSources.TabsDIR, $"{processId}.army-options.json");

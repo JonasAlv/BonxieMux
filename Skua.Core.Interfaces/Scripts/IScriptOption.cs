@@ -163,16 +163,16 @@ public interface IScriptOption : INotifyPropertyChanged
     /// <remarks>It is much more effective to minimize the game to reduce CPU usage than to enable this option. For the lowest CPU usage, try both.</remarks>
     bool LagKiller { get; set; }
 
-    /// <summary>
-    /// Suspends DWM repaints and hides the game renderer completely to drastically drop CPU/GPU usage, without pausing ActionScript logic.
-    /// </summary>
-    bool HeadlessMode { get; set; }
-
     bool AutoHeadless { get; set; }
     bool AutoHeadlessExcludeFocused { get; set; }
     bool AutoHeadlessExcludeGridView { get; set; }
     bool IsHeadlessNow();
     void SetAutoHeadless(bool active);
+
+    /// <summary>
+    /// Compatibility alias for the Auto Headless master switch. The focus and Grid View exclusions still apply.
+    /// </summary>
+    bool HeadlessMode { get; set; }
 
     /// <summary>
     /// Anonymizes player avatar names and guilds client-side for streaming.

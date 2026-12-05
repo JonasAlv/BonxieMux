@@ -27,7 +27,7 @@ public class GameOptionsViewModel : BotControlViewModelBase
     private static readonly string[] TweaksOptions = { "AntiLag", "AutoAntiLag", "AutoAntiLagExcludeFocused", "AutoAntiLagExcludeGridView", "AutoMute", "AutoMuteExcludeFocused", "AutoMuteExcludeGridView", "DamageNumbers", "CompactNumbers", "UnitFrameHealth", "MovableTargetFrame" };
     private static readonly string[] HeadlessOptions =
     {
-        "HeadlessMode", "AutoHeadless", "AutoHeadlessExcludeFocused", "AutoHeadlessExcludeGridView"
+        "AutoHeadless", "AutoHeadlessExcludeFocused", "AutoHeadlessExcludeGridView"
     };
     private static readonly string[] CombatOptions = { "AggroMonsters", "AggroAllMonsters", "AttackWithoutTarget", "InfiniteRange", "Magnetise", "HuntDelay", "HuntBuffer", "RestPackets", "SafeTimings" };
     private static readonly string[] DropsOptions = { "AcceptACDrops", "AcceptAllDrops", "RejectAllDrops", "RejectNonACDrops", "PickupACDropsAndSendToBank" };

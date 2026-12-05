@@ -15,8 +15,7 @@ public readonly record struct TabPresentationContext(
     TabVisibilityMode Visibility,
     bool IsStandaloneOrDetached,
     bool IsWindowVisible,
-    bool IsWindowFocused,
-    bool ManualHeadless);
+    bool IsWindowFocused);
 
 public readonly record struct EffectivePresentationState(
     bool IsShown,
@@ -55,7 +54,7 @@ public static class TabPresentationPolicy
             autoHeadless = !excluded;
         }
 
-        bool effectiveHeadless = ctx.ManualHeadless || autoHeadless;
+        bool effectiveHeadless = autoHeadless;
 
         bool effectiveMuted = false;
         if (options.AutoMute)

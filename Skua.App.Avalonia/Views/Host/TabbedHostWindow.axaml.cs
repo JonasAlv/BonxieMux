@@ -641,6 +641,36 @@ public partial class TabbedHostWindow : Window
                     pid,
                     new Skua.Core.Services.SharedOptionCommand(
                         "set",
+                        nameof(IScriptOption.AutoHeadlessExcludeFocused),
+                        hostOpts.AutoHeadlessExcludeFocused ? "True" : "False"));
+                Skua.Core.Services.OptionSharing.Send(
+                    pid,
+                    new Skua.Core.Services.SharedOptionCommand(
+                        "set",
+                        nameof(IScriptOption.AutoHeadlessExcludeGridView),
+                        hostOpts.AutoHeadlessExcludeGridView ? "True" : "False"));
+                Skua.Core.Services.OptionSharing.Send(
+                    pid,
+                    new Skua.Core.Services.SharedOptionCommand(
+                        "set",
+                        nameof(IScriptOption.AutoAntiLag),
+                        hostOpts.AutoAntiLag ? "True" : "False"));
+                Skua.Core.Services.OptionSharing.Send(
+                    pid,
+                    new Skua.Core.Services.SharedOptionCommand(
+                        "set",
+                        nameof(IScriptOption.AutoAntiLagExcludeFocused),
+                        hostOpts.AutoAntiLagExcludeFocused ? "True" : "False"));
+                Skua.Core.Services.OptionSharing.Send(
+                    pid,
+                    new Skua.Core.Services.SharedOptionCommand(
+                        "set",
+                        nameof(IScriptOption.AutoAntiLagExcludeGridView),
+                        hostOpts.AutoAntiLagExcludeGridView ? "True" : "False"));
+                Skua.Core.Services.OptionSharing.Send(
+                    pid,
+                    new Skua.Core.Services.SharedOptionCommand(
+                        "set",
                         nameof(IScriptOption.StreamerMode),
                         hostOpts.StreamerMode ? "True" : "False"));
             }
