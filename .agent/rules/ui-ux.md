@@ -135,4 +135,4 @@ Run after every batch:
 python3 scripts/lint-ui.py
 ```
 
-All 21 checks must pass with **0 violations** (broken/unused tokens, unused CSS classes, no `<PathIcon>`, no hardcoded colors/fonts/radii/heights/spacing/padding/Codicon sizes in AXAML or C# UI, tooltips on icon-only buttons, no code-only plugin Windows, no raw resource string literals, 1:1 `UiTokens.cs` parity, no `Application.Current` in ViewModels, no `Assembly.GetEntryAssembly()` heuristics in UI projects, and no `Ioc.Default` in Shared/Manager Services or ViewModels).
+All 22 checks must pass with **0 violations** (broken/unused tokens, unused CSS classes, no `<PathIcon>`, no hardcoded colors/fonts/radii/heights/spacing/padding/Codicon sizes in AXAML or C# UI, no WPF `{Binding .}`, tooltips on icon-only buttons, no code-only plugin Windows, no raw resource string literals, 1:1 `UiTokens.cs` parity, no `Application.Current` in ViewModels, no `Assembly.GetEntryAssembly()` heuristics in UI projects, and no `Ioc.Default` in Shared/Manager Services or ViewModels).
