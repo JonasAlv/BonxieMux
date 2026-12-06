@@ -138,6 +138,44 @@ public sealed class AppAvaloniaTests
         Assert.Contains("Remote NSoD", vm.Weapons);
     }
 
+    [Fact]
+    public void PacketInterceptorViewModel_FilterSearchText_FiltersVisiblePacketFilters()
+    {
+        PacketInterceptorViewModel vm = new(
+            PacketLogger.CreateFilters(),
+            CreateNoOp<ICaptureProxy>(),
+            CreateNoOp<IScriptServers>(),
+            CreateNoOp<IScriptOption>(),
+            CreateNoOp<IFileDialogService>(),
+            CreateNoOp<IClipboardService>());
+
+        Assert.Equal(vm.PacketFilters.Count, vm.VisiblePacketFilters.Count);
+
+        vm.FilterSearchText = "Move";
+        Assert.Single(vm.VisiblePacketFilters);
+        Assert.Equal("Movement", vm.VisiblePacketFilters[0].Content);
+
+        vm.FilterSearchText = string.Empty;
+        Assert.Equal(vm.PacketFilters.Count, vm.VisiblePacketFilters.Count);
+    }
+
+    [Fact]
+    public async Task PacketSpammerViewModel_Spammer_ExitsCleanlyWhenPacketsCleared()
+    {
+        PacketSpammerViewModel vm = new(CreateNoOp<IScriptSend>(), CreateNoOp<IFileDialogService>())
+        {
+            SpamDelay = 20
+        };
+        vm.Packets.Add("%xt%zm%cmd%1%");
+
+        Task spamTask = vm.SpammerCommand.ExecuteAsync(null);
+        await Task.Delay(5);
+        vm.Packets.Clear();
+
+        await spamTask.WaitAsync(TimeSpan.FromSeconds(2));
+        Assert.False(vm.SpammerCommand.IsRunning);
+    }
+
     private static IAdvancedSkillContainer CreateStubAdvancedSkills()
     {
         NoOpDispatchProxy proxy = (NoOpDispatchProxy)(object)DispatchProxy.Create<IAdvancedSkillContainer, NoOpDispatchProxy>();

@@ -60,9 +60,9 @@ public partial class PacketSpammerViewModel : BotControlViewModelBase
         if (Packets.Count == 0 || SpamDelay <= 0)
             return;
 
-        while (!token.IsCancellationRequested)
+        while (!token.IsCancellationRequested && Packets.Count > 0 && SpamDelay > 0)
         {
-            for (int i = 0; i < Packets.Count; i++)
+            for (int i = 0; i < Packets.Count && !token.IsCancellationRequested && SpamDelay > 0; i++)
             {
                 SelectedIndex = i;
                 Send(Packets[i]);

@@ -6,6 +6,7 @@ using Skua.Shared.Avalonia.ViewModels;
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
+using System.IO;
 using System.Linq;
 
 namespace Skua.App.Avalonia.ViewModels.Packets;
@@ -40,9 +41,6 @@ public partial class PacketLoggerViewModel : BotControlViewModelBase, IDisposabl
 
     [ObservableProperty]
     private bool _logToFile;
-
-    [ObservableProperty]
-    private bool _logClientOnly;
 
     private bool _isReceivingPackets;
 
@@ -158,7 +156,21 @@ public partial class PacketLoggerViewModel : BotControlViewModelBase, IDisposabl
 
     private void AddPacket(string packetText)
     {
-        Dispatcher.UIThread.Post(() => _buffer.Add(packetText, MatchesPacketSearch));
+        Dispatcher.UIThread.Post(() =>
+        {
+            _buffer.Add(packetText, MatchesPacketSearch);
+            if (!LogToFile)
+                return;
+
+            try
+            {
+                string logDir = Path.Combine(Skua.Core.Models.ClientFileSources.SkuaDIR, "PacketLogs");
+                Directory.CreateDirectory(logDir);
+                string logPath = Path.Combine(logDir, $"packets-{DateTime.Now:yyyyMMdd}.log");
+                File.AppendAllText(logPath, packetText + Environment.NewLine);
+            }
+            catch { }
+        });
     }
 
     private void ApplyPacketSearch() => _buffer.Rebuild(MatchesPacketSearch);

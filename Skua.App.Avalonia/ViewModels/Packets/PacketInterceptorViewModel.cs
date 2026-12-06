@@ -73,6 +73,12 @@ public partial class PacketInterceptorViewModel : BotControlViewModelBase, IDisp
     [ObservableProperty]
     private ObservableCollection<Server> _serverList = new();
 
+    [ObservableProperty]
+    private List<PacketLogFilterViewModel> _visiblePacketFilters;
+
+    [ObservableProperty]
+    private string _filterSearchText = string.Empty;
+
     public bool Running => _gameProxy.Running;
     public IReadOnlyList<PacketLogFilterViewModel> PacketFilters => _allPacketFilters;
 
@@ -93,6 +99,7 @@ public partial class PacketInterceptorViewModel : BotControlViewModelBase, IDisp
         _fileDialog = fileDialog;
         _clipboard = clipboard;
         _allPacketFilters = filters.ToList();
+        _visiblePacketFilters = _allPacketFilters.ToList();
 
         foreach (var filter in _allPacketFilters)
         {
@@ -163,6 +170,13 @@ public partial class PacketInterceptorViewModel : BotControlViewModelBase, IDisp
     partial void OnPacketSearchTextChanged(string value)
     {
         RefreshFilteredPackets();
+    }
+
+    partial void OnFilterSearchTextChanged(string value)
+    {
+        VisiblePacketFilters = _allPacketFilters
+            .Where(f => string.IsNullOrWhiteSpace(value) || f.Content.Contains(value, StringComparison.OrdinalIgnoreCase))
+            .ToList();
     }
 
     private void OnFilterPropertyChanged(object? sender, PropertyChangedEventArgs e)

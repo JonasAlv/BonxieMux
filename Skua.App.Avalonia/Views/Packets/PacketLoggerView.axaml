@@ -128,9 +128,6 @@
                     <CheckBox Content="Log To File"
                               IsChecked="{Binding LogToFile}"
                               VerticalAlignment="Center" />
-                    <CheckBox Content="Log Client Only"
-                              IsChecked="{Binding LogClientOnly}"
-                              VerticalAlignment="Center" />
                 </StackPanel>
             </Grid>
         </Border>
