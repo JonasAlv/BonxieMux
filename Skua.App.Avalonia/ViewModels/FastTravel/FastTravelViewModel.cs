@@ -128,14 +128,15 @@ public partial class FastTravelViewModel : BotControlViewModelBase
 
     private void EditFastTravel(FastTravelViewModel recipient, EditFastTravelMessage message)
     {
-        if (message.FastTravel is null)
+        if (message.FastTravel is null || recipient.FastTravelItems.IndexOf(message.FastTravel) < 0)
             return;
 
-        int index = recipient.FastTravelItems.IndexOf(message.FastTravel);
         FastTravelEditorDialogViewModel dialog = new(new(recipient.MapService, message.FastTravel));
         if (recipient._dialogService.ShowDialog(dialog) == true)
         {
-            recipient.FastTravelItems[index] = dialog.Editor.Travel;
+            int index = recipient.FastTravelItems.IndexOf(message.FastTravel);
+            if (index >= 0)
+                recipient.FastTravelItems[index] = dialog.Editor.Travel;
         }
     }
 }

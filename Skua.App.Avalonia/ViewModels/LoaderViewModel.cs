@@ -48,6 +48,7 @@ public partial class LoaderViewModel : BotControlViewModelBase, IManagedWindow
     private string _progressReport = string.Empty;
 
     [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(UpdateQuestsCommand), nameof(UpdateQuestsRangeCommand))]
     private bool _isLoading;
 
     [ObservableProperty]
@@ -182,11 +183,8 @@ public partial class LoaderViewModel : BotControlViewModelBase, IManagedWindow
         try { prev?.Cancel(); prev?.Dispose(); } catch { }
 
         QuestIDs.Clear();
-        Progress<string> progress = new(p =>
-        {
-            IsLoading = true;
-            ProgressReport = p;
-        });
+        IsLoading = true;
+        Progress<string> progress = new(p => ProgressReport = p);
         try
         {
             List<QuestData> questData = await _questLoader.UpdateAsync("QuestData.json", getAll, progress, cts.Token);
@@ -258,11 +256,8 @@ public partial class LoaderViewModel : BotControlViewModelBase, IManagedWindow
         try { prev?.Cancel(); prev?.Dispose(); } catch { }
 
         QuestIDs.Clear();
-        Progress<string> progress = new(p =>
-        {
-            IsLoading = true;
-            ProgressReport = p;
-        });
+        IsLoading = true;
+        Progress<string> progress = new(p => ProgressReport = p);
         try
         {
             List<QuestData> questData = await _questLoader.UpdateRangeAsync("QuestData.json", startId, endId, progress, cts.Token);
@@ -285,10 +280,17 @@ public partial class LoaderViewModel : BotControlViewModelBase, IManagedWindow
     [RelayCommand]
     private void CancelQuestLoad()
     {
-        if (_loaderCTS is not null)
+        CancellationTokenSource? cts = System.Threading.Volatile.Read(ref _loaderCTS);
+        if (cts is null)
+            return;
+
+        try
         {
-            _loaderCTS.Cancel();
+            cts.Cancel();
             ProgressReport = "Cancelling task...";
+        }
+        catch (ObjectDisposedException)
+        {
         }
     }
 

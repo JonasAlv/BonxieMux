@@ -1,5 +1,6 @@
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using Skua.Shared.Avalonia.Controls.Icons;
 using Skua.Shared.Avalonia.ViewModels;
 using System;
 using System.Collections.Generic;
@@ -51,7 +52,7 @@ public partial class UltraWikiViewModel : BotControlViewModelBase
     private double _teamScore;
 
     [ObservableProperty]
-    private string _teamStars = string.Empty;
+    private IReadOnlyList<CodiconKind> _teamStarIcons = Array.Empty<CodiconKind>();
 
     [ObservableProperty]
     private string _scoreSummary = string.Empty;
@@ -142,7 +143,7 @@ public partial class UltraWikiViewModel : BotControlViewModelBase
         if (SelectedUltra == null)
         {
             TeamScore = 0;
-            TeamStars = string.Empty;
+            TeamStarIcons = Array.Empty<CodiconKind>();
             ScoreSummary = string.Empty;
             return;
         }
@@ -152,7 +153,7 @@ public partial class UltraWikiViewModel : BotControlViewModelBase
             ScoreBreakdown.Add(slot);
 
         TeamScore = Math.Round(result.Total, 1);
-        TeamStars = StarText(result.Total, MaxScore);
+        TeamStarIcons = BuildStarIcons(result.Total, MaxScore);
         ScoreSummary = $"Roles {result.Base:0.0}/5  +  recommended classes {result.Bonus:0.0}/1"
             + (result.Filled < SelectedUltra.TeamSize ? $"   ({SelectedUltra.TeamSize - result.Filled} empty slot(s) count as 0)" : string.Empty);
     }
@@ -308,11 +309,14 @@ public partial class UltraWikiViewModel : BotControlViewModelBase
         }
     }
 
-    public static string StarText(double value, double max)
+    public static IReadOnlyList<CodiconKind> BuildStarIcons(double value, double max)
     {
-        int full = (int)Math.Round(value, MidpointRounding.AwayFromZero);
-        full = Math.Clamp(full, 0, (int)max);
-        return new string('★', full) + new string('☆', (int)max - full);
+        int total = Math.Max(0, (int)max);
+        int full = Math.Clamp((int)Math.Round(value, MidpointRounding.AwayFromZero), 0, total);
+        CodiconKind[] icons = new CodiconKind[total];
+        for (int i = 0; i < total; i++)
+            icons[i] = i < full ? CodiconKind.StarFull : CodiconKind.StarEmpty;
+        return icons;
     }
 
     private List<UltraEntry> LoadUltras()
@@ -434,12 +438,12 @@ public record RatingColumn(string Title, List<RatingRow> Rows);
 
 public record RatingRow(string Cls, int Stars)
 {
-    public string StarText => UltraWikiViewModel.StarText(Stars, 5);
+    public IReadOnlyList<CodiconKind> StarIcons => UltraWikiViewModel.BuildStarIcons(Stars, 5);
 }
 
 public record SlotResult(int Slot, string Cls, string Role, double Stars, string Note)
 {
-    public string StarText => UltraWikiViewModel.StarText(Stars, 5);
+    public IReadOnlyList<CodiconKind> StarIcons => UltraWikiViewModel.BuildStarIcons(Stars, 5);
     public bool HasNote => Note.Length > 0;
 }
 

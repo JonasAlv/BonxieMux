@@ -3,16 +3,13 @@
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
              xmlns:vms="clr-namespace:Skua.App.Avalonia.ViewModels"
+             xmlns:icons="clr-namespace:Skua.Shared.Avalonia.Controls.Icons;assembly=Skua.Shared.Avalonia"
              xmlns:primitives="clr-namespace:Skua.Shared.Avalonia.Controls.Primitives;assembly=Skua.Shared.Avalonia"
              x:Class="Skua.App.Avalonia.Views.UltraWikiView"
              x:DataType="vms:UltraWikiViewModel"
              mc:Ignorable="d" d:DesignHeight="760" d:DesignWidth="1120">
 
   <UserControl.Styles>
-    <Style Selector="TextBlock.stars">
-      <Setter Property="Foreground" Value="{DynamicResource SkuaWarningBrush}" />
-      <Setter Property="FontSize" Value="{DynamicResource UiFontBody}" />
-    </Style>
   </UserControl.Styles>
 
   <Grid Margin="12" ColumnDefinitions="240,*" ColumnSpacing="{DynamicResource UiGapBase}">
@@ -110,7 +107,18 @@
             <Border Classes="card-flat" Padding="{DynamicResource UiCardCompactPadding}">
               <Grid ColumnDefinitions="Auto,*" ColumnSpacing="{DynamicResource UiGapXl}">
                 <StackPanel Spacing="{DynamicResource UiGap2xs}" VerticalAlignment="Center">
-                  <TextBlock Text="{Binding TeamStars}" Foreground="{DynamicResource SkuaWarningBrush}" FontSize="{DynamicResource UiFontDisplay}" />
+                  <ItemsControl ItemsSource="{Binding TeamStarIcons}">
+                    <ItemsControl.ItemsPanel>
+                      <ItemsPanelTemplate>
+                        <StackPanel Orientation="Horizontal" Spacing="{DynamicResource UiGap2xs}" />
+                      </ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate x:DataType="icons:CodiconKind">
+                        <icons:Codicon Kind="{Binding}" Width="{DynamicResource UiIconMd}" Height="{DynamicResource UiIconMd}" Foreground="{DynamicResource SkuaWarningBrush}" />
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
                   <TextBlock FontSize="{DynamicResource UiFontHeading}" FontWeight="Bold" Foreground="{DynamicResource SkuaTextBrush}">
                     <Run Text="{Binding TeamScore}" />
                     <Run Text=" / 6" />
@@ -124,7 +132,18 @@
                         <TextBlock Text="{Binding Slot}" FontSize="{DynamicResource UiFontSmall}" Foreground="{DynamicResource SkuaMutedTextBrush}" />
                         <TextBlock Grid.Column="1" Text="{Binding Cls}" FontSize="{DynamicResource UiFontBody}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
                         <TextBlock Grid.Column="2" Text="{Binding Role}" FontSize="{DynamicResource UiFontSmall}" Foreground="{DynamicResource SkuaMutedTextBrush}" TextTrimming="CharacterEllipsis" />
-                        <TextBlock Grid.Column="3" Text="{Binding StarText}" Classes="stars" />
+                        <ItemsControl Grid.Column="3" ItemsSource="{Binding StarIcons}" VerticalAlignment="Center">
+                          <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate>
+                              <StackPanel Orientation="Horizontal" Spacing="{DynamicResource UiGap2xs}" />
+                            </ItemsPanelTemplate>
+                          </ItemsControl.ItemsPanel>
+                          <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="icons:CodiconKind">
+                              <icons:Codicon Kind="{Binding}" Width="{DynamicResource UiIconSm}" Height="{DynamicResource UiIconSm}" Foreground="{DynamicResource SkuaWarningBrush}" />
+                            </DataTemplate>
+                          </ItemsControl.ItemTemplate>
+                        </ItemsControl>
                         <TextBlock Grid.Column="4" Text="{Binding Note}" FontSize="{DynamicResource UiFontMicro}" Foreground="{DynamicResource SkuaWarningBrush}" IsVisible="{Binding HasNote}" TextTrimming="CharacterEllipsis" />
                       </Grid>
                     </DataTemplate>
@@ -190,7 +209,18 @@
                         <DataTemplate x:DataType="vms:RatingRow">
                           <Grid ColumnDefinitions="*,Auto" Margin="0,1">
                             <TextBlock Text="{Binding Cls}" FontSize="{DynamicResource UiFontSmall}" TextTrimming="CharacterEllipsis" />
-                            <TextBlock Grid.Column="1" Text="{Binding StarText}" Classes="stars" FontSize="{DynamicResource UiFontSmall}" Margin="6,0,0,0" />
+                            <ItemsControl Grid.Column="1" ItemsSource="{Binding StarIcons}" VerticalAlignment="Center" Margin="6,0,0,0">
+                              <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                  <StackPanel Orientation="Horizontal" Spacing="{DynamicResource UiGap2xs}" />
+                                </ItemsPanelTemplate>
+                              </ItemsControl.ItemsPanel>
+                              <ItemsControl.ItemTemplate>
+                                <DataTemplate x:DataType="icons:CodiconKind">
+                                  <icons:Codicon Kind="{Binding}" Width="{DynamicResource UiIconSm}" Height="{DynamicResource UiIconSm}" Foreground="{DynamicResource SkuaWarningBrush}" />
+                                </DataTemplate>
+                              </ItemsControl.ItemTemplate>
+                            </ItemsControl>
                           </Grid>
                         </DataTemplate>
                       </ItemsControl.ItemTemplate>

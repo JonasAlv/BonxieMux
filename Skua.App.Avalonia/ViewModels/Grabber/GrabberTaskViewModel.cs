@@ -41,8 +41,15 @@ public partial class GrabberTaskViewModel : ObservableRecipient
     {
         IsBusy = true;
         Progress<string> progress = new(ProgressReport);
-        await _command(items, progress, token);
-        IsBusy = false;
+        try
+        {
+            await _command(items, progress, token);
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+
         await Task.Delay(1000, token);
         ProgressReportMessage = string.Empty;
     }

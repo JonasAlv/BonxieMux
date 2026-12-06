@@ -1,9 +1,12 @@
 using Skua.App.Avalonia.AppStartup;
+using Skua.App.Avalonia.ViewModels;
 using Skua.App.Avalonia.ViewModels.CoreBotsOptions;
+using Skua.App.Avalonia.ViewModels.Grabber;
 using Skua.App.Avalonia.ViewModels.Packets;
 using Skua.Backend.Ipc;
 using Skua.Core.Interfaces;
 using Skua.Core.Models.Skills;
+using Skua.Shared.Avalonia.Controls.Icons;
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -174,6 +177,26 @@ public sealed class AppAvaloniaTests
 
         await spamTask.WaitAsync(TimeSpan.FromSeconds(2));
         Assert.False(vm.SpammerCommand.IsRunning);
+    }
+
+    [Fact]
+    public async Task GrabberTaskViewModel_GrabberTask_ResetsIsBusyOnCancellationAndException()
+    {
+        GrabberTaskViewModel cancelledVm = new("Cancel", (_, _, _) => Task.FromCanceled(new System.Threading.CancellationToken(canceled: true)));
+        await Assert.ThrowsAsync<TaskCanceledException>(() => cancelledVm.GrabberTaskCommand.ExecuteAsync(null));
+        Assert.False(cancelledVm.IsBusy);
+
+        GrabberTaskViewModel failingVm = new("Fail", (_, _, _) => Task.FromException(new InvalidOperationException("boom")));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => failingVm.GrabberTaskCommand.ExecuteAsync(null));
+        Assert.False(failingVm.IsBusy);
+    }
+
+    [Fact]
+    public void UltraWikiViewModel_BuildStarIcons_MapsFullAndEmptyStars()
+    {
+        IReadOnlyList<CodiconKind> stars = UltraWikiViewModel.BuildStarIcons(3.6, 5);
+        Assert.Equal(5, stars.Count);
+        Assert.Equal([CodiconKind.StarFull, CodiconKind.StarFull, CodiconKind.StarFull, CodiconKind.StarFull, CodiconKind.StarEmpty], stars);
     }
 
     private static IAdvancedSkillContainer CreateStubAdvancedSkills()
