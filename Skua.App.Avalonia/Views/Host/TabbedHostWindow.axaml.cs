@@ -197,7 +197,7 @@ public partial class TabbedHostWindow : Window
             if (_isGridViewEnabled)
             {
                 foreach (var info in _tabs.Values)
-                    if (info.ChildHwnd != IntPtr.Zero)
+                    if (!info.IsDetached && info.ChildHwnd != IntPtr.Zero)
                         PostChildMessage(info.ChildHwnd, (uint)SkuaIpcMessages.Focus, new IntPtr(1), IntPtr.Zero);
             }
             else if (HotKeys.ActiveChildHwnd != IntPtr.Zero)
@@ -213,7 +213,7 @@ public partial class TabbedHostWindow : Window
             RefreshHeadlessOverlays();
             foreach (var info in _tabs.Values)
             {
-                if (info.ChildHwnd != IntPtr.Zero)
+                if (!info.IsDetached && info.ChildHwnd != IntPtr.Zero)
                     PostChildMessage(info.ChildHwnd, (uint)SkuaIpcMessages.Focus, IntPtr.Zero, IntPtr.Zero);
             }
         };
@@ -317,8 +317,6 @@ public partial class TabbedHostWindow : Window
         if (_isClosing || _tabs.Count == 0) return;
         if (Interlocked.CompareExchange(ref _syncTabTitlesInFlight, 1, 0) != 0) return;
 
-        try { UpdateFollowGroups(); } catch { }
-
         var entries = _tabs.Select(kvp => (Tab: kvp.Key, Pid: kvp.Value?.Process?.Id ?? 0)).ToList();
         var knownScriptPids = _statusBarCoordinator.GetKnownScriptPids();
         
@@ -326,6 +324,7 @@ public partial class TabbedHostWindow : Window
         {
             try
             {
+                IReadOnlyDictionary<string, string>? refreshedFollows = TryReadFollowMapBackground();
                 string dir = ClientFileSources.TabsDIR;
                 if (!Directory.Exists(dir)) return;
 
@@ -401,6 +400,10 @@ public partial class TabbedHostWindow : Window
                     Dispatcher.UIThread.Post(() =>
                     {
                         if (_isClosing) return;
+
+                        if (refreshedFollows != null)
+                            _follows = refreshedFollows;
+                        try { UpdateFollowGroups(); } catch { }
 
                         _statusBarCoordinator.UpdateWatchdogState(dogEnabled, dogAccounts);
 

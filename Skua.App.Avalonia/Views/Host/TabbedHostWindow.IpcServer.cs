@@ -76,7 +76,7 @@ public partial class TabbedHostWindow
                 break;
 
             case QuickLaunchRequestMessage:
-                OpenQuickLaunchFromHotkey();
+                Dispatcher.UIThread.Post(OpenQuickLaunchFromHotkey);
                 break;
 
             case ArtworkSyncMessage artwork:

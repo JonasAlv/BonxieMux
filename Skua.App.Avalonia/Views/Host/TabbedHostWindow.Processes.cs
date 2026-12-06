@@ -75,9 +75,11 @@ public partial class TabbedHostWindow
         if (entry.Key == null || entry.Value == null)
             return;
 
-        TabItem tab = entry.Key;
-        TabInfo info = entry.Value;
+        DockTab(entry.Key, entry.Value);
+    }
 
+    private void DockTab(TabItem tab, TabInfo info)
+    {
         if (!info.IsDetached)
             return;
 
@@ -127,7 +129,7 @@ public partial class TabbedHostWindow
         var detached = _tabs.Where(kvp => kvp.Value.IsDetached).ToList();
         foreach (var kvp in detached)
         {
-            DockChildInstance(kvp.Value.Process.Id);
+            DockTab(kvp.Key, kvp.Value);
         }
     }
 

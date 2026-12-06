@@ -3,23 +3,37 @@ using Skua.Backend.Army;
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 
 namespace Skua.App.Avalonia.Views;
 
 public partial class TabbedHostWindow
 {
     private IReadOnlyDictionary<string, string> _follows = new Dictionary<string, string>();
-    private DateTime _followsRead = DateTime.MinValue;
+    private long _followsReadTicks;
     private string _followSignature = "";
     private int _followTabCount = -1;
 
+    private IReadOnlyDictionary<string, string>? TryReadFollowMapBackground()
+    {
+        long nowTicks = DateTime.UtcNow.Ticks;
+        long prevTicks = Interlocked.Read(ref _followsReadTicks);
+        if (new TimeSpan(nowTicks - prevTicks).TotalSeconds < 2)
+            return null;
+
+        Interlocked.Exchange(ref _followsReadTicks, nowTicks);
+        try
+        {
+            return FollowGroups.ReadFollowMap(Skua.Core.Models.ClientFileSources.CharacterLocationsDIR);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
     private void UpdateFollowGroups()
     {
-        if ((DateTime.UtcNow - _followsRead).TotalSeconds >= 2)
-        {
-            _followsRead = DateTime.UtcNow;
-            _follows = FollowGroups.ReadFollowMap(Skua.Core.Models.ClientFileSources.CharacterLocationsDIR);
-        }
 
         List<TabItem> tabs = InstancesTabControl.Items.OfType<TabItem>().Where(_tabs.ContainsKey).ToList();
         List<string> names = tabs.Select(t => _tabs[t].AccountOrderKey).ToList();

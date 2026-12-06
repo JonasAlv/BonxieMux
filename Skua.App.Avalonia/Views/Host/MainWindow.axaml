@@ -22,7 +22,7 @@
 
         WindowDecorations="None"
         ExtendClientAreaToDecorationsHint="True"
-        ExtendClientAreaTitleBarHeightHint="30"
+        ExtendClientAreaTitleBarHeightHint="{DynamicResource UiTitleBarHeight}"
         >
 
   <Border Classes="window-frame">
@@ -126,7 +126,7 @@
                      VerticalAlignment="Center"/>
         <Grid x:Name="HeadlessOverlay" Background="{DynamicResource SkuaPageBrush}" IsVisible="False">
             <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="{DynamicResource UiGapMd}">
-                <icons:Codicon Kind="EyeClosed" Width="36" Height="36" Foreground="{DynamicResource SkuaMutedTextBrush}" HorizontalAlignment="Center" />
+                <icons:Codicon Kind="EyeClosed" Width="{DynamicResource UiActivityIconSize}" Height="{DynamicResource UiActivityIconSize}" Foreground="{DynamicResource SkuaMutedTextBrush}" HorizontalAlignment="Center" />
                 <TextBlock Foreground="{DynamicResource SkuaTextBrush}" HorizontalAlignment="Center" FontSize="{DynamicResource UiFontDisplay}" FontWeight="SemiBold" Text="Headless Mode Active" />
                 <TextBlock Foreground="{DynamicResource SkuaMutedTextBrush}" HorizontalAlignment="Center" FontSize="{DynamicResource UiFontBody}" Text="Viewport suspended to minimize CPU and GPU usage" />
             </StackPanel>

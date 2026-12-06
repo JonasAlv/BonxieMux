@@ -151,13 +151,6 @@ public partial class MainWindow : Window
         if (FocusManager?.GetFocusedElement() is Button)
             FlashHost?.Focus();
 
-        if (e.Key == Key.Escape && HotKeys.IsDetachedMode && _gameOnly)
-        {
-            ToggleDetachedGameOnly();
-            e.Handled = true;
-            return;
-        }
-
         _pressedKeys.Add(e.Key);
         Skua.App.Avalonia.Services.Host.GameInputForwarder.ForwardKeyEvent(true, e);
     }
@@ -334,76 +327,6 @@ public partial class MainWindow : Window
                 ApplyFocusState();
             else
                 Dispatcher.UIThread.Post(ApplyFocusState);
-            return IntPtr.Zero;
-        }
-        else if (uMsg == SkuaIpcMessages.Detach)
-        {
-            Dispatcher.UIThread.Post(() =>
-            {
-                _tabVisibility = Skua.Core.Services.TabVisibilityMode.DockedActive;
-                HotKeys.IsDetachedMode = true;
-                UpdateBackgroundThrottleState(false);
-                EvaluateAutoHeadless();
-                UpdateQualityFocusState();
-                _isTitleBarPermanentlyHidden = false;
-                var titleBar = this.FindControl<global::Avalonia.Controls.Control>("TitleBar");
-                if (titleBar is Skua.Shared.Avalonia.Controls.Shell.WindowTitleBar wtb)
-                {
-                    wtb.IsVisible = true;
-                    wtb.CanDock = true;
-                }
-                else if (titleBar != null)
-                {
-                    titleBar.IsVisible = true;
-                }
-
-                var topNav = this.FindControl<global::Avalonia.Controls.Control>("TopNavBorder");
-                if (topNav != null)
-                    topNav.IsVisible = true;
-
-                this.ExtendClientAreaToDecorationsHint = true;
-                this.ExtendClientAreaTitleBarHeightHint = Skua.Shared.Avalonia.Theming.UiTokens.GetDouble(Skua.Shared.Avalonia.Theming.UiTokens.UiTitleBarHeight, 30);
-                this.WindowState = WindowState.Normal;
-                this.ShowInTaskbar = true;
-                this.Opacity = 1;
-                this.Width = 948;
-                this.Height = 600;
-                this.Show();
-                this.Activate();
-                if (FlashHost != null)
-                    FlashHost.IsVisible = !_options.IsHeadlessNow();
-                SyncHostedVisibility();
-                Dispatcher.UIThread.Post(() => FlashHost?.ForceRefreshFrame(), DispatcherPriority.Render);
-                DispatcherTimer.RunOnce(() =>
-                {
-                    if (HotKeys.IsDetachedMode)
-                        FlashHost?.ForceRefreshFrame();
-                }, TimeSpan.FromMilliseconds(100));
-            });
-            return IntPtr.Zero;
-        }
-        else if (uMsg == SkuaIpcMessages.Dock)
-        {
-            Dispatcher.UIThread.Post(() =>
-            {
-                HotKeys.IsDetachedMode = false;
-                if (_gameOnly)
-                {
-                    ApplyGameOnly(false);
-                    if (_gameOnlySetFullScreen && WindowState == WindowState.FullScreen)
-                        WindowState = WindowState.Normal;
-                    _gameOnlySetFullScreen = false;
-                }
-                HideTitleBar();
-                var titleBar = this.FindControl<global::Avalonia.Controls.Control>("TitleBar");
-                if (titleBar is Skua.Shared.Avalonia.Controls.Shell.WindowTitleBar wtb)
-                {
-                    wtb.CanDock = false;
-                }
-                this.ShowInTaskbar = false;
-                this.Hide();
-                SyncHostedVisibility();
-            });
             return IntPtr.Zero;
         }
 

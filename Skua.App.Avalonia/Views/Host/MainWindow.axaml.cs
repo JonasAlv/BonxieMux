@@ -76,39 +76,11 @@ public partial class MainWindow : Window
         DataContext = _mainViewModel;
         Skua.Shared.Avalonia.Controls.Shell.WindowTitleBar.SetArtworkPath(Ioc.Default.GetRequiredService<ISettingsService>().GetShared().TitleBarArtworkPath);
         MainMenuBar.DataContext = _mainMenuVm;
-        var titleBar = this.FindControl<global::Avalonia.Controls.Control>("TitleBar");
-        if (titleBar is Skua.Shared.Avalonia.Controls.Shell.WindowTitleBar wtb)
-        {
-            wtb.DockClicked += (s, e) => RequestDockToHost();
-        }
         ConfigureMainMenu();
         RegisterLifecycleHandlers();
     }
 
-    public static void RequestDockToHost()
-    {
-        HostChildBus.SendToHost(App.HostPipeName, new DockRequestMessage(Environment.ProcessId));
-    }
-
     private bool _gameOnly;
-    private bool _gameOnlySetFullScreen;
-
-    public void ToggleDetachedGameOnly()
-    {
-        if (_gameOnly)
-        {
-            ApplyGameOnly(false);
-            if (_gameOnlySetFullScreen && WindowState == WindowState.FullScreen)
-                WindowState = WindowState.Normal;
-            _gameOnlySetFullScreen = false;
-            return;
-        }
-
-        _gameOnlySetFullScreen = WindowState != WindowState.FullScreen;
-        if (_gameOnlySetFullScreen)
-            WindowState = WindowState.FullScreen;
-        ApplyGameOnly(true);
-    }
 
     public void ApplyGameOnly(bool on)
     {
@@ -313,36 +285,6 @@ public partial class MainWindow : Window
             }
             catch { }
         });
-        HotKeys.ToggleDetachedGameFullScreenRequested = () => Dispatcher.UIThread.Post(ToggleDetachedGameOnly);
-        if (HotKeys.IsHostProcess)
-        {
-            HotKeys.ToggleFullscreenRequested = () => Dispatcher.UIThread.Post(() =>
-            {
-                if (_gameOnly)
-                {
-                    _gameOnlySetFullScreen = false;
-                    ApplyGameOnly(false);
-                }
-                WindowState = WindowState == WindowState.FullScreen ? WindowState.Normal : WindowState.FullScreen;
-            });
-            HotKeys.ToggleGameFullScreenRequested = () => Dispatcher.UIThread.Post(() =>
-            {
-                if (!_gameOnly)
-                {
-                    _gameOnlySetFullScreen = WindowState != WindowState.FullScreen;
-                    if (_gameOnlySetFullScreen)
-                        WindowState = WindowState.FullScreen;
-                    ApplyGameOnly(true);
-                }
-                else
-                {
-                    ApplyGameOnly(false);
-                    if (_gameOnlySetFullScreen && WindowState == WindowState.FullScreen)
-                        WindowState = WindowState.Normal;
-                    _gameOnlySetFullScreen = false;
-                }
-            });
-        }
         _flash.FlashCall += OnFlashCall;
 
         try
