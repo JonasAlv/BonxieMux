@@ -121,23 +121,28 @@ public partial class ScriptLoaderViewModel : BotControlViewModelBase
     private async Task ToggleScript()
     {
         ToggleScriptEnabled = false;
-        if (string.IsNullOrWhiteSpace(ScriptManager.LoadedScript))
+        try
         {
-            _dialogService.ShowMessageBox("No script loaded.", "Scripts");
-            ToggleScriptEnabled = true;
-            return;
-        }
+            if (string.IsNullOrWhiteSpace(ScriptManager.LoadedScript))
+            {
+                _dialogService.ShowMessageBox("No script loaded.", "Scripts");
+                return;
+            }
 
-        if (ScriptManager.ScriptRunning)
-        {
-            await ScriptManager.StopScript();
-            ToggleScriptEnabled = true;
+            if (ScriptManager.ScriptRunning)
+            {
+                await ScriptManager.StopScript();
+                OnPropertyChanged(nameof(ToggleScriptText));
+                return;
+            }
+
+            await StartScript();
             OnPropertyChanged(nameof(ToggleScriptText));
-            return;
         }
-
-        await StartScript();
-        OnPropertyChanged(nameof(ToggleScriptText));
+        finally
+        {
+            ToggleScriptEnabled = true;
+        }
     }
 
     [RelayCommand]
@@ -241,7 +246,14 @@ public partial class ScriptLoaderViewModel : BotControlViewModelBase
 
     private async void ToggleScript(ScriptLoaderViewModel recipient, ToggleScriptMessage message)
     {
-        await recipient.ToggleScript();
+        try
+        {
+            await recipient.ToggleScript();
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Trace.WriteLine($"ToggleScript failed: {ex}");
+        }
     }
 
     private async void StartScript(ScriptLoaderViewModel recipient, StartScriptMessage message)

@@ -120,6 +120,24 @@ public sealed class AppAvaloniaTests
         Assert.False(movement.Filter(["xt", "zm", "gar", "1"]));
     }
 
+    [Fact]
+    public void CBOClassEquipmentViewModel_RefreshInventory_PreservesSelectedBankedOrRemoteItems()
+    {
+        CBOClassEquipmentViewModel vm = new(CreateNoOp<IScriptInventory>());
+        vm.SetValues(new Dictionary<string, string>
+        {
+            ["Helm1Select"] = "Banked Helm",
+            ["Weapon4Select"] = "Remote NSoD",
+        });
+
+        vm.RefreshInventoryCommand.Execute(null);
+
+        Assert.Equal("Banked Helm", vm.SelectedSoloHelm);
+        Assert.Contains("Banked Helm", vm.Helms);
+        Assert.Equal("Remote NSoD", vm.SelectedBossWeapon);
+        Assert.Contains("Remote NSoD", vm.Weapons);
+    }
+
     private static IAdvancedSkillContainer CreateStubAdvancedSkills()
     {
         NoOpDispatchProxy proxy = (NoOpDispatchProxy)(object)DispatchProxy.Create<IAdvancedSkillContainer, NoOpDispatchProxy>();

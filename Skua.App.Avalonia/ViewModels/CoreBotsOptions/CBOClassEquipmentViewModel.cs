@@ -99,12 +99,21 @@ public partial class CBOClassEquipmentViewModel : ObservableObject, IManageCBOpt
     [RelayCommand]
     private void RefreshInventory()
     {
-        Helms = _inventory.Items?.Where(i => i.Category == ItemCategory.Helm && i.EnhancementLevel > 0).Select(i => i.Name).OrderBy(name => name).ToList() ?? new List<string>();
-        Armors = _inventory.Items?.Where(i => i.Category == ItemCategory.Armor).Select(i => i.Name).OrderBy(name => name).ToList() ?? new List<string>();
-        Capes = _inventory.Items?.Where(i => i.Category == ItemCategory.Cape && i.EnhancementLevel > 0).Select(i => i.Name).OrderBy(name => name).ToList() ?? new List<string>();
-        Weapons = _inventory.Items?.Where(i => i.ItemGroup == "Weapon" && i.EnhancementLevel > 0).Select(i => i.Name).OrderBy(name => name).ToList() ?? new List<string>();
-        Pets = _inventory.Items?.Where(i => i.Category == ItemCategory.Pet).Select(i => i.Name).OrderBy(name => name).ToList() ?? new List<string>();
-        GroundItems = _inventory.Items?.Where(i => i.Category == ItemCategory.Misc).Select(i => i.Name).OrderBy(name => name).ToList() ?? new List<string>();
+        Helms = _inventory.Items?.Where(i => i.Category == ItemCategory.Helm && i.EnhancementLevel > 0).Select(i => i.Name).ToList() ?? new List<string>();
+        Armors = _inventory.Items?.Where(i => i.Category == ItemCategory.Armor).Select(i => i.Name).ToList() ?? new List<string>();
+        Capes = _inventory.Items?.Where(i => i.Category == ItemCategory.Cape && i.EnhancementLevel > 0).Select(i => i.Name).ToList() ?? new List<string>();
+        Weapons = _inventory.Items?.Where(i => i.ItemGroup == "Weapon" && i.EnhancementLevel > 0).Select(i => i.Name).ToList() ?? new List<string>();
+        Pets = _inventory.Items?.Where(i => i.Category == ItemCategory.Pet).Select(i => i.Name).ToList() ?? new List<string>();
+        GroundItems = _inventory.Items?.Where(i => i.Category == ItemCategory.Misc).Select(i => i.Name).ToList() ?? new List<string>();
+
+        foreach ((_, System.Func<string?> get, _, List<string> list) in GetSlotBindings())
+        {
+            string? selected = get();
+            if (!string.IsNullOrEmpty(selected) && !list.Contains(selected))
+                list.Add(selected);
+        }
+
+        SortSlotLists();
 
         OnPropertyChanged(nameof(Helms));
         OnPropertyChanged(nameof(Armors));
@@ -132,6 +141,11 @@ public partial class CBOClassEquipmentViewModel : ObservableObject, IManageCBOpt
                 list.Add(value);
         }
 
+        SortSlotLists();
+    }
+
+    private void SortSlotLists()
+    {
         Helms.Sort(System.StringComparer.OrdinalIgnoreCase);
         Armors.Sort(System.StringComparer.OrdinalIgnoreCase);
         Capes.Sort(System.StringComparer.OrdinalIgnoreCase);

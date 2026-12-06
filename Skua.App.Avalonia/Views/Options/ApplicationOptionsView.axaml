@@ -14,8 +14,9 @@
         <primitives:SearchFilterBar.RightContent>
           <ComboBox Width="180"
                     Height="{DynamicResource UiControlHeight}"
-                    ItemsSource="{Binding Categories}"
-                    SelectedItem="{Binding SelectedCategory, Mode=TwoWay}" />
+                    ItemsSource="{Binding Sections}"
+                    SelectedItem="{Binding SelectedSection, Mode=TwoWay}"
+                    DisplayMemberBinding="{Binding Title}" />
         </primitives:SearchFilterBar.RightContent>
       </primitives:SearchFilterBar>
     </Border>

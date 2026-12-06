@@ -1,3 +1,4 @@
+using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using CommunityToolkit.Mvvm.Messaging;
@@ -66,22 +67,39 @@ public partial class PluginsViewModel : BotControlViewModelBase
         PluginManager.Load(file);
     }
 
+    private static void RunOnUiThread(Action action)
+    {
+        if (Dispatcher.UIThread.CheckAccess())
+        {
+            action();
+            return;
+        }
+
+        Dispatcher.UIThread.Post(action);
+    }
+
     private void PluginUnLoaded(PluginsViewModel recipient, PluginUnloadedMessage message)
     {
-        PluginItemViewModel? plugin = recipient._allPlugins.FirstOrDefault(p => p.Container.Plugin.Name == message.Container.Plugin.Name);
-        if (plugin is not null)
-            recipient._allPlugins.Remove(plugin);
+        RunOnUiThread(() =>
+        {
+            PluginItemViewModel? plugin = recipient._allPlugins.FirstOrDefault(p => p.Container.Plugin.Name == message.Container.Plugin.Name);
+            if (plugin is not null)
+                recipient._allPlugins.Remove(plugin);
 
-        recipient.Plugins.Clear();
-        recipient.Plugins.AddRange(recipient._allPlugins.Where(recipient.MatchesSearch));
+            recipient.Plugins.Clear();
+            recipient.Plugins.AddRange(recipient._allPlugins.Where(recipient.MatchesSearch));
+        });
     }
 
     private void PluginLoaded(PluginsViewModel recipient, PluginLoadedMessage message)
     {
-        PluginItemViewModel item = new(message.Container, message.Container.OptionContainer.Options.Count > 0, recipient.PluginManager);
-        recipient._allPlugins.Add(item);
-        if (recipient.MatchesSearch(item))
-            recipient.Plugins.Add(item);
+        RunOnUiThread(() =>
+        {
+            PluginItemViewModel item = new(message.Container, message.Container.OptionContainer.Options.Count > 0, recipient.PluginManager);
+            recipient._allPlugins.Add(item);
+            if (recipient.MatchesSearch(item))
+                recipient.Plugins.Add(item);
+        });
     }
 
     partial void OnSearchTextChanged(string value)

@@ -212,21 +212,24 @@ public class GameOptionsViewModel : BotControlViewModelBase
         _reloginServerItem.PropertyChanged += ReloginServerItem_PropertyChanged;
     }
 
+    private int GetStageQualityIndex()
+    {
+        string current = _source.Get(nameof(IScriptOption.StageQuality)) as string ?? "MEDIUM";
+        int index = QualityOptions.FindIndex(q => string.Equals(q, current, StringComparison.OrdinalIgnoreCase));
+        return index >= 0 ? index : 1;
+    }
+
     private void BuildQualityItem()
     {
         if (_stageQualityItem is not null)
             _stageQualityItem.PropertyChanged -= StageQualityItem_PropertyChanged;
-
-        string current = _options.StageQuality ?? "MEDIUM";
-        int index = QualityOptions.FindIndex(q => string.Equals(q, current, StringComparison.OrdinalIgnoreCase));
-        if (index < 0) index = 1;
 
         _stageQualityItem = new CBOChoiceOptionItemViewModel(
             "Flash Stage Quality",
             "Flash rendering quality (LOW, MEDIUM, HIGH, AUTO). Enforces your chosen quality on the focused tab, forces unfocused tabs to LOW, and stays synced globally with in-game Visuals.",
             nameof(IScriptOption.StageQuality),
             QualityOptions,
-            index);
+            GetStageQualityIndex());
         _stageQualityItem.PropertyChanged += StageQualityItem_PropertyChanged;
     }
 
@@ -235,9 +238,8 @@ public class GameOptionsViewModel : BotControlViewModelBase
         if (_stageQualityItem is null)
             return;
 
-        string current = _options.StageQuality ?? "MEDIUM";
-        int index = QualityOptions.FindIndex(q => string.Equals(q, current, StringComparison.OrdinalIgnoreCase));
-        if (index >= 0 && !Equals(_stageQualityItem.Value, index))
+        int index = GetStageQualityIndex();
+        if (!Equals(_stageQualityItem.Value, index))
             _stageQualityItem.Value = index;
     }
 
