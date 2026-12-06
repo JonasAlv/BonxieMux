@@ -230,6 +230,7 @@ assemble_payload() {
         fi
         local_player="$(cd -- "$local_player" && pwd -P)"
         dotnet_args+=("-p:SkuaPlayerLocal=$local_player")
+        publish_args+=("-p:SkuaPlayerLocal=$local_player")
         echo "Using local Mugetsu from $local_player"
     fi
     if [[ -n "$local_player_v2" ]]; then
@@ -243,6 +244,8 @@ assemble_payload() {
         local_player_v2="$(cd -- "$local_player_v2" && pwd -P)"
         dotnet_args+=("-p:SkuaPlayerV2Local=$local_player_v2")
         dotnet_args+=("-p:SkuaPlayerAvxDir=$local_player_v2")
+        publish_args+=("-p:SkuaPlayerV2Local=$local_player_v2")
+        publish_args+=("-p:SkuaPlayerAvxDir=$local_player_v2")
         echo "Using local x86-64-v2 Mugetsu from $local_player_v2"
     fi
     dotnet restore "$SCRIPT_DIR/Skua.sln" -r linux-x64 -p:PublishReadyToRun=true

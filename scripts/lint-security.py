@@ -96,7 +96,7 @@ def check_flash_bridge_peercred() -> list[str]:
     if not flash_util.exists():
         return [f"{rel(flash_util)}: missing FlashUtil.cs"]
     text = flash_util.read_text(encoding="utf-8", errors="ignore")
-    if "SO_PEERCRED" not in text and "getsockopt" not in text:
+    if "SO_PEERCRED" not in text or "getsockopt" not in text:
         return [f"{rel(flash_util)}: missing SO_PEERCRED peer-credential verification on AF_UNIX bridge"]
     return []
 

@@ -175,7 +175,7 @@ def main() -> int:
 
     # 9. No icon-only <Button> missing ToolTip.Tip
     icon_btn_no_tip: list[str] = []
-    btn_re = re.compile(r"<Button\b([^>]*)>(.*?)</Button>", re.DOTALL)
+    btn_re = re.compile(r"<Button\b((?:[^/>]|/(?!>))*)>(.*?)</Button>", re.DOTALL)
     for p, text in axaml_cache.items():
         if STYLES_DIR in p.parents:
             continue
@@ -230,25 +230,39 @@ def main() -> int:
                 cs_brushes.append(f"{r}:{i}: hardcoded C# Color/Brush (use UiTokens)")
     results.append(("No non-fallback hardcoded C# Color/Brush", cs_brushes))
 
-    # 13. No decorative Unicode glyphs in view AXAML
+    # 13. No decorative Unicode glyphs in view AXAML or C# UI
     unicode_glyphs: list[str] = []
     for p, text in axaml_cache.items():
         for i, line in enumerate(text.splitlines(), 1):
-            if re.search(r"[✦◉◈♥⌖⌁★↑↓→✓✔✕✖●○◆◇]", line):
+            if re.search(r"[✦◉◈♥⌖⌁★☆▸▾↑↓→✓✔✕✖●○◆◇]", line):
                 unicode_glyphs.append(f"{rel(p)}:{i}: decorative Unicode glyph in AXAML")
+    for p, text in cs_cache.items():
+        r = rel(p)
+        if not r.startswith(ui_prefixes):
+            continue
+        for i, line in enumerate(text.splitlines(), 1):
+            if line.lstrip().startswith("//"):
+                continue
+            if re.search(r"[✦◉◈♥⌖⌁★☆●○◆◇▸▾]", line):
+                unicode_glyphs.append(f"{r}:{i}: decorative Unicode glyph in C# UI")
     results.append(("No decorative Unicode glyphs in AXAML", unicode_glyphs))
 
     # 14. No hardcoded non-zero CornerRadius, interactive Height (24-38), or standard Spacing in view AXAML
     view_metrics: list[str] = []
+    ctrl_height_re = re.compile(
+        r'<(?:Button|TextBox|ComboBox|NumericUpDown|ToggleButton)\b(?:[^/>]|/(?!>))*?\bHeight="(?:24|26|28|30|32|34|36|38)"',
+        re.DOTALL,
+    )
     for p, text in axaml_cache.items():
         if p in {TOKENS_FILE, COLORS_FILE} or STYLES_DIR in p.parents:
             continue
         r = rel(p)
+        for m in ctrl_height_re.finditer(text):
+            line_no = text[: m.start()].count("\n") + 1
+            view_metrics.append(f"{r}:{line_no}: hardcoded interactive control Height (use UiControlHeight)")
         for i, line in enumerate(text.splitlines(), 1):
             if re.search(r'CornerRadius="\d', line) and not re.search(r'CornerRadius="0"', line):
                 view_metrics.append(f"{r}:{i}: hardcoded non-zero CornerRadius")
-            if re.search(r'<(?:Button|TextBox|ComboBox|NumericUpDown|ToggleButton)\b[^>]*Height="(?:24|26|28|30|32|34|36|38)"', line):
-                view_metrics.append(f"{r}:{i}: hardcoded interactive control Height (use UiControlHeight)")
             if re.search(r'\b(?:Spacing|RowSpacing|ColumnSpacing)="(?:[1-9]\d*)"', line):
                 view_metrics.append(f"{r}:{i}: hardcoded non-zero Spacing (use UiGap* token)")
             if re.search(r'\bPadding="(?:4|6|10|12|12,10|10,0|8,0)"', line):
@@ -257,14 +271,27 @@ def main() -> int:
 
     # 15. No hardcoded Codicon/MaterialIcon Width/Height in view AXAML
     icon_sizes: list[str] = []
+    codicon_size_re = re.compile(
+        r'<(?:[A-Za-z0-9_]+:)?(?:Codicon|MaterialIcon)\b(?:[^/>]|/(?!>))*?\b(?:Width|Height)="(?:[89]|1\d|2\d)"',
+        re.DOTALL,
+    )
     for p, text in axaml_cache.items():
         if p in {TOKENS_FILE, COLORS_FILE} or STYLES_DIR in p.parents:
             continue
         r = rel(p)
-        for i, line in enumerate(text.splitlines(), 1):
-            if ("Codicon" in line or "MaterialIcon" in line) and re.search(r'(?:Width|Height)="(?:10|12|14|16|18|20|22|24)"', line):
-                icon_sizes.append(f"{r}:{i}: hardcoded Codicon size (use UiIcon* / UiActivityIconSize token)")
+        for m in codicon_size_re.finditer(text):
+            line_no = text[: m.start()].count("\n") + 1
+            icon_sizes.append(f"{r}:{line_no}: hardcoded Codicon size (use UiIcon* / UiActivityIconSize token)")
     results.append(("No hardcoded Codicon Width/Height in view AXAML", icon_sizes))
+
+    # 15b. No WPF {Binding .} syntax in AXAML
+    wpf_dot_bindings: list[str] = []
+    wpf_dot_re = re.compile(r"\{Binding\s+\.(?:\s*[},])")
+    for p, text in axaml_cache.items():
+        for i, line in enumerate(text.splitlines(), 1):
+            if wpf_dot_re.search(line):
+                wpf_dot_bindings.append(f"{rel(p)}:{i}: WPF '{{Binding .}}' syntax (use '{{Binding}}')")
+    results.append(("No WPF {Binding .} syntax in AXAML", wpf_dot_bindings))
 
     # 16. No non-fallback new CornerRadius(4|6|8) in C# UI files
     cs_cr: list[str] = []

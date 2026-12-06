@@ -250,6 +250,7 @@
                                                 </ComboBox>
                                                 <Button Grid.Column="4" Classes="icon" 
                                                         VerticalAlignment="Bottom"
+                                                        ToolTip.Tip="Remove aura check"
                                                         Command="{Binding $parent[ItemsControl].((vmas:AdvancedSkillEditorViewModel)DataContext).UseRules.RemoveAuraCheckCommand}" 
                                                         CommandParameter="{Binding}">
                                                     <icons:Codicon Kind="Close" Width="{DynamicResource UiIconSm}" Height="{DynamicResource UiIconSm}" />

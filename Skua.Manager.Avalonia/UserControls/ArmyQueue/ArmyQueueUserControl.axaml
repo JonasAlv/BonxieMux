@@ -265,7 +265,7 @@
                                                 ToolTip.Tip="Clear default script"
                                                 IsVisible="{Binding SelectedStep.HasStepScript}"
                                                 Command="{Binding SelectedStep.ClearStepScriptCommand}">
-                                            <icons:Codicon Kind="Close" Width="11" Height="11" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                            <icons:Codicon Kind="Close" Width="{DynamicResource UiIconXs}" Height="{DynamicResource UiIconXs}" HorizontalAlignment="Center" VerticalAlignment="Center" />
                                         </Button>
                                     </Grid>
                                 </Border>
