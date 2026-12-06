@@ -129,7 +129,7 @@ public partial class ScriptSkill : IScriptSkill, IDisposable
     {
         lock (_lifecycleLock)
         {
-            if (_disposed || _timerRunning)
+            if (_disposed || (_skillsCTS is not null && !_skillsCTS.IsCancellationRequested))
                 return;
 
             if (BaseProvider is null)
@@ -140,14 +140,18 @@ public partial class ScriptSkill : IScriptSkill, IDisposable
             }
             _provider = OverrideProvider ?? BaseProvider;
 
+            Thread? previousThread = _skillThread;
             CancellationTokenSource cts = new();
             _skillsCTS = cts;
+            _isPaused = false;
+            _pauseEvent.Set();
             _timerRunning = true;
 
             _skillThread = new(() =>
             {
                 try
                 {
+                    previousThread?.Join();
                     _Timer(cts.Token);
                 }
                 catch (OperationCanceledException)
@@ -184,6 +188,8 @@ public partial class ScriptSkill : IScriptSkill, IDisposable
         lock (_lifecycleLock)
         {
             cts = _skillsCTS;
+            _isPaused = false;
+            _pauseEvent.Set();
         }
 
         _provider?.Stop();

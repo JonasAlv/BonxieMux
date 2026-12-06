@@ -110,7 +110,7 @@ public partial class ScriptDrop
         }
         finally
         {
-            _acPickupGate.Release();
+            try { _acPickupGate.Release(); } catch (ObjectDisposedException) { }
         }
     }
 
@@ -170,25 +170,29 @@ public partial class ScriptDrop
                 (!_lootRetry.TryGetValue(d.ID, out DateTime retry) || retry <= DateTime.UtcNow)).ToArray();
             if (drops.Length == 0 && _pendingBank.Count == 0) return "No AC drops to bank.";
 
-            Interlocked.Exchange(ref _bankingACDrops, 1);
-            _combat.Value.CancelAutoAttack();
-            // Let attacks already sent settle, then recheck before every operation.
-            await Task.Delay(150, token);
-            if (!SafeToBank(account)) return "Combat resumed; AC banking will wait.";
-            List<string> banked = new(), failed = new(), rejected = new();
-
-            // An item that cannot be taken (already full stack or owned in bank) is filtered out, not picked up and banked again.
             if (drops.Length > 0)
             {
                 if (!_bank.Value.Loaded) _bank.Value.Load(true);
                 ItemBase[] already = drops.Where(d => CannotTake(d) is not null).ToArray();
                 if (already.Length > 0)
                 {
+                    DateTime cooldownUntil = DateTime.UtcNow.AddSeconds(30);
                     foreach (ItemBase d in already)
+                    {
                         _pickupAttempts.Remove(d.ID);
+                        _lootRetry[d.ID] = cooldownUntil;
+                    }
                     drops = drops.Where(d => already.All(a => a.ID != d.ID)).ToArray();
                 }
             }
+            if (drops.Length == 0 && _pendingBank.Count == 0) return "No bankable AC drops.";
+
+            Interlocked.Exchange(ref _bankingACDrops, 1);
+            _combat.Value.CancelAutoAttack();
+            // Let attacks already sent settle, then recheck before every operation.
+            await Task.Delay(150, token);
+            if (!SafeToBank(account)) return "Combat resumed; AC banking will wait.";
+            List<string> banked = new(), failed = new(), rejected = new();
 
             // Every pickup goes out at once; then each is waited for. One at a time took a round trip per item.
             List<(ItemBase Drop, int Before, int BeforeBank)> sent = new();
@@ -276,7 +280,7 @@ public partial class ScriptDrop
             if (!SafeAccount(account) || session != Volatile.Read(ref _lootSession)) { _pendingBank.Clear(); _lootRetry.Clear(); _pickupAttempts.Clear(); }
             _manualBankPending = !automatic && _pendingBank.Count > 0;
             Interlocked.Exchange(ref _bankingACDrops, 0);
-            _bankGate.Release();
+            try { _bankGate.Release(); } catch (ObjectDisposedException) { }
         }
     }
 

@@ -206,7 +206,7 @@ public class ScriptHunt : IScriptHunt
 
             foreach (string cell in cells.TakeWhile(cell => !(token?.IsCancellationRequested ?? false)))
             {
-                if (!cells.Contains(Player.Cell) && (!token?.IsCancellationRequested ?? true))
+                if (Player.Cell != cell && (!token?.IsCancellationRequested ?? true))
                 {
                     WaitForHuntDelay();
                     Map.Jump(cell, "Left");
@@ -252,7 +252,7 @@ public class ScriptHunt : IScriptHunt
             {
                 if (token?.IsCancellationRequested ?? false)
                     break;
-                bool sameCell = Monsters.Exists(target.Name);
+                bool sameCell = target.Cell == Player.Cell;
                 if (!sameCell)
                 {
                     if (!CanJumpForHunt())
@@ -293,7 +293,7 @@ public class ScriptHunt : IScriptHunt
             {
                 if (token?.IsCancellationRequested ?? false)
                     break;
-                bool sameCell = Monsters.Exists(target.Name);
+                bool sameCell = target.Cell == Player.Cell;
                 if (!sameCell)
                 {
                     if (!CanJumpForHunt())

@@ -181,7 +181,7 @@ public partial class ScriptAuto : ObservableObject, IScriptAuto
             _target = Player.Target?.Name ?? "*";
             _targetMapID = Player.Target?.MapID ?? -1;
         }
-        else if (!Combat.StopAttacking)
+        else
         {
             _target = "*";
             _targetMapID = -1;
@@ -215,12 +215,12 @@ public partial class ScriptAuto : ObservableObject, IScriptAuto
                 if (currentTarget.HasValue)
                 {
                     Combat.Attack(currentTarget.Value);
-                    Thread.Sleep(200);
+                    await Task.Delay(200, token).ConfigureAwait(false);
                     // Immediately re-evaluate priorities (no extra delay)
                     continue;
                 }
                 // No valid target found right now, short yield
-                Thread.Sleep(50);
+                await Task.Delay(50, token).ConfigureAwait(false);
             }
             else if (_targetMapID > 0)
             {
@@ -299,7 +299,13 @@ public partial class ScriptAuto : ObservableObject, IScriptAuto
         }
         else if (!Combat.StopAttacking)
         {
-            _target = string.Join('|', Monsters.CurrentMonsters.Select(m => m.Name));
+            string[] names = Monsters.CurrentMonsters.Select(m => m.Name).Distinct().ToArray();
+            _target = names.Length > 0 ? string.Join('|', names) : "*";
+            _targetMapID = -1;
+        }
+        else
+        {
+            _target = "*";
             _targetMapID = -1;
         }
 

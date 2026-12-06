@@ -24,7 +24,7 @@ public class UltraBossHelper : IUltraBossHelper, IDisposable
     private IScriptCombat Combat => _lazyCombat.Value;
 
     public bool IsCounterAttackEnabled { get; private set; }
-    public bool IsCounterAttackActive { get; private set; }
+    public bool IsCounterAttackActive => Combat.StopAttacking;
 
 
     public void EnableCounterAttack()
@@ -42,19 +42,13 @@ public class UltraBossHelper : IUltraBossHelper, IDisposable
             return;
 
         IsCounterAttackEnabled = false;
-        IsCounterAttackActive = false;
         Combat.EnableCounterHandler = false;
+        Combat.StopAttacking = false;
     }
 
     public void SetAttacksStopped(bool shouldStop)
     {
         Combat.StopAttacking = shouldStop;
-        if (shouldStop)
-        {
-            return;
-        }
-
-        IsCounterAttackActive = false;
     }
 
     public (bool hasPositive, bool hasNegative, bool hasReversed) AnalyzeChargeMechanics(

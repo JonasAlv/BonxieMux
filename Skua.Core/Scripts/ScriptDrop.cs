@@ -183,7 +183,7 @@ public partial class ScriptDrop : ObservableRecipient, IScriptDrop, IAsyncDispos
         }
         finally
         {
-            _acPickupGate.Release();
+            try { _acPickupGate.Release(); } catch (ObjectDisposedException) { }
         }
     }
 
@@ -259,7 +259,7 @@ public partial class ScriptDrop : ObservableRecipient, IScriptDrop, IAsyncDispos
     {
         lock (_dropsLifecycleLock)
         {
-            if (_disposed || _taskDrops is { IsCompleted: false })
+            if (Volatile.Read(ref _disposed) != 0 || _taskDrops is { IsCompleted: false })
                 return;
             _ctsDrops?.Dispose();
 
@@ -517,12 +517,11 @@ public partial class ScriptDrop : ObservableRecipient, IScriptDrop, IAsyncDispos
         }
     }
 
-    private volatile bool _disposed;
+    private int _disposed;
 
     public void Dispose()
     {
-        if (_disposed) return;
-        _disposed = true;
+        if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
         _autoLootCts.Cancel();
         try { _autoLootTask.Wait(TimeSpan.FromSeconds(2)); } catch { }
 
@@ -541,8 +540,7 @@ public partial class ScriptDrop : ObservableRecipient, IScriptDrop, IAsyncDispos
 
     public async ValueTask DisposeAsync()
     {
-        if (_disposed) return;
-        _disposed = true;
+        if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
         _autoLootCts.Cancel();
         try { await _autoLootTask.ConfigureAwait(false); } catch { }
 

@@ -3,6 +3,7 @@ using Skua.Core.GameProxy;
 using Skua.Core.Interfaces;
 using Skua.Core.Models.Diagnostics;
 using Skua.Core.Plugins;
+using Skua.Core.Scripts;
 using Skua.Core.Services;
 using Skua.Core.Threading;
 using WatchDog.Shared;
@@ -287,5 +288,46 @@ public sealed class CoreEngineTests
                 return null;
             return returnType.IsValueType ? Activator.CreateInstance(returnType) : null;
         }
+    }
+
+    [Fact]
+    public async Task ConcurrentScriptExecutorFastCompletionAndDisposeDoesNotThrow()
+    {
+        using var executor = new ConcurrentScriptExecutor(2);
+        ScriptExecutionContext ctx = await executor.StartScriptAsync("fast", _ => Task.CompletedTask);
+        await ctx.WaitForCompletionAsync();
+        Assert.False(ctx.CancellationToken.IsCancellationRequested);
+
+        for (int i = 0; i < 20; i++)
+        {
+            using var raceExec = new ConcurrentScriptExecutor(1);
+            using var barrier = new ManualResetEventSlim(false);
+            Task t1 = Task.Run(async () =>
+            {
+                barrier.Wait();
+                try { await raceExec.StartScriptAsync("s1", _ => Task.Delay(5)); }
+                catch (ObjectDisposedException) { }
+            });
+            Task t2 = Task.Run(() =>
+            {
+                barrier.Wait();
+                raceExec.Dispose();
+            });
+            barrier.Set();
+            await Task.WhenAll(t1, t2);
+        }
+    }
+
+    [Fact]
+    public void ScriptInventoryHelperEmptyKeysShortCircuitsWithoutTouchingInventories()
+    {
+        var helper = new ScriptInventoryHelper(
+            new Lazy<IScriptInventory>(NoopProxy<IScriptInventory>.Create),
+            new Lazy<IScriptHouseInv>(NoopProxy<IScriptHouseInv>.Create),
+            new Lazy<IScriptTempInv>(NoopProxy<IScriptTempInv>.Create),
+            new Lazy<IScriptBank>(NoopProxy<IScriptBank>.Create));
+
+        Assert.True(helper.HasAll(Array.Empty<string>()));
+        Assert.True(helper.HasAny(Array.Empty<int>()));
     }
 }

@@ -102,7 +102,7 @@ public partial class ScriptBank : IScriptBank, IDisposable
         int beforeInvQty = Inventory.GetQuantity(bankItem.ID);
         Send.Packet($"%xt%zm%bankSwapInv%{Map.RoomID}%{invItem.ID}%{invItem.CharItemID}%{bankItem.ID}%{bankItem.CharItemID}%");
         Wait.ForInventoryToBank(invItem.ID);
-        return Inventory.GetQuantity(bankItem.ID) > beforeInvQty || Inventory.Contains(bankItem.ID);
+        return Inventory.GetQuantity(bankItem.ID) > beforeInvQty;
     }
 
     public bool EnsureSwap(string invItem, string bankItem, bool loadBank = true)

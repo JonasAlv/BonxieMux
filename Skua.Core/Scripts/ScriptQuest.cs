@@ -104,14 +104,21 @@ public partial class ScriptQuest : ObservableRecipient, IScriptQuest, IDisposabl
     public List<Quest> Completed => Tree.FindAll(x => x.Status == "c");
     public List<QuestData> Cached
     {
-        get => CachedDictionary.Values.ToList();
+        get
+        {
+            lock (_cacheLockObj)
+                return CachedDictionary.Values.ToList();
+        }
         set
         {
-            CachedDictionary.Clear();
-            if (value != null)
+            lock (_cacheLockObj)
             {
-                foreach (QuestData quest in value)
-                    CachedDictionary[quest.ID] = quest;
+                CachedDictionary.Clear();
+                if (value != null)
+                {
+                    foreach (QuestData quest in value)
+                        CachedDictionary[quest.ID] = quest;
+                }
             }
         }
     }
@@ -424,15 +431,22 @@ public partial class ScriptQuest : ObservableRecipient, IScriptQuest, IDisposabl
         }, token);
         lock (_pollLifecycleLock)
         {
-            if (_questTask is null || _questTask.IsCompleted)
+            if (_questTask is null || _questTask.IsCompleted || _questsCTS is null || _questsCTS.IsCancellationRequested)
             {
-                _questsCTS?.Dispose();
+                Task? previousTask = _questTask;
+                if (previousTask is { IsCompleted: true })
+                    _questsCTS?.Dispose();
                 CancellationTokenSource cts = new();
                 _questsCTS = cts;
                 _questTask = Task.Run(async () =>
                 {
                     try
                     {
+                        if (previousTask is { IsCompleted: false })
+                        {
+                            try { await previousTask.ConfigureAwait(false); }
+                            catch { }
+                        }
                         await _Poll(cts.Token).ConfigureAwait(false);
                     }
                     catch (OperationCanceledException)
@@ -617,7 +631,7 @@ public partial class ScriptQuest : ObservableRecipient, IScriptQuest, IDisposabl
                     }
                 }
 
-                Wait.ForActionCooldown(GameActions.AcceptQuest);
+                await Wait.ForTrueAsync(() => Wait.IsActionAvailable(GameActions.AcceptQuest), 40, token: token).ConfigureAwait(false);
                 Accept(quest);
                 lock (_registeredLock)
                     _questAcceptCooldowns[quest] = Environment.TickCount;
@@ -645,7 +659,7 @@ public partial class ScriptQuest : ObservableRecipient, IScriptQuest, IDisposabl
             lock (_registeredLock)
                 rewardId = _registeredRewards.TryGetValue(quest, out int reward) ? reward : -1;
 
-            Wait.ForActionCooldown(GameActions.TryQuestComplete);
+            await Wait.ForTrueAsync(() => Wait.IsActionAvailable(GameActions.TryQuestComplete), 40, token: token).ConfigureAwait(false);
 
             // Snapshot check: ensure items still in inventory right before packet send
             if (!CanComplete(quest))
@@ -657,7 +671,7 @@ public partial class ScriptQuest : ObservableRecipient, IScriptQuest, IDisposabl
                 _questCompleteCooldowns[quest] = Environment.TickCount;
 
             // Invalidate cache to force fresh read
-            _cachedTree = null;
+            InvalidateTreeCache();
 
             // Wait for quest to be turned in (no longer in progress)
             await Wait.ForTrueAsync(() => !IsInProgress(quest), 20, token: token);
@@ -666,7 +680,7 @@ public partial class ScriptQuest : ObservableRecipient, IScriptQuest, IDisposabl
             // Re-accept if ReacceptQuest is disabled (otherwise game auto-accepts)
             if (!Lite.ReacceptQuest)
             {
-                Wait.ForActionCooldown(GameActions.AcceptQuest);
+                await Wait.ForTrueAsync(() => Wait.IsActionAvailable(GameActions.AcceptQuest), 40, token: token).ConfigureAwait(false);
                 Accept(quest);
                 lock (_registeredLock)
                     _questAcceptCooldowns[quest] = Environment.TickCount;

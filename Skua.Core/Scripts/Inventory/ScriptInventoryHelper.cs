@@ -68,51 +68,54 @@ public class ScriptInventoryHelper : IScriptInventoryHelper
     }
 
     public bool HasAll(IEnumerable<string> itemNames, int quantity = 1, bool moveToInventory = true)
-        => EvaluateCollection(itemNames, quantity, moveToInventory, requireAll: true,
-            BuildNameMap(Bank.Items), BuildNameQuantities(Inventory.Items), BuildNameQuantities(TempInv.Items), BuildNameQuantities(HouseInv.Items));
+        => EvaluateCollection(itemNames, quantity, moveToInventory, requireAll: true, BuildNameQuantities, BuildNameMap);
 
     public bool HasAny(IEnumerable<string> itemNames, int quantity = 1, bool moveToInventory = true)
-        => EvaluateCollection(itemNames, quantity, moveToInventory, requireAll: false,
-            BuildNameMap(Bank.Items), BuildNameQuantities(Inventory.Items), BuildNameQuantities(TempInv.Items), BuildNameQuantities(HouseInv.Items));
+        => EvaluateCollection(itemNames, quantity, moveToInventory, requireAll: false, BuildNameQuantities, BuildNameMap);
 
     public bool HasAll(IEnumerable<int> itemIds, int quantity = 1, bool moveToInventory = true)
-        => EvaluateCollection(itemIds, quantity, moveToInventory, requireAll: true,
-            BuildIdMap(Bank.Items), BuildIdQuantities(Inventory.Items), BuildIdQuantities(TempInv.Items), BuildIdQuantities(HouseInv.Items));
+        => EvaluateCollection(itemIds, quantity, moveToInventory, requireAll: true, BuildIdQuantities, BuildIdMap);
 
     public bool HasAny(IEnumerable<int> itemIds, int quantity = 1, bool moveToInventory = true)
-        => EvaluateCollection(itemIds, quantity, moveToInventory, requireAll: false,
-            BuildIdMap(Bank.Items), BuildIdQuantities(Inventory.Items), BuildIdQuantities(TempInv.Items), BuildIdQuantities(HouseInv.Items));
+        => EvaluateCollection(itemIds, quantity, moveToInventory, requireAll: false, BuildIdQuantities, BuildIdMap);
 
     private bool EvaluateCollection<TKey>(
         IEnumerable<TKey> keys,
         int quantity,
         bool moveToInventory,
         bool requireAll,
-        Dictionary<TKey, InventoryItem> bank,
-        Dictionary<TKey, int> inv,
-        Dictionary<TKey, int> tempInv,
-        Dictionary<TKey, int> houseInv) where TKey : notnull
+        Func<IEnumerable<ItemBase>, Dictionary<TKey, int>> buildQuantities,
+        Func<IEnumerable<InventoryItem>, Dictionary<TKey, InventoryItem>> buildBankMap) where TKey : notnull
     {
         TKey[] list = keys as TKey[] ?? keys.ToArray();
         if (list.Length == 0)
             return true;
 
-        Bank.Load();
-        // Rebuild bank map after Bank.Load() if Bank.Items was populated during Load()
-        if (bank.Count == 0 && Bank.Items.Count > 0)
-        {
-            bank = typeof(TKey) == typeof(string)
-                ? (Dictionary<TKey, InventoryItem>)(object)BuildNameMap(Bank.Items)
-                : (Dictionary<TKey, InventoryItem>)(object)BuildIdMap(Bank.Items);
-        }
+        Dictionary<TKey, int> tempInv = buildQuantities(TempInv.Items);
+        Dictionary<TKey, int> inv = buildQuantities(Inventory.Items);
+        Dictionary<TKey, int> houseInv = buildQuantities(HouseInv.Items);
+        Dictionary<TKey, InventoryItem>? bank = null;
 
         foreach (TKey key in list)
         {
-            bool hasItem =
+            bool hasLocal =
                 (tempInv.TryGetValue(key, out int quant) && quant >= quantity)
                 || (inv.TryGetValue(key, out quant) && quant >= quantity)
-                || (bank.TryGetValue(key, out InventoryItem? bankItem) && bankItem.Quantity >= quantity && (!moveToInventory || Bank.ToInventory(bankItem)))
                 || (houseInv.TryGetValue(key, out quant) && quant >= quantity);
+
+            bool hasItem = hasLocal;
+            if (!hasItem)
+            {
+                if (bank is null)
+                {
+                    if (!Bank.Loaded)
+                        Bank.Load();
+                    bank = buildBankMap(Bank.Items);
+                }
+                hasItem = bank.TryGetValue(key, out InventoryItem? bankItem)
+                    && bankItem.Quantity >= quantity
+                    && (!moveToInventory || Bank.ToInventory(bankItem));
+            }
 
             if (requireAll && !hasItem)
                 return false;

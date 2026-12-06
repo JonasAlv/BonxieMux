@@ -118,7 +118,14 @@ public partial class ScriptMap : IScriptMap
     private readonly Dictionary<string, PlayerInfo> _playersDictionary = new();
 
     public List<PlayerInfo> Players => PlayersDictionary.Values.ToList();
-    public List<PlayerInfo> CellPlayers => Players.FindAll(p => p.Cell == Player.Cell);
+    public List<PlayerInfo> CellPlayers
+    {
+        get
+        {
+            string cell = Player.Cell;
+            return Players.FindAll(p => p.Cell == cell);
+        }
+    }
 
     public bool Loaded => !Loading
                           && Flash.IsNull("mcConnDetail.stage");

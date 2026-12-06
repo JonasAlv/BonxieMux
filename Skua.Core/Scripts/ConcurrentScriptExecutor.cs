@@ -6,7 +6,7 @@ public class ConcurrentScriptExecutor : IDisposable
 {
     private readonly SemaphoreSlim _executionSemaphore;
     private readonly ConcurrentDictionary<string, ScriptExecutionContext> _activeScripts = new();
-    private volatile bool _disposed;
+    private int _disposed;
 
     public ConcurrentScriptExecutor(int maxConcurrentScripts = 1)
     {
@@ -18,8 +18,13 @@ public class ConcurrentScriptExecutor : IDisposable
         string scriptId,
         Func<CancellationToken, Task> scriptAction)
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
         await _executionSemaphore.WaitAsync().ConfigureAwait(false);
+        if (Volatile.Read(ref _disposed) != 0)
+        {
+            try { _executionSemaphore.Release(); } catch (ObjectDisposedException) { }
+            throw new ObjectDisposedException(nameof(ConcurrentScriptExecutor));
+        }
 
         ScriptExecutionContext context = new(scriptId);
         if (!_activeScripts.TryAdd(scriptId, context))
@@ -56,8 +61,7 @@ public class ConcurrentScriptExecutor : IDisposable
         finally
         {
             _activeScripts.TryRemove(scriptId, out _);
-            context.Dispose();
-            if (!_disposed)
+            if (Volatile.Read(ref _disposed) == 0)
             {
                 try
                 {
@@ -97,9 +101,8 @@ public class ConcurrentScriptExecutor : IDisposable
 
     public void Dispose()
     {
-        if (_disposed)
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
             return;
-        _disposed = true;
 
         foreach (KeyValuePair<string, ScriptExecutionContext> kvp in _activeScripts)
         {
