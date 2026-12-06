@@ -11,10 +11,11 @@ This document is the canonical design and architecture specification for **Bonxi
    - All Rust builds and tests must use `--locked` against committed `Cargo.lock` files.
    - `Skua.Backend` must remain **100% UI-free** (enforced at compile time by `ValidateAvaloniaArchitecture` in `Directory.Build.props`).
    - `Skua.Shared.Avalonia` must never reference `Skua.App.Avalonia` or `Skua.Manager.Avalonia`.
-   - All plugins (`Skua.Plugin.*`) must remain **standalone** (self-contained inside their own project), follow every UI rule here, and separate internal backend services (`Services/`) from Avalonia `Window` code-behind so every UI is easy to replicate.
+   - All plugins (`Skua.Plugin.*`) must remain **standalone** (self-contained inside their own project — see [project-rules.md](project-rules.md) for how standalone plugins reuse `Skua.Core.Interfaces` contracts rather than duplicating client behavior), follow every UI rule here, and separate internal backend services (`Services/`) from Avalonia `Window` code-behind so every UI is easy to replicate.
 2. **VS Code UI/UX Fidelity**
    - Every visual change must adhere to the VS Code component guidelines and exact `microsoft/vscode` `main` values below.
    - Never introduce hardcoded hex colors, font sizes, corner radii, heights, spacings, paddings, or raw resource string literals in views or C# UI code. Always use `Tokens.axaml`, `Colors.axaml`, and `UiTokens.cs`.
+   - Use Avalonia compiled bindings (`{Binding}`), never WPF `{Binding .}`.
    - `python3 scripts/lint-ui.py` must pass with **0 violations** before any commit.
 
 ---
@@ -134,4 +135,4 @@ Run after every batch:
 python3 scripts/lint-ui.py
 ```
 
-All 18 checks must pass with **0 violations** (broken/unused tokens, unused CSS classes, no `<PathIcon>`, no hardcoded colors/fonts/radii/heights/spacing/padding/Codicon sizes in AXAML or C# UI, tooltips on icon-only buttons, no code-only plugin Windows, no raw resource string literals, 1:1 `UiTokens.cs` parity).
+All 21 checks must pass with **0 violations** (broken/unused tokens, unused CSS classes, no `<PathIcon>`, no hardcoded colors/fonts/radii/heights/spacing/padding/Codicon sizes in AXAML or C# UI, tooltips on icon-only buttons, no code-only plugin Windows, no raw resource string literals, 1:1 `UiTokens.cs` parity, no `Application.Current` in ViewModels, no `Assembly.GetEntryAssembly()` heuristics in UI projects, and no `Ioc.Default` in Shared/Manager Services or ViewModels).

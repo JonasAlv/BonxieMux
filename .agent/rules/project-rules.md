@@ -40,7 +40,8 @@ For any multi-project UI or architecture change, work **bottom-up by dependency 
 - **Flash bridge:** Pure `AF_UNIX` + Linux `SO_PEERCRED` verification (`Skua.Backend/Flash/FlashUtil.cs`) — do not reintroduce TCP/procfs fallbacks.
 - **Credentials & IPC:** Never pass plaintext passwords via CLI flags (`-p` / `--password` in `ArgumentList`, visible in `/proc/<pid>/cmdline`) — pass via `BONXIEMUX_USERNAME`/`BONXIEMUX_PASSWORD` environment variables (scrubbed on read) or secured `0600` pipes/files (`ClientFileSources.RestrictFilePermissions`), and never bind wildcard `0.0.0.0`/`IPAddress.Any` listeners or bypass TLS certificate validation.
 - **Hidden & Headless tabs:** Must never significantly slow down or stall scripts or game actions. Mugetsu suspends GPU rendering via `SkuaVisible(false)` (`self.occluded = true`), `Skua.WaylandHost` releases `wl_buffer`s immediately on hidden tabs, and `ScriptOption.cs` keeps native 24 FPS AVM2 ticks (`Math.Min(normalFps, 24)`).
-- **`skua-mugetsu` patches:** Permanent changes belong in `skua-mugetsu/source/patches/skua.patch`, never only in temporary `source/build/` folders.
+- **Multi-tab startup concurrency:** Multiple child tabs launch concurrently, so startup file/plugin sync (e.g., `Skua.Core/Plugins/PluginManager.cs` syncing built-in plugins by SHA-256 + `.builtin-plugins` manifest under a lock) must remain cross-process safe.
+- **`skua-mugetsu` patches:** Permanent changes belong in `skua-mugetsu/source/patches/skua.patch` (or `ruffle.patch` in `mugetsu` / `skua-mugetsu` for upstream Ruffle-layer fixes), never only in temporary `source/build/` folders. Verify patch changes with `./build-linux.sh --prepare-only` and `cargo check`.
 
 ## 4. Required Verification Before Finishing Changes
 
@@ -54,6 +55,8 @@ dotnet test Skua.Tests/Skua.Tests.csproj -c Release --no-build
 ```
 
 All checks must pass with **0 violations, 0 warnings, and 0 errors** (`TreatWarningsAsErrors` and Roslyn analyzers in `.editorconfig` / `Directory.Build.props`, plus strict Clippy lints in `Skua.WaylandHost/Cargo.toml`, are enforced on every build).
+
+> **AS3 / `skua.swf`:** `dotnet build Skua.sln` does **not** recompile `.as` files into `Skua.AS3/skua/bin/skua.swf`. When modifying `Skua.AS3/skua/src/**`, also run `FLEX_HOME=/opt/apache-flex-sdk bash Skua.AS3/compile-as3.sh` (or `Skua.AS3/compile-as3.sh`) so `skua.swf` is rebuilt.
 
 ## 5. Linter Authority & Severity Floor
 
