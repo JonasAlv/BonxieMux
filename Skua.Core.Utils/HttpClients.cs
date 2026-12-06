@@ -240,7 +240,7 @@ public static class ValidatedHttpExtensions
                 await Task.Delay(delayMs, cancellationToken);
                 delayMs *= 2;
             }
-            catch (TaskCanceledException ex) when (attempt < MaxRetries - 1 && !cancellationToken.IsCancellationRequested && !ex.CancellationToken.IsCancellationRequested)
+            catch (TaskCanceledException ex) when (attempt < MaxRetries - 1 && !cancellationToken.IsCancellationRequested && ex.InnerException is TimeoutException)
             {
                 response?.Dispose();
                 lastException = ex;

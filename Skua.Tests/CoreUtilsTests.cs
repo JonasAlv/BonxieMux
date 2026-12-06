@@ -131,6 +131,36 @@ public sealed class CoreUtilsTests
         Assert.True("12345".IsNumber());
     }
 
+    [Fact]
+    public async Task GetAsyncWithRetryRetriesOnHttpClientTimeout()
+    {
+        int attempts = 0;
+        using var handler = new TimeoutOnceHandler(() => attempts++);
+        using var client = new HttpClient(handler);
+
+        using HttpResponseMessage response = await ValidatedHttpExtensions.GetAsync(client, "https://raw.githubusercontent.com/auqw/Scripts/main/test.json");
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal(2, attempts);
+    }
+
+    private sealed class TimeoutOnceHandler(Action onAttempt) : HttpMessageHandler
+    {
+        private int _count;
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            onAttempt();
+            if (Interlocked.Increment(ref _count) == 1)
+            {
+                using var internalTimeoutCts = new CancellationTokenSource();
+                internalTimeoutCts.Cancel();
+                throw new TaskCanceledException("The request was canceled due to the configured HttpClient.Timeout.", new TimeoutException(), internalTimeoutCts.Token);
+            }
+
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK));
+        }
+    }
+
     private sealed class StubHandler(Func<HttpRequestMessage, HttpResponseMessage> responder) : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
