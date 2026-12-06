@@ -405,7 +405,7 @@ public partial class CosmeticsWindow : Window
     {
         if (e.Key == Key.Enter)
         {
-            _searchDebounceCts?.Cancel();
+            try { _searchDebounceCts?.Cancel(); } catch (ObjectDisposedException) { }
             FilterCatalog();
         }
     }
@@ -661,15 +661,28 @@ public partial class CosmeticsWindow : Window
     }
 
     private CancellationTokenSource? _equipSetCts;
+    private Task _equipSetTask = Task.CompletedTask;
 
     private async Task EquipSetWithGuardAsync(CosmeticSet set)
     {
         CancellationTokenSource nextCts = new();
         CancellationTokenSource? prev = Interlocked.Exchange(ref _equipSetCts, nextCts);
-        try { prev?.Cancel(); } catch { }
+        try { prev?.Cancel(); } catch (ObjectDisposedException) { }
 
+        Task priorTask = _equipSetTask;
+        Task runTask = RunEquipAfterPriorAsync(priorTask, set, nextCts);
+        _equipSetTask = runTask;
+        await runTask;
+    }
+
+    private async Task RunEquipAfterPriorAsync(Task priorTask, CosmeticSet set, CancellationTokenSource nextCts)
+    {
         try
         {
+            try { await priorTask.ConfigureAwait(false); } catch { }
+            if (nextCts.IsCancellationRequested)
+                return;
+
             await Task.Run(() => _service.EquipSetAsync(set, nextCts.Token), nextCts.Token);
         }
         catch (OperationCanceledException) { }
