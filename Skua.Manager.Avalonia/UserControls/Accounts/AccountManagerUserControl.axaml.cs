@@ -19,16 +19,21 @@ public partial class AccountManagerUserControl : UserControl
         _viewModel = Ioc.Default.GetRequiredService<AccountManagerViewModel>();
         DataContext = _viewModel;
 
-        StrongReferenceMessenger.Default.Register<AccountManagerUserControl, ClearPasswordBoxMessage>(this, ClearPasswordBox);
+        Loaded += OnLoaded;
         Unloaded += OnUnloaded;
     }
 
     private void ServerList_DropDownOpened(object? sender, EventArgs e) => _ = _viewModel.RefreshServerPingsAsync();
 
+    private void OnLoaded(object? sender, RoutedEventArgs e)
+    {
+        if (!StrongReferenceMessenger.Default.IsRegistered<ClearPasswordBoxMessage>(this))
+            StrongReferenceMessenger.Default.Register<AccountManagerUserControl, ClearPasswordBoxMessage>(this, ClearPasswordBox);
+    }
+
     private void OnUnloaded(object? sender, RoutedEventArgs e)
     {
         StrongReferenceMessenger.Default.UnregisterAll(this);
-        Unloaded -= OnUnloaded;
     }
 
     private void ClearPasswordBox(AccountManagerUserControl recipient, ClearPasswordBoxMessage message)

@@ -18,35 +18,42 @@ public partial class ArmyQueueUserControl : UserControl
     {
         InitializeComponent();
         DataContextChanged += OnDataContextChanged;
-        Loaded += (_, _) => (DataContext as ArmyQueueViewModel)?.EnsureSelection();
+        Loaded += OnLoaded;
         Unloaded += OnUnloaded;
+    }
+
+    private void OnLoaded(object? sender, EventArgs e)
+    {
+        if (DataContext is ArmyQueueViewModel vm)
+        {
+            if (!ReferenceEquals(_currentVm, vm))
+                AttachViewModel(vm);
+            vm.EnsureSelection();
+        }
     }
 
     private void OnUnloaded(object? sender, EventArgs e)
     {
-        if (_currentVm != null)
-        {
-            _currentVm.PropertyChanged -= OnViewModelPropertyChanged;
-            _currentVm = null;
-        }
+        AttachViewModel(null);
         _draggedStep = null;
         _dragPressedArgs = null;
     }
 
     private void OnDataContextChanged(object? sender, EventArgs e)
     {
+        AttachViewModel(DataContext as ArmyQueueViewModel);
+        _currentVm?.EnsureSelection();
+    }
+
+    private void AttachViewModel(ArmyQueueViewModel? vm)
+    {
         if (_currentVm != null)
-        {
             _currentVm.PropertyChanged -= OnViewModelPropertyChanged;
-        }
 
-        _currentVm = DataContext as ArmyQueueViewModel;
+        _currentVm = vm;
 
         if (_currentVm != null)
-        {
             _currentVm.PropertyChanged += OnViewModelPropertyChanged;
-            _currentVm.EnsureSelection();
-        }
     }
 
     private void OnSquadTabPointerPressed(object? sender, PointerPressedEventArgs e)

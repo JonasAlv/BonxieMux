@@ -166,7 +166,7 @@
                                   VerticalAlignment="Center"
                                   IsVisible="{Binding ShowGridView}"
                                   ItemsSource="{Binding ColumnOptions}"
-                                  SelectedValueBinding="{Binding .}"
+                                  SelectedValueBinding="{Binding}"
                                   SelectedValue="{Binding Columns}"
                                   ToolTip.Tip="Grid Columns">
                             <ComboBox.ItemTemplate>
@@ -323,7 +323,7 @@
                           ToolTip.Tip="Which server to login when launching accounts">
                     <ComboBox.ItemTemplate>
                         <DataTemplate>
-                            <sharedSettings:ServerStatusInline Server="{Binding .}" />
+                            <sharedSettings:ServerStatusInline Server="{Binding}" />
                         </DataTemplate>
                     </ComboBox.ItemTemplate>
                 </ComboBox>
