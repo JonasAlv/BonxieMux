@@ -9,6 +9,8 @@ using Skua.Shared.Avalonia.ViewModels.ScriptRepo;
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Reflection;
+using System.Threading;
 using System.Threading.Tasks;
 using Xunit;
 
@@ -110,6 +112,64 @@ public sealed class SharedAvaloniaTests
         finally
         {
             try { Directory.Delete(root, recursive: true); } catch { }
+        }
+    }
+
+    [Fact]
+    public async Task ScriptQueueRunner_RunAsync_DoesNotHangWhenScriptStopsBeforeWaitPublish()
+    {
+        string tempScript = Path.Combine(Path.GetTempPath(), $"skua-queue-test-{Guid.NewGuid():N}.cs");
+        File.WriteAllText(tempScript, "// test");
+        try
+        {
+            ScriptManagerStubProxy proxy = (ScriptManagerStubProxy)(object)DispatchProxy.Create<IScriptManager, ScriptManagerStubProxy>();
+            proxy.LoadedScriptPath = tempScript;
+            // First ScriptRunning check returns true (RunAsync enters WaitForScriptStopAsync), second returns false (stopped before TCS publish).
+            proxy.RunningChecksBeforeStop = 1;
+
+            ScriptQueueRunner runner = new((IScriptManager)proxy, player: null);
+            NoOpQueueObserver observer = new();
+
+            using CancellationTokenSource cts = new(TimeSpan.FromSeconds(2));
+            await runner.RunAsync([(tempScript, "Test", "default")], observer, cts.Token);
+
+            Assert.Equal("Completed", observer.LastStatus);
+        }
+        finally
+        {
+            if (File.Exists(tempScript))
+                File.Delete(tempScript);
+        }
+    }
+
+    private sealed class NoOpQueueObserver : IScriptQueueObserver
+    {
+        public string? LastStatus { get; private set; }
+        public void OnIndexChanged(int index) { }
+        public void OnItemStatus(int index, string status, string? duration = null) => LastStatus = status;
+    }
+
+    public class ScriptManagerStubProxy : DispatchProxy
+    {
+        public string LoadedScriptPath { get; set; } = string.Empty;
+        public int RunningChecksBeforeStop { get; set; }
+
+        protected override object? Invoke(MethodInfo? targetMethod, object?[]? args)
+        {
+            if (targetMethod?.Name == $"get_{nameof(IScriptManager.ScriptRunning)}")
+            {
+                if (RunningChecksBeforeStop > 0)
+                {
+                    RunningChecksBeforeStop--;
+                    return true;
+                }
+                return false;
+            }
+            if (targetMethod?.Name == $"get_{nameof(IScriptManager.LoadedScript)}")
+                return LoadedScriptPath;
+
+            Type? ret = targetMethod?.ReturnType;
+            return ret != null && ret.IsValueType && ret != typeof(void) ? Activator.CreateInstance(ret) : null;
         }
     }
 

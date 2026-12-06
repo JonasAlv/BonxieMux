@@ -169,6 +169,10 @@ public sealed class ScriptQueueRunner
         Volatile.Write(ref _scriptStoppedTcs, tcs);
         try
         {
+            // Re-check after publishing _scriptStoppedTcs in case NotifyScriptStopped ran before Volatile.Write.
+            if (!_manager.ScriptRunning)
+                return true;
+
             using CancellationTokenRegistration reg = ct.Register(() => tcs.TrySetCanceled(ct));
             await tcs.Task;
             return true;
