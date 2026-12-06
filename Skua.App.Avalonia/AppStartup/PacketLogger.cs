@@ -9,8 +9,10 @@ namespace Skua.App.Avalonia.AppStartup;
 internal static class PacketLogger
 {
     internal static PacketLoggerViewModel CreateViewModel(IServiceProvider s)
-    {
-        List<PacketLogFilterViewModel> filters = new()
+        => new(CreateFilters(), s.GetService<IFlashUtil>()!, s.GetService<IFileDialogService>()!);
+
+    internal static List<PacketLogFilterViewModel> CreateFilters() =>
+        new()
         {
             new("Combat", p =>
             {
@@ -24,7 +26,7 @@ internal static class PacketLogger
             new("Jump", p =>
                 p.Length >= 3 && p[2] == "moveToCell"),
             new("Movement", p =>
-                (p.Length >= 3 && p[2] == "mv") || p[2] == "mtcid"),
+                p.Length >= 3 && (p[2] == "mv" || p[2] == "mtcid")),
             new("Get Map", p =>
                 p.Length >= 3 && p[2] == "getMapItem"),
             new("Quest", p =>
@@ -40,7 +42,4 @@ internal static class PacketLogger
             new("Misc", p =>
                 p.Length >= 3 && (p[2] == "crafting" || p[2] == "setHomeTown" || p[2] == "afk" || p[2] == "summonPet"))
         };
-
-        return new PacketLoggerViewModel(filters, s.GetService<IFlashUtil>()!, s.GetService<IFileDialogService>()!);
-    }
 }

@@ -1,11 +1,13 @@
 using Skua.App.Avalonia.AppStartup;
 using Skua.App.Avalonia.ViewModels.CoreBotsOptions;
+using Skua.App.Avalonia.ViewModels.Packets;
 using Skua.Backend.Ipc;
 using Skua.Core.Interfaces;
 using Skua.Core.Models.Skills;
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Reflection;
 using System.Text;
 using System.Threading.Tasks;
@@ -93,6 +95,29 @@ public sealed class AppAvaloniaTests
             hostGate.Release();
             try { if (Directory.Exists(tabsDir)) Directory.Delete(tabsDir, recursive: true); } catch { }
         }
+    }
+
+    [Fact]
+    public void PacketLogger_CreateFilters_HandlesShortPacketsAndMatchesMovement()
+    {
+        List<PacketLogFilterViewModel> filters = PacketLogger.CreateFilters();
+        string[][] shortPackets =
+        [
+            [],
+            ["xt"],
+            ["xt", "zm"],
+        ];
+
+        foreach (PacketLogFilterViewModel filter in filters)
+        {
+            foreach (string[] packet in shortPackets)
+                Assert.False(filter.Filter(packet));
+        }
+
+        PacketLogFilterViewModel movement = filters.Single(f => f.Content == "Movement");
+        Assert.True(movement.Filter(["xt", "zm", "mv", "1", "100", "200", "8"]));
+        Assert.True(movement.Filter(["xt", "zm", "mtcid", "1"]));
+        Assert.False(movement.Filter(["xt", "zm", "gar", "1"]));
     }
 
     private static IAdvancedSkillContainer CreateStubAdvancedSkills()
