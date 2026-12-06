@@ -132,14 +132,17 @@ public class OptionContainer : ObservableObject, IOptionContainer
     {
         foreach (IOptionContainerItemViewModel optionViewModel in vm.Options)
         {
+            if (optionViewModel.Option is null)
+                continue;
+
             if (optionViewModel.Type.IsEnum)
             {
                 string enumStr = ToEnumText(optionViewModel.SelectedValue ?? string.Empty);
-                Set(optionViewModel.Option, enumStr);
+                OptionValues[optionViewModel.Option] = enumStr;
             }
             else
             {
-                Set(optionViewModel.Option, optionViewModel.Value);
+                OptionValues[optionViewModel.Option] = optionViewModel.Value?.ToString() ?? string.Empty;
             }
         }
         Save();
@@ -231,7 +234,17 @@ public class OptionContainer : ObservableObject, IOptionContainer
             linesToSave.AddRange(Options.Where(o => !o.Transient).Select(o => $"Options:{o.Name}={EscapeValue(OptionValues.GetValueOrDefault(o, string.Empty))}"));
             foreach (KeyValuePair<string, List<IOption>> item in MultipleOptions)
                 linesToSave.AddRange(item.Value.Where(o => !o.Transient).Select(o => $"{item.Key}:{o.Name}={EscapeValue(OptionValues.GetValueOrDefault(o, string.Empty))}"));
-            File.WriteAllLines(OptionsFile, linesToSave);
+            string tempPath = $"{OptionsFile}.{Environment.ProcessId}.{Guid.NewGuid():N}.tmp";
+            try
+            {
+                File.WriteAllLines(tempPath, linesToSave);
+                File.Move(tempPath, OptionsFile, overwrite: true);
+            }
+            catch
+            {
+                try { if (File.Exists(tempPath)) File.Delete(tempPath); } catch { }
+                throw;
+            }
         }
         catch (Exception ex)
         {

@@ -35,19 +35,19 @@ public class Compiler : CSharpScriptExecution
         : CSharpSyntaxTree.ParseText("""
             namespace System.Windows.Forms
             {
-                public enum FormStartPosition { Manual, CenterScreen, WindowsDefaultLocation, WindowsDefaultBounds, CenterParent }
-                public enum FormBorderStyle { None, FixedSingle, Fixed3D, FixedDialog, Sizable, FixedToolWindow, SizableToolWindow }
-                public enum DockStyle { None, Top, Bottom, Left, Right, Fill }
-                public enum ProgressBarStyle { Blocks, Continuous, Marquee }
-                public enum DialogResult { None, OK, Cancel, Abort, Retry, Ignore, Yes, No }
-                public enum MessageBoxButtons { OK, OKCancel, AbortRetryIgnore, YesNoCancel, YesNo, RetryCancel }
-                public enum MessageBoxIcon { None, Hand, Question, Exclamation, Asterisk, Stop, Error, Warning, Information }
+                internal enum FormStartPosition { Manual, CenterScreen, WindowsDefaultLocation, WindowsDefaultBounds, CenterParent }
+                internal enum FormBorderStyle { None, FixedSingle, Fixed3D, FixedDialog, Sizable, FixedToolWindow, SizableToolWindow }
+                internal enum DockStyle { None, Top, Bottom, Left, Right, Fill }
+                internal enum ProgressBarStyle { Blocks, Continuous, Marquee }
+                internal enum DialogResult { None, OK, Cancel, Abort, Retry, Ignore, Yes, No }
+                internal enum MessageBoxButtons { OK, OKCancel, AbortRetryIgnore, YesNoCancel, YesNo, RetryCancel }
+                internal enum MessageBoxIcon { None, Hand, Question, Exclamation, Asterisk, Stop, Error, Warning, Information }
 
-                public delegate void MethodInvoker();
-                public class PaintEventArgs : EventArgs { public object? Graphics { get; } }
-                public delegate void PaintEventHandler(object? sender, PaintEventArgs e);
+                internal delegate void MethodInvoker();
+                internal class PaintEventArgs : EventArgs { public object? Graphics { get; } }
+                internal delegate void PaintEventHandler(object? sender, PaintEventArgs e);
 
-                public class Control : IDisposable
+                internal class Control : IDisposable
                 {
                     public string Text { get; set; } = string.Empty;
                     public System.Drawing.Size Size { get; set; }
@@ -66,7 +66,7 @@ public class Compiler : CSharpScriptExecution
                     }
                 }
 
-                public class Form : Control
+                internal class Form : Control
                 {
                     public FormStartPosition StartPosition { get; set; }
                     public FormBorderStyle FormBorderStyle { get; set; }
@@ -78,7 +78,7 @@ public class Compiler : CSharpScriptExecution
                     public void Close() { }
                 }
 
-                public class ProgressBar : Control
+                internal class ProgressBar : Control
                 {
                     public int Minimum { get; set; }
                     public int Maximum { get; set; }
@@ -86,14 +86,14 @@ public class Compiler : CSharpScriptExecution
                     public ProgressBarStyle Style { get; set; }
                 }
 
-                public static class Application
+                internal static class Application
                 {
                     public static void Run(Form mainForm) { }
                     public static void DoEvents() { }
                     public static void Exit() { }
                 }
 
-                public static class MessageBox
+                internal static class MessageBox
                 {
                     public static DialogResult Show(string text, string caption = "", MessageBoxButtons buttons = MessageBoxButtons.OK, MessageBoxIcon icon = MessageBoxIcon.None) => DialogResult.OK;
                 }
@@ -107,7 +107,7 @@ public class Compiler : CSharpScriptExecution
     private int _lastNamespaceHash = 0;
 
     private static readonly ConcurrentDictionary<int, string> _compiledRegistry = new();
-    private static readonly ConcurrentDictionary<string, Assembly> _loadedAssemblies = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly ConcurrentDictionary<string, WeakReference<Assembly>> _loadedAssemblies = new(StringComparer.OrdinalIgnoreCase);
 
     public static bool FastVerifyAssembly(string path)
     {
@@ -127,7 +127,7 @@ public class Compiler : CSharpScriptExecution
 
     public static bool IsCompiled(int hash) => _compiledRegistry.ContainsKey(hash) || TryLoadFromDiskCache(hash, null) != null;
 
-    public static bool IsLoaded(string assemblyPath) => _loadedAssemblies.ContainsKey(assemblyPath);
+    public static bool IsLoaded(string assemblyPath) => _loadedAssemblies.TryGetValue(assemblyPath, out WeakReference<Assembly>? weakRef) && weakRef.TryGetTarget(out _);
 
     public static void RegisterCompiled(int hash, string cachePath)
     {
@@ -136,7 +136,7 @@ public class Compiler : CSharpScriptExecution
 
     public static void RegisterLoaded(string assemblyPath, Assembly assembly)
     {
-        _loadedAssemblies[assemblyPath] = assembly;
+        _loadedAssemblies[assemblyPath] = new WeakReference<Assembly>(assembly);
     }
 
     public static void ClearSessionRegistries()
@@ -223,7 +223,7 @@ public class Compiler : CSharpScriptExecution
                 GeneratedClassCode = code;
                 string diskCachePath = GetDiskCachePath(hash, scriptName);
 
-                if (!CompileOrWaitForAssembly(code, diskCachePath, loadContext))
+                if (!CompileOrWaitForAssembly(code, diskCachePath, loadContext, hash, scriptName))
                     return null;
 
                 RegisterCompiled(hash, diskCachePath);
@@ -433,16 +433,11 @@ public class Compiler : CSharpScriptExecution
         if (!Directory.Exists(_cacheDirectory))
             Directory.CreateDirectory(_cacheDirectory);
 
-        if (!string.IsNullOrEmpty(scriptName))
-        {
-            DeleteOldVersions(scriptName, hash);
-        }
-
         string fileName = string.IsNullOrEmpty(scriptName) ? $"{hash}.dll" : $"{hash}-{scriptName}.dll";
         return Path.Combine(_cacheDirectory, fileName);
     }
 
-    private bool CompileOrWaitForAssembly(string source, string outputPath, ScriptLoadContext? loadContext)
+    private bool CompileOrWaitForAssembly(string source, string outputPath, ScriptLoadContext? loadContext, int hash, string? scriptName)
     {
         string lockPath = outputPath + ".lock";
         FileStream? lockStream = null;
@@ -477,6 +472,9 @@ public class Compiler : CSharpScriptExecution
                     return false;
                 }
             }
+
+            if (!string.IsNullOrEmpty(scriptName))
+                DeleteOldVersions(scriptName, hash);
 
             if (File.Exists(outputPath))
             {
@@ -541,8 +539,8 @@ public class Compiler : CSharpScriptExecution
         }
         finally
         {
+            // Keep the .lock inode intact; unlinking while another tab waits breaks flock mutual exclusion.
             lockStream?.Dispose();
-            try { if (File.Exists(lockPath)) File.Delete(lockPath); } catch { }
         }
     }
 

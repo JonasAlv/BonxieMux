@@ -21,6 +21,8 @@ public class GameStateChannel : IDisposable
 {
     private readonly Channel<GameStateChange> _stateChannel;
     private readonly CancellationTokenSource _cts;
+    private readonly CancellationToken _ct;
+    private readonly object _lifecycleLock = new();
     private Task? _processingTask;
     private readonly Action<GameStateChange> _stateProcessor;
     private volatile bool _stopping;
@@ -30,6 +32,7 @@ public class GameStateChannel : IDisposable
     {
         _stateProcessor = stateProcessor;
         _cts = new();
+        _ct = _cts.Token;
         _stateChannel = Channel.CreateBounded<GameStateChange>(new BoundedChannelOptions(capacity > 0 ? capacity : 100)
         {
             SingleReader = true,
@@ -40,10 +43,13 @@ public class GameStateChannel : IDisposable
 
     public void Start()
     {
-        if (_disposed || _stopping || _processingTask != null)
-            return;
+        lock (_lifecycleLock)
+        {
+            if (_disposed || _stopping || _processingTask != null)
+                return;
 
-        _processingTask = ProcessStateChangesAsync(_cts.Token);
+            _processingTask = ProcessStateChangesAsync(_ct);
+        }
     }
 
     public async ValueTask PublishAsync(IGameStateChange change)
@@ -55,7 +61,7 @@ public class GameStateChannel : IDisposable
 
         try
         {
-            await _stateChannel.Writer.WriteAsync(gsc, _cts.Token).ConfigureAwait(false);
+            await _stateChannel.Writer.WriteAsync(gsc, _ct).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {
@@ -109,28 +115,37 @@ public class GameStateChannel : IDisposable
 
     public async Task StopAsync()
     {
-        if (_disposed)
-            return;
-
-        _stopping = true;
-        _stateChannel.Writer.TryComplete();
-        _cts.Cancel();
-        if (_processingTask != null)
+        Task? processingTask;
+        lock (_lifecycleLock)
         {
-            await _processingTask.ConfigureAwait(false);
+            if (_disposed)
+                return;
+
+            _stopping = true;
+            _stateChannel.Writer.TryComplete();
+            _cts.Cancel();
+            processingTask = _processingTask;
+        }
+
+        if (processingTask != null)
+        {
+            await processingTask.ConfigureAwait(false);
         }
     }
 
     public void Dispose()
     {
-        if (_disposed)
-            return;
+        lock (_lifecycleLock)
+        {
+            if (_disposed)
+                return;
 
-        _stopping = true;
-        _disposed = true;
-        _stateChannel.Writer.TryComplete();
-        _cts.Cancel();
-        _cts.Dispose();
+            _stopping = true;
+            _disposed = true;
+            _stateChannel.Writer.TryComplete();
+            _cts.Cancel();
+            _cts.Dispose();
+        }
     }
 }
 

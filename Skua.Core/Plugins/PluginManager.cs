@@ -56,7 +56,7 @@ public class PluginManager : IPluginManager
             return;
 
         Directory.CreateDirectory(userPluginsDir);
-        using FileStream? syncLock = AcquireSyncLock(Path.Combine(userPluginsDir, SyncLockFile));
+        using FileStream syncLock = AcquireSyncLock(Path.Combine(userPluginsDir, SyncLockFile), TimeSpan.FromSeconds(15));
 
         string manifestPath = Path.Combine(userPluginsDir, BuiltInManifestFile);
         HashSet<string> previousBuiltIns = ReadManifest(manifestPath);
@@ -106,21 +106,24 @@ public class PluginManager : IPluginManager
         }
     }
 
-    private static FileStream? AcquireSyncLock(string lockPath)
+    internal static FileStream AcquireSyncLock(string lockPath, TimeSpan timeout)
     {
-        for (int attempt = 0; attempt < 20; attempt++)
+        DateTime deadline = DateTime.UtcNow + timeout;
+        while (true)
         {
             try
             {
                 return new FileStream(lockPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
             }
-            catch (IOException)
+            catch (IOException) when (DateTime.UtcNow < deadline)
             {
                 Thread.Sleep(50);
             }
+            catch (IOException ex)
+            {
+                throw new TimeoutException($"Timed out after {timeout.TotalSeconds:0.#}s waiting for plugin sync lock '{lockPath}'.", ex);
+            }
         }
-
-        return null;
     }
 
     private static HashSet<string> ReadManifest(string manifestPath)

@@ -1,7 +1,16 @@
+using Skua.Core;
+using Skua.Core.GameProxy;
+using Skua.Core.Interfaces;
+using Skua.Core.Models.Diagnostics;
 using Skua.Core.Plugins;
 using Skua.Core.Threading;
 using System;
+using System.Collections.Generic;
 using System.IO;
+using System.Net;
+using System.Reflection;
+using System.Text;
+using System.Threading;
 using System.Threading.Tasks;
 using Xunit;
 
@@ -84,5 +93,117 @@ public sealed class CoreEngineTests
         {
             try { Directory.Delete(tempRoot, recursive: true); } catch { }
         }
+    }
+
+    [Fact]
+    public void CompilerRegisterLoadedUsesWeakReference()
+    {
+        string key = $"weak-test-{Guid.NewGuid():N}.dll";
+        static WeakReference LoadInCollectibleContext(string path)
+        {
+            var alc = new ScriptLoadContext();
+            Assembly asm = typeof(CoreEngineTests).Assembly;
+            // Use the test assembly's bytes to load a collectible copy in alc.
+            using FileStream fs = File.OpenRead(asm.Location);
+            Assembly loaded = alc.LoadFromStream(fs);
+            Compiler.RegisterLoaded(path, loaded);
+            Assert.True(Compiler.IsLoaded(path));
+            alc.Unload();
+            return new WeakReference(alc, trackResurrection: true);
+        }
+
+        WeakReference alcRef = LoadInCollectibleContext(key);
+        for (int i = 0; i < 10 && alcRef.IsAlive; i++)
+        {
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+        }
+
+        Compiler.ClearSessionRegistries();
+        Assert.False(alcRef.IsAlive);
+    }
+
+    [Fact]
+    public void PluginManagerAcquireSyncLockThrowsTimeoutExceptionWhenContested()
+    {
+        string tempRoot = Path.Combine(Path.GetTempPath(), $"skua-sync-lock-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempRoot);
+        string lockPath = Path.Combine(tempRoot, ".sync.lock");
+        try
+        {
+            using var held = new FileStream(lockPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+            Assert.Throws<TimeoutException>(() => PluginManager.AcquireSyncLock(lockPath, TimeSpan.FromMilliseconds(100)));
+        }
+        finally
+        {
+            try { Directory.Delete(tempRoot, recursive: true); } catch { }
+        }
+    }
+
+    [Fact]
+    public void CaptureProxyPackAndTryUnpackRoundTripsCompressedEnvelope()
+    {
+        const string payload = "%xt%zm%1%test%payload%";
+        string encoded = Encoding.ASCII.GetString(CaptureProxy.Pack(payload));
+        Assert.StartsWith("Z", encoded);
+        Assert.True(CaptureProxy.TryUnpack(encoded, out string decoded));
+        Assert.Equal(payload, decoded);
+
+        Assert.False(CaptureProxy.TryUnpack("Zshort", out string unchanged));
+        Assert.Equal("Zshort", unchanged);
+    }
+
+    [Fact]
+    public async Task GameStateChannelConcurrentStartAndDisposeDoesNotThrow()
+    {
+        for (int i = 0; i < 100; i++)
+        {
+            using var channel = new GameStateChannel(_ => { });
+            using var barrier = new ManualResetEventSlim(false);
+            Task t1 = Task.Run(() => { barrier.Wait(); channel.Start(); });
+            Task t2 = Task.Run(() => { barrier.Wait(); channel.Start(); });
+            Task t3 = Task.Run(async () => { barrier.Wait(); await channel.StopAsync(); channel.Dispose(); });
+            barrier.Set();
+            await Task.WhenAll(t1, t2, t3);
+        }
+    }
+
+    [Fact]
+    public void CaptureProxyStartAndStopRecordsNonNegativeActiveStreams()
+    {
+        var diagnostics = new RecordingDiagnosticsService();
+        var proxy = new CaptureProxy(diagnostics)
+        {
+            Destination = new IPEndPoint(IPAddress.Loopback, 0)
+        };
+        proxy.Start();
+        proxy.Stop();
+        Assert.True(diagnostics.Events.TryGetValue("ActiveStreams", out double activeStreams));
+        Assert.True(activeStreams >= 0);
+    }
+
+    private sealed class RecordingDiagnosticsService : IDiagnosticsService
+    {
+        public Dictionary<string, double> Events { get; } = new(StringComparer.Ordinal);
+        public bool Enabled => true;
+        public DiagnosticSnapshot? LatestSnapshot => null;
+        public void Start() { }
+        public void SetEnabled(bool enabled) { }
+        public void RecordEvent(string category, string name, double? value = null, string? unit = null, string? correlationId = null)
+        {
+            if (value.HasValue)
+                Events[name] = value.Value;
+        }
+        public IDiagnosticActivity BeginActivity(string category, string name, string? correlationId = null) => NullDiagnosticActivity.Instance;
+        public IReadOnlyList<DiagnosticSnapshot> GetRecentSnapshots() => Array.Empty<DiagnosticSnapshot>();
+        public IReadOnlyList<DiagnosticEvent> GetRecentEvents() => Array.Empty<DiagnosticEvent>();
+        public Task ExportAsync(string path, CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+    }
+
+    private sealed class NullDiagnosticActivity : IDiagnosticActivity
+    {
+        public static readonly NullDiagnosticActivity Instance = new();
+        public void Dispose() { }
     }
 }
