@@ -177,7 +177,7 @@ public class NativeFramesEnhancer extends Module {
 
     private static function ensureTargetDrag(targetMc:*):void {
         if (_targetDrag == null) {
-            _targetDrag = new NativeFrameDrag(targetMc, "posTargetFrame");
+            _targetDrag = new NativeFrameDrag(targetMc);
         } else if (_targetDrag.isStale(targetMc)) {
             _targetDrag.rebind(targetMc);
         } else {
@@ -450,7 +450,6 @@ class NativeFrameDrag {
     private static const SO_NAME:String = "SkuaNativeFrames";
 
     private var _target:* = null;
-    private var _litePrefKey:String;
     private var _defaultX:Number = DEFAULT_TARGET_X;
     private var _defaultY:Number = DEFAULT_TARGET_Y;
     private var _defaultRecorded:Boolean = false;
@@ -474,8 +473,7 @@ class NativeFrameDrag {
     private var _bgShape:Shape = null;
     private var _hitLayer:Sprite = null;
 
-    public function NativeFrameDrag(target:*, litePrefKey:String) {
-        _litePrefKey = litePrefKey;
+    public function NativeFrameDrag(target:*) {
         rebind(target);
     }
 
@@ -848,38 +846,18 @@ class NativeFrameDrag {
 
         try {
             var so:SharedObject = SharedObject.getLocal(SO_NAME);
+            _savedLookupDone = true;
             if (so != null && so.data != null && so.data.targetX != null && so.data.targetY != null) {
                 var sx:Number = Number(so.data.targetX);
                 var sy:Number = Number(so.data.targetY);
                 if (!isNaN(sx) && !isNaN(sy)) {
                     _hasSavedCache = true;
-                    _savedLookupDone = true;
                     _savedX = sx;
                     _savedY = sy;
                     return { x: sx, y: sy };
                 }
             }
         } catch (err:Error) {}
-
-        try {
-            var g:* = (Main.instance != null) ? Main.instance.getGame() : null;
-            if (g != null && g.litePreference != null && g.litePreference.data != null) {
-                _savedLookupDone = true;
-                if (g.litePreference.data[_litePrefKey] != null) {
-                    var lp:* = g.litePreference.data[_litePrefKey];
-                    if (lp.x != null && lp.y != null) {
-                        var lx:Number = Number(lp.x);
-                        var ly:Number = Number(lp.y);
-                        if (!isNaN(lx) && !isNaN(ly)) {
-                            _hasSavedCache = true;
-                            _savedX = lx;
-                            _savedY = ly;
-                            return { x: lx, y: ly };
-                        }
-                    }
-                }
-            }
-        } catch (err2:Error) {}
 
         return null;
     }
@@ -898,14 +876,6 @@ class NativeFrameDrag {
                 so.flush();
             }
         } catch (err:Error) {}
-
-        try {
-            var g:* = (Main.instance != null) ? Main.instance.getGame() : null;
-            if (g != null && g.litePreference != null && g.litePreference.data != null) {
-                g.litePreference.data[_litePrefKey] = { x: _target.x, y: _target.y };
-                g.litePreference.flush();
-            }
-        } catch (err2:Error) {}
     }
 
     public function restorePosition():void {

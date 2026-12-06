@@ -134,7 +134,7 @@ public class QtySelectorMC extends Sprite {
 
     public function killButtons():void {
         removeEventListener(Event.ENTER_FRAME, this.onEF);
-        this.handle.removeEventListener(MouseEvent.MOUSE_UP, this.onDn);
+        this.handle.removeEventListener(MouseEvent.MOUSE_DOWN, this.onDn);
         this.rootClass.stage.removeEventListener(MouseEvent.MOUSE_UP, this.onUp);
     }
 

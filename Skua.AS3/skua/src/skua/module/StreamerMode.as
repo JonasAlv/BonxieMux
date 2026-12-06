@@ -17,6 +17,7 @@ public class StreamerMode extends Module {
     private static var _hookedStage:Stage = null;
     private static var _enabledHidePlayersForStreamer:Boolean = false;
     private static var _modifiedTextFields:Array = [];
+    private static var _savedLitePrefs:Object = null;
 
     private static const OVERLAY_TI:String = "_skuaStreamerTi";
     private static const OVERLAY_TG:String = "_skuaStreamerTg";
@@ -156,6 +157,20 @@ public class StreamerMode extends Module {
             }
             var dOpts:* = data.dOptions;
 
+            if (_savedLitePrefs == null) {
+                _savedLitePrefs = {
+                    bHideNames: Boolean(data.bHideNames),
+                    bHidePlayers: Boolean(data.bHidePlayers),
+                    bDisGround: Boolean(data.bDisGround),
+                    bDisHealBubble: Boolean(data.bDisHealBubble),
+                    hideGuild: Boolean(dOpts["hideGuild"]),
+                    hideSelf: Boolean(dOpts["hideSelf"]),
+                    showNames: Boolean(dOpts["showNames"]),
+                    showShadows: Boolean(dOpts["showShadows"]),
+                    groundSelf: Boolean(dOpts["groundSelf"])
+                };
+            }
+
             data.bHideNames = true;
             dOpts["hideGuild"] = true;
             dOpts["hideSelf"] = true;
@@ -178,15 +193,18 @@ public class StreamerMode extends Module {
             if (data.dOptions == null) {
                 data.dOptions = {};
             }
-            data.bHideNames = false;
-            data.bHidePlayers = false;
-            data.bDisGround = false;
-            data.bDisHealBubble = false;
-            data.dOptions["hideGuild"] = false;
-            data.dOptions["hideSelf"] = false;
-            data.dOptions["showNames"] = false;
-            data.dOptions["showShadows"] = false;
-            data.dOptions["groundSelf"] = false;
+            if (_savedLitePrefs != null) {
+                data.bHideNames = _savedLitePrefs.bHideNames;
+                data.bHidePlayers = _savedLitePrefs.bHidePlayers;
+                data.bDisGround = _savedLitePrefs.bDisGround;
+                data.bDisHealBubble = _savedLitePrefs.bDisHealBubble;
+                data.dOptions["hideGuild"] = _savedLitePrefs.hideGuild;
+                data.dOptions["hideSelf"] = _savedLitePrefs.hideSelf;
+                data.dOptions["showNames"] = _savedLitePrefs.showNames;
+                data.dOptions["showShadows"] = _savedLitePrefs.showShadows;
+                data.dOptions["groundSelf"] = _savedLitePrefs.groundSelf;
+                _savedLitePrefs = null;
+            }
             // Immediately unhide players, nameplates, pets, and ground items in the current room.
             if (game.world != null && game.world.avatars != null) {
                 var myAvt:* = game.world.myAvatar;
@@ -363,14 +381,21 @@ public class StreamerMode extends Module {
 
     private function restoreVisuals(game:*):void {
         try {
+            var targetStrName:TextField = (game != null && game.ui != null && game.ui.mcPortraitTarget != null)
+                ? (game.ui.mcPortraitTarget.strName as TextField)
+                : null;
+            var avt:* = (game != null && game.world != null) ? game.world.myAvatar : null;
+            var targetingSelf:Boolean = (avt != null && avt.target == avt);
             for each (var entry:Object in _modifiedTextFields) {
                 if (entry.field != null) {
+                    if (entry.field == targetStrName && !targetingSelf) {
+                        continue;
+                    }
                     entry.field.text = entry.text;
                 }
             }
             _modifiedTextFields = [];
 
-            var avt:* = game.world.myAvatar;
             if (avt != null && avt.pMC != null && avt.pMC.pname != null) {
                 clearTextOverlay(avt.pMC.pname.ti as TextField, OVERLAY_TI);
                 clearTextOverlay(avt.pMC.pname.tg as TextField, OVERLAY_TG);

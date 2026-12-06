@@ -11,11 +11,17 @@ public class HidePlayers extends Module {
         var avatars:* = game.world.avatars;
         for (var id:* in avatars) {
             var avatar:* = avatars[id];
-            if (!avatar.isMyAvatar && avatar.pMC) {
-                avatar.pMC.mcChar.visible = !enabled;
-                avatar.pMC.pname.visible = !enabled;
-                avatar.pMC.shadow.visible = !enabled;
-                if (avatar.petMC) {
+            if (avatar != null && !avatar.isMyAvatar && avatar.pMC != null) {
+                if (avatar.pMC.mcChar != null) {
+                    avatar.pMC.mcChar.visible = !enabled;
+                }
+                if (avatar.pMC.pname != null) {
+                    avatar.pMC.pname.visible = !enabled;
+                }
+                if (avatar.pMC.shadow != null) {
+                    avatar.pMC.shadow.visible = !enabled;
+                }
+                if (avatar.petMC != null) {
                     avatar.petMC.visible = !enabled;
                 }
             }

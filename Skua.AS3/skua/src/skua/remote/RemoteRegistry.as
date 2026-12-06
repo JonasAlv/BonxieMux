@@ -60,7 +60,7 @@ public class RemoteRegistry {
     }
 
     public static function ext_call(id:int, func:String, ...args):String {
-        return JSON.stringify((getObject(id)["call"] as Function).apply(null, [func].concat(args)));
+        return ((getObject(id)["call"] as Function).apply(null, [func].concat(args)) as LinkedObject).getId().toString();
     }
 
     public static function getFunctionCaller(id:int):FunctionCaller {
