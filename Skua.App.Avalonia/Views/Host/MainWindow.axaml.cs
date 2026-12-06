@@ -218,7 +218,9 @@ public partial class MainWindow : Window
                         Dispatcher.UIThread.Post(UpdateHeadlessHostVisibility);
                 }
 
-                if (!string.IsNullOrEmpty(App.HostPipeName) && Skua.Core.Scripts.ScriptOption.IsGlobalSyncedOption(e.PropertyName))
+                if (!string.IsNullOrEmpty(App.HostPipeName)
+                    && !Skua.Core.Scripts.ScriptOption.IsApplyingSharedOption
+                    && Skua.Core.Scripts.ScriptOption.IsGlobalSyncedOption(e.PropertyName))
                 {
                     try
                     {

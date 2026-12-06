@@ -521,6 +521,16 @@ internal sealed class ChildSessionController
             case HostOptionKind.UseFunctionBasedSkills: _options.UseFunctionBasedSkills = value; break;
             case HostOptionKind.StreamerMode: _options.StreamerMode = value; break;
             case HostOptionKind.AggroMonsters: _options.AggroMonsters = value; break;
+            case HostOptionKind.AutoAntiLag:
+                Skua.Core.Services.OptionSharing.Apply(
+                    _options,
+                    new Skua.Core.Services.SharedOptionCommand("set", nameof(IScriptOption.AutoAntiLag), value ? "True" : "False"));
+                break;
+            case HostOptionKind.AutoHeadless:
+                Skua.Core.Services.OptionSharing.Apply(
+                    _options,
+                    new Skua.Core.Services.SharedOptionCommand("set", nameof(IScriptOption.AutoHeadless), value ? "True" : "False"));
+                break;
             case HostOptionKind.ShowCharNameInDetachedTitle:
                 _settings.Set("ShowCharNameInDetachedTitle", value);
                 StrongReferenceMessenger.Default.Send(new AppSettingChangedMessage("ShowCharNameInDetachedTitle", value));

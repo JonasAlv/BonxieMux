@@ -239,16 +239,7 @@ public partial class TabbedHostWindow : Window
         try
         {
             IScriptOption hostOpts = Ioc.Default.GetRequiredService<IScriptOption>();
-            bool next = !hostOpts.AutoHeadless;
-            hostOpts.AutoHeadless = next;
-            hostOpts.Save();
-            string val = next ? "True" : "False";
-            foreach (TabInfo tab in _tabs.Values)
-            {
-                if (tab.Process is { HasExited: false } proc)
-                    Skua.Core.Services.OptionSharing.Send(proc.Id, new Skua.Core.Services.SharedOptionCommand("set", nameof(IScriptOption.AutoHeadless), val));
-            }
-            RefreshHeadlessOverlays();
+            hostOpts.AutoHeadless = !hostOpts.AutoHeadless;
         }
         catch { }
     }

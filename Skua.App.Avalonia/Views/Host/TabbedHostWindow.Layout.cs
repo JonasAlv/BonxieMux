@@ -375,6 +375,17 @@ public partial class TabbedHostWindow
                 Dispatcher.UIThread.Post(RefreshAllTabTitles);
                 break;
             case "AggroMonsters": optionKind = HostOptionKind.AggroMonsters; val = options.AggroMonsters; break;
+            case nameof(IScriptOption.AutoAntiLag):
+                optionKind = HostOptionKind.AutoAntiLag;
+                val = options.AutoAntiLag;
+                options.Save();
+                break;
+            case nameof(IScriptOption.AutoHeadless):
+                optionKind = HostOptionKind.AutoHeadless;
+                val = options.AutoHeadless;
+                options.Save();
+                Dispatcher.UIThread.Post(RefreshHeadlessOverlays);
+                break;
         }
         
         if (optionKind.HasValue)

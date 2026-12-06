@@ -21,7 +21,9 @@ public enum HostOptionKind
     StreamerMode = 8,
     AggroMonsters = 9,
     ShowCharNameInDetachedTitle = 10,
-    ToggleScriptRun = 11
+    ToggleScriptRun = 11,
+    AutoAntiLag = 12,
+    AutoHeadless = 13
 }
 
 [JsonPolymorphic(TypeDiscriminatorPropertyName = "$type")]

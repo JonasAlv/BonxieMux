@@ -953,6 +953,8 @@ public partial class ScriptOption : ObservableRecipient, IScriptOption, IOptionD
         nameof(ReloginServer)
     };
 
+    public static bool IsApplyingSharedOption => _isApplyingSharedOption;
+
     public static bool IsGlobalSyncedOption(string? propertyName) =>
         propertyName is not null && GlobalSyncedOptions.Contains(propertyName);
 
@@ -1697,7 +1699,7 @@ public partial class ScriptOption : ObservableRecipient, IScriptOption, IOptionD
     public void Save()
     {
         StringCollection saveOptions = new();
-        foreach (PropertyInfo pi in GetType().GetProperties())
+        foreach (PropertyInfo pi in GetType().GetProperties(BindingFlags.Public | BindingFlags.Instance))
         {
             if (pi.Name is nameof(IsActive) or nameof(CanRenderFullQuality) or nameof(OptionDictionary) or nameof(StageQuality) or nameof(AcceptACDrops) or nameof(HeadlessMode) or nameof(CustomName) or nameof(CustomGuild) or nameof(NameColor) or nameof(GuildColor) or nameof(RescueAllies) or nameof(AllowThisAccountToRescue) or nameof(RescueDelayMinutes) or nameof(RescueDeathsBeforeCalling) or nameof(RescueCooldownEnabled) or nameof(RescueCooldownMinutes) or nameof(RescueHelperDeathLimit) or nameof(RescueHoldLimitMinutes) or nameof(RescueUseBossLoadout))
                 continue;
@@ -1726,7 +1728,7 @@ public partial class ScriptOption : ObservableRecipient, IScriptOption, IOptionD
             return;
         }
 
-        foreach (PropertyInfo pi in GetType().GetProperties())
+        foreach (PropertyInfo pi in GetType().GetProperties(BindingFlags.Public | BindingFlags.Instance))
         {
             if (!pi.CanWrite || (_scriptRunning && pi.Name == nameof(LagKiller)) || pi.Name is nameof(CanRenderFullQuality) or nameof(StageQuality) or nameof(AcceptACDrops) or nameof(HeadlessMode) or nameof(OptionDictionary) or nameof(CustomName) or nameof(CustomGuild) or nameof(NameColor) or nameof(GuildColor) or nameof(RescueAllies) or nameof(AllowThisAccountToRescue) or nameof(RescueDelayMinutes) or nameof(RescueDeathsBeforeCalling) or nameof(RescueCooldownEnabled) or nameof(RescueCooldownMinutes) or nameof(RescueHelperDeathLimit) or nameof(RescueHoldLimitMinutes) or nameof(RescueUseBossLoadout))
                 continue;
@@ -1751,7 +1753,7 @@ public partial class ScriptOption : ObservableRecipient, IScriptOption, IOptionD
         ScriptOption defaults = new(_lazyFlash);
         using (BeginSharedOptionApply())
         {
-            foreach (PropertyInfo pi in GetType().GetProperties())
+            foreach (PropertyInfo pi in GetType().GetProperties(BindingFlags.Public | BindingFlags.Instance))
             {
                 if (!pi.CanWrite || (_scriptRunning && pi.Name == nameof(LagKiller)) || pi.Name is nameof(CanRenderFullQuality) or nameof(StageQuality) or nameof(AcceptACDrops) or nameof(HeadlessMode) or nameof(OptionDictionary) or nameof(CustomName) or nameof(CustomGuild) or nameof(NameColor) or nameof(GuildColor) or nameof(RescueAllies) or nameof(AllowThisAccountToRescue) or nameof(RescueDelayMinutes) or nameof(RescueDeathsBeforeCalling) or nameof(RescueCooldownEnabled) or nameof(RescueCooldownMinutes) or nameof(RescueHelperDeathLimit) or nameof(RescueHoldLimitMinutes) or nameof(RescueUseBossLoadout))
                     continue;
@@ -1819,7 +1821,7 @@ public partial class ScriptOption : ObservableRecipient, IScriptOption, IOptionD
     private Dictionary<string, Func<object>> GenerateDictionary()
     {
         Dictionary<string, Func<object>> dict = new();
-        foreach (PropertyInfo pi in GetType().GetProperties())
+        foreach (PropertyInfo pi in GetType().GetProperties(BindingFlags.Public | BindingFlags.Instance))
         {
             if (pi.Name == nameof(OptionDictionary) || pi.GetGetMethod() == null)
                 continue;
