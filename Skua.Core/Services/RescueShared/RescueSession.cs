@@ -114,7 +114,10 @@ internal sealed class RescueSession : IDisposable
         _options.InfiniteRange = true;
         _combat.StopAttacking = false;
         if (combatClearedForEquipment)
+        {
             await ApplyBossSetupAsync();
+            if (!CanContinue) return false;
+        }
         else
             Log.Write(_account, " continuing rescue with the current class and gear because combat could not be cleared safely.");
         _ownsCombat = true;
@@ -236,7 +239,7 @@ internal sealed class RescueSession : IDisposable
                 {
                     InventoryItem? classItem = _inventory.Items.FirstOrDefault(i => i.Category == ItemCategory.Class &&
                         i.Name.Equals(className, StringComparison.OrdinalIgnoreCase));
-                    if (classItem is not null && !await EquipItemSlowlyAsync(classItem, "Boss class"))
+                    if (classItem is not null && !await EquipItemSlowlyAsync(classItem, "Boss class", () => Interrupted || !_enabled()))
                         Log.Write(_account, $" couldn't confirm equipping Boss class '{className}'.");
                 }
             }
@@ -245,17 +248,21 @@ internal sealed class RescueSession : IDisposable
 
         if (setup.UseEquipment)
         {
+            Func<bool> shouldAbort = () => Interrupted || !_enabled();
             foreach ((string slot, string itemName) in configuredSlots)
-                await EquipConfiguredAsync(slot, itemName);
+            {
+                if (shouldAbort()) break;
+                await EquipConfiguredAsync(slot, itemName, shouldAbort);
+            }
         }
         _bossSetupApplied = true;
     }
 
     private static string DisplaySelection(string? value) => string.IsNullOrWhiteSpace(value) ? "none" : value;
 
-    private async Task EquipConfiguredAsync(string slot, string itemName)
+    private async Task EquipConfiguredAsync(string slot, string itemName, Func<bool> shouldAbort)
     {
-        if (string.IsNullOrWhiteSpace(itemName)) return;
+        if (shouldAbort() || string.IsNullOrWhiteSpace(itemName)) return;
         InventoryItem? item = _inventory.Items.FirstOrDefault(i => i.Name.Equals(itemName, StringComparison.OrdinalIgnoreCase));
         if (item is null)
         {
@@ -263,13 +270,13 @@ internal sealed class RescueSession : IDisposable
             return;
         }
         if (item.Equipped || item.Wearing) return;
-        if (!await EquipItemSlowlyAsync(item, $"Boss {slot}"))
+        if (!await EquipItemSlowlyAsync(item, $"Boss {slot}", shouldAbort))
             Log.Write(_account, $" couldn't confirm equipping Boss {slot} '{itemName}'.");
     }
 
-    private async Task<bool> EquipItemSlowlyAsync(InventoryItem item, string purpose)
+    private async Task<bool> EquipItemSlowlyAsync(InventoryItem item, string purpose, Func<bool> shouldAbort)
     {
-        for (int attempt = 0; attempt < 3 && _player.Playing && _flash.IsWorldLoaded; attempt++)
+        for (int attempt = 0; attempt < 3 && _player.Playing && _flash.IsWorldLoaded && !shouldAbort(); attempt++)
         {
             InventoryItem? current = _inventory.Items.FirstOrDefault(i => i.ID == item.ID);
             if (current is { Equipped: true } or { Wearing: true }) return true;
@@ -282,7 +289,7 @@ internal sealed class RescueSession : IDisposable
                 return false;
             }
             await Task.Delay(1000);
-            if (!_player.Playing || !_flash.IsWorldLoaded) return false;
+            if (!_player.Playing || !_flash.IsWorldLoaded || shouldAbort()) return false;
             try
             {
                 _inventory.EquipItem(item.ID);
@@ -294,7 +301,7 @@ internal sealed class RescueSession : IDisposable
             }
             catch (Exception ex) { Log.Write(_account, $" equip attempt for {purpose} '{item.Name}' failed: {ex.Message}"); }
 
-            if (attempt < 2) await Task.Delay(1500);
+            if (attempt < 2 && !shouldAbort()) await Task.Delay(1500);
         }
         return false;
     }
@@ -302,6 +309,7 @@ internal sealed class RescueSession : IDisposable
     private async Task RestoreBossSetupAsync()
     {
         if (!_bossSetupApplied) return;
+        Func<bool> shouldAbort = () => !InOriginalSession || OtherScriptOwnsState();
         int[] restoreOrder = _classBeforeRescue is int classId
             ? [classId, .. _equippedBeforeRescue.Where(id => id != classId)]
             : _equippedBeforeRescue;
@@ -309,11 +317,12 @@ internal sealed class RescueSession : IDisposable
         List<string> failed = [];
         foreach (int id in restoreOrder)
         {
+            if (shouldAbort()) break;
             InventoryItem? item = _inventory.Items.FirstOrDefault(i => i.ID == id);
             string label = id == _classBeforeRescue ? $"class: {item?.Name ?? id.ToString()}" : item?.Name ?? $"item {id}";
             if (item is null) { failed.Add(label); continue; }
             if (item.Equipped || item.Wearing) { confirmed.Add(label); continue; }
-            if (await EquipItemSlowlyAsync(item, "original gear")) confirmed.Add(label);
+            if (await EquipItemSlowlyAsync(item, "original gear", shouldAbort)) confirmed.Add(label);
             else failed.Add(label);
         }
         _skills.OverrideProvider = _oldSkillProvider;

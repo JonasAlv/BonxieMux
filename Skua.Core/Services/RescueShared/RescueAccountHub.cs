@@ -93,16 +93,27 @@ internal static class RescueAccountHub
     /// <summary>Consumes at most one fresh request per worker; stale files cannot trigger after a client restart.</summary>
     internal static bool ConsumeManualHelpRequest(string account)
     {
+        string? claimedPath = null;
         try
         {
             string path = RequestPath(account);
             if (!File.Exists(path)) return false;
-            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+
+            // Atomically claim the file before reading so concurrent RequestManualHelp writes are never deleted unconsumed.
+            claimedPath = $"{path}.{Environment.ProcessId}.{Guid.NewGuid():N}.claimed";
+            File.Move(path, claimedPath);
+
+            using var stream = new FileStream(claimedPath, FileMode.Open, FileAccess.Read, FileShare.Read);
             ManualRequest? request = JsonSerializer.Deserialize<ManualRequest>(stream);
-            stream.Dispose();
-            File.Delete(path);
             return request is not null && DateTime.UtcNow - request.CreatedUtc < TimeSpan.FromSeconds(15);
         }
         catch { return false; }
+        finally
+        {
+            if (!string.IsNullOrEmpty(claimedPath))
+            {
+                try { if (File.Exists(claimedPath)) File.Delete(claimedPath); } catch { }
+            }
+        }
     }
 }

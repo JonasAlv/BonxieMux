@@ -65,6 +65,9 @@ public class AuraMonitorService : IAuraMonitorService, IDisposable, IAsyncDispos
     {
         lock (_lockObject)
         {
+            if (_disposed)
+                return;
+
             switch (IsMonitoring)
             {
                 case false when SubscriberCount > 0:
@@ -83,10 +86,11 @@ public class AuraMonitorService : IAuraMonitorService, IDisposable, IAsyncDispos
 
     public void StartMonitoring(int pollIntervalMs = 100)
     {
-        if (IsMonitoring) return;
-
         lock (_lockObject)
         {
+            if (_disposed || IsMonitoring)
+                return;
+
             IsMonitoring = true;
             _pollTimer.Change(0, pollIntervalMs);
         }
@@ -94,10 +98,11 @@ public class AuraMonitorService : IAuraMonitorService, IDisposable, IAsyncDispos
 
     public void StopMonitoring()
     {
-        if (!IsMonitoring) return;
-
         lock (_lockObject)
         {
+            if (_disposed || !IsMonitoring)
+                return;
+
             IsMonitoring = false;
             _pollTimer.Change(Timeout.Infinite, Timeout.Infinite);
         }
@@ -108,12 +113,6 @@ public class AuraMonitorService : IAuraMonitorService, IDisposable, IAsyncDispos
         if (_disposed || !_isMonitoring)
             return;
 
-        if (SubscriberCount == 0)
-        {
-            StopMonitoring();
-            return;
-        }
-
         if (Interlocked.Exchange(ref _polling, 1) != 0)
             return;
 
@@ -121,6 +120,12 @@ public class AuraMonitorService : IAuraMonitorService, IDisposable, IAsyncDispos
         {
             if (_disposed || !_isMonitoring)
                 return;
+
+            if (SubscriberCount == 0)
+            {
+                StopMonitoring();
+                return;
+            }
 
             CheckAuras(_selfAuras.Auras, _selfAuraStates, SubjectType.Self);
             CheckAuras(_targetAuras.Auras, _targetAuraStates, SubjectType.Target);
@@ -198,13 +203,17 @@ public class AuraMonitorService : IAuraMonitorService, IDisposable, IAsyncDispos
 
     public void Dispose()
     {
-        if (_disposed) return;
-        _disposed = true;
-
-        StopMonitoring();
-        _pollTimer.Dispose();
-        _selfAuraStates.Clear();
-        _targetAuraStates.Clear();
+        lock (_lockObject)
+        {
+            if (_disposed)
+                return;
+            _disposed = true;
+            IsMonitoring = false;
+            _pollTimer.Change(Timeout.Infinite, Timeout.Infinite);
+            _pollTimer.Dispose();
+            _selfAuraStates.Clear();
+            _targetAuraStates.Clear();
+        }
         GC.SuppressFinalize(this);
     }
 

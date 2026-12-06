@@ -445,7 +445,9 @@ public class LoadoutService : ILoadoutService, IDisposable
                     returnJoin = $"core.Join(\"{EscapeCSharpStringLiteral(currentMapName)}\");";
                 }
 
-                string scriptPath = Path.Combine(ClientFileSources.SkuaScriptsDIR, "LoadoutEnhancerTemp.cs");
+                string scriptPath = Path.Combine(
+                    ClientFileSources.SkuaScriptsDIR,
+                    $"LoadoutEnhancerTemp_{Environment.ProcessId}_{Guid.NewGuid():N}.cs");
                 string scriptContent = $@"
 //cs_include Scripts/CoreBots.cs
 //cs_include Scripts/CoreFarms.cs
@@ -480,7 +482,10 @@ public class LoadoutEnhancerTemp
                         await Task.Delay(500);
                     }
 
-                    _logger.ScriptLog($"[Loadouts] Enhancements successfully applied for {loadout.Name}!");
+                    if (_manager.ScriptRunning)
+                        _logger.ScriptLog($"[Loadouts] Timed out waiting for enhancements on {loadout.Name}.");
+                    else
+                        _logger.ScriptLog($"[Loadouts] Enhancements successfully applied for {loadout.Name}!");
                     return missingItems;
                 }
                 finally

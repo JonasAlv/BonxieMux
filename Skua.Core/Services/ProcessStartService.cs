@@ -57,28 +57,31 @@ public class ProcessStartService : IProcessService
         if (string.IsNullOrWhiteSpace(path))
             return;
 
-        try
+        _ = System.Threading.Tasks.Task.Run(() =>
         {
-            if (!Directory.Exists(path))
-                Directory.CreateDirectory(path);
-
-            ProcessStartInfo psi = new("xdg-open")
+            try
             {
-                UseShellExecute = false,
-                CreateNoWindow = true
-            };
-            psi.ArgumentList.Add(path);
-            using Process? proc = Process.Start(psi);
-            if (proc is not null && (!proc.WaitForExit(1500) || proc.ExitCode == 0))
-                return;
-        }
-        catch (Exception ex)
-        {
-            ShowMessageOnUi($"Could not open folder '{path}':\r\n{ex.Message}", "File Manager Error");
-            return;
-        }
+                if (!Directory.Exists(path))
+                    Directory.CreateDirectory(path);
 
-        ShowMessageOnUi($"Could not open file manager for folder:\r\n{path}", "File Manager Error");
+                ProcessStartInfo psi = new("xdg-open")
+                {
+                    UseShellExecute = false,
+                    CreateNoWindow = true
+                };
+                psi.ArgumentList.Add(path);
+                using Process? proc = Process.Start(psi);
+                if (proc is not null && (!proc.WaitForExit(1500) || proc.ExitCode == 0))
+                    return;
+            }
+            catch (Exception ex)
+            {
+                ShowMessageOnUi($"Could not open folder '{path}':\r\n{ex.Message}", "File Manager Error");
+                return;
+            }
+
+            ShowMessageOnUi($"Could not open file manager for folder:\r\n{path}", "File Manager Error");
+        });
     }
 
     public void OpenVSC()

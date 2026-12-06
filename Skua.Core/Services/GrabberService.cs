@@ -415,7 +415,7 @@ public class GrabberService : IGrabberService
             if (!int.TryParse(dialog.DialogTextInput, out int quantity))
                 return;
 
-            quantity = Math.Clamp(quantity, 1, item.MaxStack);
+            quantity = Math.Clamp(quantity, 1, Math.Max(1, item.MaxStack));
             long totalCost = (long)item.Cost * quantity;
             if (!item.Coins && totalCost > _player.Gold)
             {
@@ -519,6 +519,8 @@ public class GrabberService : IGrabberService
             if (!int.TryParse(dialog.DialogTextInput, out int quantity))
                 return;
 
+            if (maxQty <= 0)
+                return;
             quantity = Math.Clamp(quantity, 1, maxQty);
             await Task.Run(() => _shops.SellItem(item.ID, quantity), token);
             progress.Report($"Sold {quantity} {item.Name}");

@@ -31,6 +31,7 @@ public partial class GetScriptsService : ObservableObject, IGetScriptsService
 
     [ObservableProperty]
     private RangedObservableCollection<ScriptInfo> _scripts = new();
+    private volatile ScriptInfo[] _scriptsSnapshot = Array.Empty<ScriptInfo>();
 
     public GetScriptsService(IDialogService dialogService, IDispatcherService dispatcherService)
     {
@@ -40,12 +41,13 @@ public partial class GetScriptsService : ObservableObject, IGetScriptsService
 
     public async ValueTask<List<ScriptInfo>> GetScriptsAsync(IProgress<string>? progress, CancellationToken token)
     {
-        if (_scripts.Any())
-            return _scripts.ToList();
+        ScriptInfo[] snapshot = _scriptsSnapshot;
+        if (snapshot.Length > 0)
+            return snapshot.ToList();
 
         await GetScripts(progress, false, token);
 
-        return _scripts.ToList();
+        return _scriptsSnapshot.ToList();
     }
 
     public async Task RefreshScriptsAsync(IProgress<string>? progress, CancellationToken token)
@@ -58,7 +60,7 @@ public partial class GetScriptsService : ObservableObject, IGetScriptsService
         await _fetchGate.WaitAsync(token);
         try
         {
-            if (!refresh && _scripts.Any())
+            if (!refresh && _scriptsSnapshot.Length > 0)
                 return;
 
             await GetScriptsInternal(progress, refresh, token);
@@ -78,6 +80,7 @@ public partial class GetScriptsService : ObservableObject, IGetScriptsService
 
             progress?.Report($"Found {scripts.Count} scripts.");
 
+            _scriptsSnapshot = scripts.ToArray();
             _dispatcherService.Invoke(() =>
             {
                 _scripts.ReplaceRange(scripts);
@@ -107,8 +110,9 @@ public partial class GetScriptsService : ObservableObject, IGetScriptsService
 
     private async Task<List<ScriptInfo>> GetScriptsInfo(bool refresh, CancellationToken token)
     {
-        if (_scripts.Count != 0 && !refresh)
-            return _scripts.ToList();
+        ScriptInfo[] existing = _scriptsSnapshot;
+        if (existing.Length != 0 && !refresh)
+            return existing.ToList();
 
         string cacheFile = ClientFileSources.SkuaScriptsCacheFile;
         List<ScriptInfo>? scripts = null;
@@ -175,6 +179,7 @@ public partial class GetScriptsService : ObservableObject, IGetScriptsService
                         if (freshScripts != null && freshScripts.Any())
                         {
                             await WriteFileAtomicAsync(cacheFile, content, CancellationToken.None).ConfigureAwait(false);
+                            _scriptsSnapshot = freshScripts.ToArray();
                             _dispatcherService.Invoke(() =>
                             {
                                 _scripts.ReplaceRange(freshScripts);
@@ -303,9 +308,7 @@ public partial class GetScriptsService : ObservableObject, IGetScriptsService
                             {
                                 try
                                 {
-                                    string dir = Path.GetDirectoryName(datesFile)!;
-                                    if (!Directory.Exists(dir)) Directory.CreateDirectory(dir);
-                                    await File.WriteAllTextAsync(datesFile, JsonConvert.SerializeObject(dict, Formatting.Indented), CancellationToken.None);
+                                    await WriteFileAtomicAsync(datesFile, JsonConvert.SerializeObject(dict, Formatting.Indented), CancellationToken.None).ConfigureAwait(false);
                                     processedSinceSave = 0;
                                 }
                                 catch { }
@@ -331,9 +334,7 @@ public partial class GetScriptsService : ObservableObject, IGetScriptsService
 
             try
             {
-                string dir = Path.GetDirectoryName(datesFile)!;
-                if (!Directory.Exists(dir)) Directory.CreateDirectory(dir);
-                await File.WriteAllTextAsync(datesFile, JsonConvert.SerializeObject(dict, Formatting.Indented), CancellationToken.None);
+                await WriteFileAtomicAsync(datesFile, JsonConvert.SerializeObject(dict, Formatting.Indented), CancellationToken.None).ConfigureAwait(false);
             }
             catch { }
 
@@ -395,7 +396,7 @@ public partial class GetScriptsService : ObservableObject, IGetScriptsService
         IProgress<string>? progress = null,
         CancellationToken token = default)
     {
-        List<ScriptInfo> scripts = _scripts.ToList();
+        List<ScriptInfo> scripts = _scriptsSnapshot.ToList();
         List<ScriptInfo> toUpdate = await Task.Run(() => scripts.Where(pred).ToList(), token);
         if (toUpdate.Count == 0)
             return 0;
@@ -547,13 +548,13 @@ public partial class GetScriptsService : ObservableObject, IGetScriptsService
                 remoteQuests.AddRange(localQuests.Where(q => !remoteIds.Contains(q.ID)));
                 
                 string serialized = JsonConvert.SerializeObject(remoteQuests.OrderBy(q => q.ID), Formatting.Indented);
-                await File.WriteAllTextAsync(ClientFileSources.SkuaQuestsFile, serialized);
-                try { await File.WriteAllTextAsync(scriptsQuestFile, serialized); } catch { }
+                await WriteFileAtomicAsync(ClientFileSources.SkuaQuestsFile, serialized, CancellationToken.None).ConfigureAwait(false);
+                try { await WriteFileAtomicAsync(scriptsQuestFile, serialized, CancellationToken.None).ConfigureAwait(false); } catch { }
             }
             else
             {
-                await File.WriteAllTextAsync(ClientFileSources.SkuaQuestsFile, content);
-                try { await File.WriteAllTextAsync(scriptsQuestFile, content); } catch { }
+                await WriteFileAtomicAsync(ClientFileSources.SkuaQuestsFile, content, CancellationToken.None).ConfigureAwait(false);
+                try { await WriteFileAtomicAsync(scriptsQuestFile, content, CancellationToken.None).ConfigureAwait(false); } catch { }
             }
             return true;
         }
@@ -590,7 +591,7 @@ public partial class GetScriptsService : ObservableObject, IGetScriptsService
         try
         {
             string content = await ValidatedHttpExtensions.GetStringAsync(HttpClients.GitHubRaw, _junkItemsRawUrl);
-            await File.WriteAllTextAsync(ClientFileSources.SkuaJunkItemsFile, content);
+            await WriteFileAtomicAsync(ClientFileSources.SkuaJunkItemsFile, content, CancellationToken.None).ConfigureAwait(false);
             return true;
         }
         catch
@@ -653,14 +654,14 @@ public partial class GetScriptsService : ObservableObject, IGetScriptsService
     {
         try
         {
-            await File.WriteAllTextAsync(ClientFileSources.SkuaScriptsCommitFile, sha);
+            await WriteFileAtomicAsync(ClientFileSources.SkuaScriptsCommitFile, sha, CancellationToken.None).ConfigureAwait(false);
         }
         catch { }
     }
 
     public IEnumerable<ScriptInfo> GetOutdatedScripts()
     {
-        return _scripts.Where(s => s.Outdated).ToList();
+        return _scriptsSnapshot.Where(s => s.Outdated).ToList();
     }
 
     public async Task<int> IncrementalUpdateScriptsAsync(IProgress<string>? progress, CancellationToken token)
@@ -749,7 +750,7 @@ public partial class GetScriptsService : ObservableObject, IGetScriptsService
             progress?.Report($"Update complete. {updated} scripts updated.");
             return updated;
         }
-        catch (TaskCanceledException)
+        catch (OperationCanceledException)
         {
             progress?.Report("Update cancelled.");
             return 0;

@@ -29,6 +29,7 @@ public static class VibeAlerts
 
     private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(15) };
     private static readonly ConcurrentDictionary<string, DateTime> LastSent = new();
+    private static readonly object ThrottleLock = new();
     private static readonly SemaphoreSlim SendGate = new(1, 1);
 
     public enum Level { Info, Warning, Problem }
@@ -84,9 +85,12 @@ public static class VibeAlerts
                 return;
             string key = $"{account}|{title}";
             DateTime now = DateTime.UtcNow;
-            if (LastSent.TryGetValue(key, out DateTime last) && now - last < TimeSpan.FromMinutes(10))
-                return;
-            LastSent[key] = now;
+            lock (ThrottleLock)
+            {
+                if (LastSent.TryGetValue(key, out DateTime last) && now - last < TimeSpan.FromMinutes(10))
+                    return;
+                LastSent[key] = now;
+            }
             _ = Task.Run(() => PostAsync(string.IsNullOrWhiteSpace(account) ? title : $"{account}: {title}", text, level));
         }
         catch { }
@@ -144,7 +148,8 @@ public static class VibeAlerts
                 {
                     if (attempt == 2)
                         LogResult($"couldn't reach Discord for \"{Trim(title, 80)}\": {ex.Message}");
-                    await Task.Delay(TimeSpan.FromSeconds(10));
+                    else
+                        await Task.Delay(TimeSpan.FromSeconds(10));
                 }
             }
             return false;
@@ -261,7 +266,7 @@ public static class VibeAlerts
 
     /// <summary>
     /// Called about once a minute by the tab window: posts the summary of the last 24 hours once a day at
-    /// <see cref="SummaryHour"/> (remembered in %TEMP%, so a restart doesn't post it twice).
+    /// <see cref="SummaryHour"/> (remembered in <c>TabsDIR/summary-sent.txt</c>, so a restart doesn't post it twice).
     /// </summary>
     public static void DailySummaryTick()
     {
@@ -274,13 +279,26 @@ public static class VibeAlerts
             Directory.CreateDirectory(dir);
             ClientFileSources.RestrictDirectoryPermissions(dir);
             string marker = Path.Combine(dir, "summary-sent.txt");
+            string lockPath = Path.Combine(dir, ".summary.lock");
             string today = DateTime.Now.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
-            if (File.Exists(marker) && File.ReadAllText(marker).Trim() == today)
-                return;
-            File.WriteAllText(marker, today);
-            ClientFileSources.RestrictFilePermissions(marker);
-            string text = BuildSummary(DateTime.Now.AddHours(-24), out bool problems);
-            _ = PostAsync("Watchdog summary (last 24 hours)", text, problems ? Level.Warning : Level.Info);
+
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    using var lockStream = new FileStream(lockPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+                    if (File.Exists(marker) && File.ReadAllText(marker).Trim() == today)
+                        return;
+
+                    string text = BuildSummary(DateTime.Now.AddHours(-24), out bool problems);
+                    if (await PostAsync("Watchdog summary (last 24 hours)", text, problems ? Level.Warning : Level.Info).ConfigureAwait(false))
+                    {
+                        File.WriteAllText(marker, today);
+                        ClientFileSources.RestrictFilePermissions(marker);
+                    }
+                }
+                catch { }
+            });
         }
         catch { }
     }

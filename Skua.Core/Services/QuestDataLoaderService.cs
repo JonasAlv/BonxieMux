@@ -134,7 +134,7 @@ public class QuestDataLoaderService : IQuestDataLoaderService
             quests.AddRange(_quests.Cached.Where(q => !existingQuestIds.Contains(q.ID)));
 
             CancellationToken writeToken = token.IsCancellationRequested ? CancellationToken.None : token;
-            await File.WriteAllTextAsync(
+            await WriteJsonAtomicAsync(
                 fullPath,
                 JsonConvert.SerializeObject(quests.DistinctBy(q => q.ID).OrderBy(q => q.ID), Formatting.Indented),
                 writeToken);
@@ -159,16 +159,39 @@ public class QuestDataLoaderService : IQuestDataLoaderService
             quests.AddRange(_quests.Cached.Where(q => !existingQuestIds.Contains(q.ID)));
 
             string fullPath = Path.Combine(ClientFileSources.SkuaDIR, fileName);
-            await File.WriteAllTextAsync(
+            CancellationToken writeToken = token.IsCancellationRequested ? CancellationToken.None : token;
+            await WriteJsonAtomicAsync(
                 fullPath,
                 JsonConvert.SerializeObject(quests.DistinctBy(q => q.ID).OrderBy(q => q.ID), Formatting.Indented),
-                token);
+                writeToken);
             progress?.Report($"Getting quests from file {fileName}");
 
             _cachedQuests.TryRemove($"CachedQuests_{fullPath}", out _);
 
             return _quests.Cached = await GetFromFileAsync(fileName);
         });
+    }
+
+    private static async Task WriteJsonAtomicAsync(string destinationPath, string content, CancellationToken token)
+    {
+        string? dir = Path.GetDirectoryName(destinationPath);
+        if (!string.IsNullOrEmpty(dir))
+            Directory.CreateDirectory(dir);
+
+        string tempPath = $"{destinationPath}.{Environment.ProcessId}.{Guid.NewGuid():N}.tmp";
+        try
+        {
+            await File.WriteAllTextAsync(tempPath, content, token).ConfigureAwait(false);
+            File.Move(tempPath, destinationPath, overwrite: true);
+            tempPath = string.Empty;
+        }
+        finally
+        {
+            if (!string.IsNullOrEmpty(tempPath))
+            {
+                try { File.Delete(tempPath); } catch { }
+            }
+        }
     }
 
     private QuestData ConvertToQuestData(Quest q)

@@ -28,11 +28,10 @@ public class ScriptWatchdogService : IScriptWatchdogService, IDisposable
 
     private readonly object _stateLock = new();
     private CancellationTokenSource? _timerCts;
-    private Task? _monitorTask;
     private long _lastProgressTimestamp;
     private int _currentTier;
     private bool _isRunning;
-    private bool _disposed;
+    private int _disposed;
 
     public bool IsRunning
     {
@@ -118,31 +117,18 @@ public class ScriptWatchdogService : IScriptWatchdogService, IDisposable
 
     public void Start()
     {
-        Task? previousTask;
         lock (_stateLock)
         {
-            if (_isRunning || _disposed)
-                return;
-            previousTask = _monitorTask;
-        }
-
-        if (previousTask is not null && !previousTask.IsCompleted)
-            previousTask.GetAwaiter().GetResult();
-
-        lock (_stateLock)
-        {
-            if (_isRunning || _disposed)
+            if (_isRunning || Volatile.Read(ref _disposed) != 0)
                 return;
 
             _isRunning = true;
             Volatile.Write(ref _currentTier, 0);
             Volatile.Write(ref _lastProgressTimestamp, Stopwatch.GetTimestamp());
 
-            _timerCts?.Cancel();
-            _timerCts?.Dispose();
-            _timerCts = new CancellationTokenSource();
-
-            _monitorTask = Task.Run(() => MonitorLoopAsync(_timerCts.Token));
+            CancellationTokenSource loopCts = new();
+            _timerCts = loopCts;
+            _ = Task.Run(() => MonitorLoopAsync(loopCts));
         }
     }
 
@@ -160,30 +146,38 @@ public class ScriptWatchdogService : IScriptWatchdogService, IDisposable
             _timerCts = null;
         }
 
+        // Loop owns and disposes loopCts in MonitorLoopAsync's finally block.
         try { cts?.Cancel(); } catch { }
-        try { cts?.Dispose(); } catch { }
     }
 
-    private async Task MonitorLoopAsync(CancellationToken token)
+    private async Task MonitorLoopAsync(CancellationTokenSource loopCts)
     {
-        using PeriodicTimer timer = new(TimeSpan.FromSeconds(5));
-        while (!token.IsCancellationRequested)
+        CancellationToken token = loopCts.Token;
+        try
         {
-            try
+            using PeriodicTimer timer = new(TimeSpan.FromSeconds(5));
+            while (!token.IsCancellationRequested)
             {
-                if (!await timer.WaitForNextTickAsync(token).ConfigureAwait(false))
-                    break;
+                try
+                {
+                    if (!await timer.WaitForNextTickAsync(token).ConfigureAwait(false))
+                        break;
 
-                CheckWatchdogState();
+                    CheckWatchdogState();
+                }
+                catch (OperationCanceledException)
+                {
+                    break;
+                }
+                catch (Exception ex)
+                {
+                    Trace.WriteLine($"[Watchdog] Error in monitor loop: {ex}");
+                }
             }
-            catch (OperationCanceledException)
-            {
-                break;
-            }
-            catch (Exception ex)
-            {
-                Trace.WriteLine($"[Watchdog] Error in monitor loop: {ex}");
-            }
+        }
+        finally
+        {
+            loopCts.Dispose();
         }
     }
 
@@ -221,7 +215,6 @@ public class ScriptWatchdogService : IScriptWatchdogService, IDisposable
 
     private void ExecuteTier1Rescue(double elapsedSeconds, int baseTimeout)
     {
-        Volatile.Write(ref _currentTier, 1);
         _logger.ScriptLog($"[Watchdog] Stalled for {elapsedSeconds:F0}s (threshold: {baseTimeout}s). Executing Tier 1 rescue (Revive / Target Reset)...");
         _diagnostics.RecordEvent("Watchdog", "Tier1_SoftRescue", elapsedSeconds, "seconds");
 
@@ -248,7 +241,6 @@ public class ScriptWatchdogService : IScriptWatchdogService, IDisposable
 
     private void ExecuteTier2Rescue(double elapsedSeconds)
     {
-        Volatile.Write(ref _currentTier, 2);
         _logger.ScriptLog($"[Watchdog] Still stalled after {elapsedSeconds:F0}s. Executing Tier 2 rescue (Reloading Map {Map.Name})...");
         _diagnostics.RecordEvent("Watchdog", "Tier2_RoomRefresh", elapsedSeconds, "seconds");
 
@@ -265,7 +257,6 @@ public class ScriptWatchdogService : IScriptWatchdogService, IDisposable
 
     private void ExecuteTier3Recovery(double elapsedSeconds)
     {
-        Volatile.Write(ref _currentTier, 3);
         _logger.ScriptLog($"[Watchdog] Critical stall detected ({elapsedSeconds:F0}s). Executing Tier 3 recovery (Script Restart)...");
         _diagnostics.RecordEvent("Watchdog", "Tier3_CriticalRestart", elapsedSeconds, "seconds");
 
@@ -288,10 +279,9 @@ public class ScriptWatchdogService : IScriptWatchdogService, IDisposable
 
     public void Dispose()
     {
-        if (_disposed)
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
             return;
 
-        _disposed = true;
         Stop();
         StrongReferenceMessenger.Default.UnregisterAll(this);
     }

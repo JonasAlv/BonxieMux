@@ -3,7 +3,9 @@ using Skua.Core.GameProxy;
 using Skua.Core.Interfaces;
 using Skua.Core.Models.Diagnostics;
 using Skua.Core.Plugins;
+using Skua.Core.Services;
 using Skua.Core.Threading;
+using WatchDog.Shared;
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -205,5 +207,85 @@ public sealed class CoreEngineTests
     {
         public static readonly NullDiagnosticActivity Instance = new();
         public void Dispose() { }
+    }
+
+    [Fact]
+    public void RescueAccountHubConsumeManualHelpRequestIsAtomic()
+    {
+        string tempRoot = Path.Combine(Path.GetTempPath(), $"skua-rescue-hub-{Guid.NewGuid():N}");
+        string? previousRoot = Environment.GetEnvironmentVariable("WATCHDOG_ACCOUNT_HUB_ROOT");
+        Environment.SetEnvironmentVariable("WATCHDOG_ACCOUNT_HUB_ROOT", tempRoot);
+        try
+        {
+            string account = $"test-acct-{Guid.NewGuid():N}";
+            var status = new RescueStatusSnapshot(DateTime.UtcNow, true, true, 0, 0, 1, 2, false, true, false, string.Empty, string.Empty, string.Empty, Array.Empty<int>());
+            RescueAccountHub.Publish(account, "Artix", "battleon", "Enter", status);
+
+            string result = RescueAccountHub.RequestManualHelp(account);
+            Assert.Contains("Manual help request sent", result);
+            Assert.True(RescueAccountHub.ConsumeManualHelpRequest(account));
+            Assert.False(RescueAccountHub.ConsumeManualHelpRequest(account));
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("WATCHDOG_ACCOUNT_HUB_ROOT", previousRoot);
+            try { Directory.Delete(tempRoot, recursive: true); } catch { }
+        }
+    }
+
+    [Fact]
+    public async Task AuraMonitorServiceConcurrentEnsureStartStopAndDisposeDoesNotThrow()
+    {
+        var selfAuras = NoopProxy<IScriptSelfAuras>.Create();
+        var targetAuras = NoopProxy<IScriptTargetAuras>.Create();
+        for (int i = 0; i < 50; i++)
+        {
+            using var service = new AuraMonitorService(selfAuras, targetAuras);
+            using var barrier = new ManualResetEventSlim(false);
+            Task t1 = Task.Run(() => { barrier.Wait(); service.StartMonitoring(10); });
+            Task t2 = Task.Run(() => { barrier.Wait(); service.EnsureMonitoring(10); });
+            Task t3 = Task.Run(() => { barrier.Wait(); service.Dispose(); });
+            barrier.Set();
+            await Task.WhenAll(t1, t2, t3);
+        }
+    }
+
+    [Fact]
+    public async Task ScriptWatchdogServiceConcurrentStartStopDisposeDoesNotDeadlock()
+    {
+        var logger = NoopProxy<ILogService>.Create();
+        var diagnostics = new RecordingDiagnosticsService();
+        for (int i = 0; i < 50; i++)
+        {
+            using var watchdog = new ScriptWatchdogService(
+                new Lazy<IScriptManager>(NoopProxy<IScriptManager>.Create),
+                new Lazy<IScriptOption>(NoopProxy<IScriptOption>.Create),
+                new Lazy<IScriptPlayer>(NoopProxy<IScriptPlayer>.Create),
+                new Lazy<IScriptCombat>(NoopProxy<IScriptCombat>.Create),
+                new Lazy<IScriptMap>(NoopProxy<IScriptMap>.Create),
+                new Lazy<IScriptServers>(NoopProxy<IScriptServers>.Create),
+                new Lazy<IFlashUtil>(NoopProxy<IFlashUtil>.Create),
+                logger,
+                diagnostics);
+            using var barrier = new ManualResetEventSlim(false);
+            Task t1 = Task.Run(() => { barrier.Wait(); watchdog.Start(); });
+            Task t2 = Task.Run(() => { barrier.Wait(); watchdog.Stop(); });
+            Task t3 = Task.Run(() => { barrier.Wait(); watchdog.Dispose(); });
+            barrier.Set();
+            await Task.WhenAll(t1, t2, t3);
+        }
+    }
+
+    public class NoopProxy<T> : DispatchProxy where T : class
+    {
+        public static T Create() => Create<T, NoopProxy<T>>();
+
+        protected override object? Invoke(MethodInfo? targetMethod, object?[]? args)
+        {
+            Type? returnType = targetMethod?.ReturnType;
+            if (returnType is null || returnType == typeof(void))
+                return null;
+            return returnType.IsValueType ? Activator.CreateInstance(returnType) : null;
+        }
     }
 }

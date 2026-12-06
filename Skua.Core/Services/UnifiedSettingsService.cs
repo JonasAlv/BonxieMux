@@ -1,7 +1,9 @@
 using Skua.Core.Interfaces;
 using Skua.Core.Models;
+using System.Collections.Concurrent;
 using System.Collections.Specialized;
 using System.Diagnostics;
+using System.Diagnostics.CodeAnalysis;
 using System.Reflection;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -11,6 +13,9 @@ namespace Skua.Core.Services;
 
 public class UnifiedSettingsService : ISettingsService, IDisposable
 {
+    private static readonly JsonSerializerOptions _jsonOptions = CreateJsonOptions();
+    private static readonly ConcurrentDictionary<Type, Dictionary<string, PropertyInfo>> _propertyCache = new();
+
     private readonly object _lock = new();
     private SettingsRoot _root = SettingsRoot.CreateDefaults();
     private AppRole _currentRole;
@@ -120,52 +125,7 @@ public class UnifiedSettingsService : ISettingsService, IDisposable
 
     public T? Get<T>(string key)
     {
-        lock (_lock)
-        {
-            try
-            {
-                PropertyInfo? sharedProp = FindPropertyByJsonName(_root.Shared.GetType(), key);
-                if (sharedProp?.GetValue(_root.Shared) is object sharedVal && !IsDefaultOrEmpty(sharedVal))
-                {
-                    if (typeof(T).IsAssignableFrom(sharedVal.GetType()))
-                        return (T)sharedVal;
-                }
-
-                if (_currentRole == AppRole.Manager)
-                {
-                    PropertyInfo? managerProp = FindPropertyByJsonName(_root.Manager.GetType(), key);
-                    if (managerProp?.GetValue(_root.Manager) is object managerVal && !IsDefaultOrEmpty(managerVal))
-                        if (typeof(T).IsAssignableFrom(managerVal.GetType()))
-                            return (T)managerVal;
-
-                    PropertyInfo? clientProp = FindPropertyByJsonName(_root.Client.GetType(), key);
-                    if (clientProp?.GetValue(_root.Client) is object clientVal && !IsDefaultOrEmpty(clientVal))
-                        if (typeof(T).IsAssignableFrom(clientVal.GetType()))
-                            return (T)clientVal;
-                }
-                else
-                {
-                    PropertyInfo? clientProp = FindPropertyByJsonName(_root.Client.GetType(), key);
-                    if (clientProp?.GetValue(_root.Client) is object clientVal && !IsDefaultOrEmpty(clientVal))
-                        if (typeof(T).IsAssignableFrom(clientVal.GetType()))
-                            return (T)clientVal;
-
-                    PropertyInfo? managerProp = FindPropertyByJsonName(_root.Manager.GetType(), key);
-                    if (managerProp?.GetValue(_root.Manager) is object managerVal && !IsDefaultOrEmpty(managerVal))
-                        if (typeof(T).IsAssignableFrom(managerVal.GetType()))
-                            return (T)managerVal;
-                }
-
-                if (sharedProp?.GetValue(_root.Shared) is object sVal && typeof(T).IsAssignableFrom(sVal.GetType()))
-                    return (T)sVal;
-            }
-            catch (Exception ex)
-            {
-                Trace.WriteLine($"Error reading setting '{key}': {ex.Message}");
-            }
-
-            return default;
-        }
+        return TryGet(key, out T? value) ? value : default;
     }
 
     private static bool IsDefaultOrEmpty(object val)
@@ -309,15 +269,11 @@ public class UnifiedSettingsService : ISettingsService, IDisposable
             if (File.Exists(ClientFileSources.SkuaSettingsDIR))
             {
                 string json = File.ReadAllText(ClientFileSources.SkuaSettingsDIR);
-                JsonSerializerOptions options = GetJsonOptions();
-                SettingsRoot? loaded = JsonSerializer.Deserialize<SettingsRoot>(json, options);
+                SettingsRoot? loaded = JsonSerializer.Deserialize<SettingsRoot>(json, _jsonOptions);
 
                 if (loaded != null)
                 {
                     _root = loaded;
-                    if (_root.FormatVersion == 0)
-                        _root.FormatVersion = 1;
-
                     _root.Shared ??= new SharedSettings();
                     _root.Client ??= new ClientSettings();
                     _root.Manager ??= new ManagerSettings();
@@ -326,7 +282,7 @@ public class UnifiedSettingsService : ISettingsService, IDisposable
                     _root.Client.InitializeDefaults();
                     _root.Manager.InitializeDefaults();
 
-                    return CleanupDeprecatedKeys();
+                    return false;
                 }
 
                 _root = SettingsRoot.CreateDefaults();
@@ -357,8 +313,7 @@ public class UnifiedSettingsService : ISettingsService, IDisposable
             ClientFileSources.RestrictDirectoryPermissions(ClientFileSources.SkuaDIR);
             tempFile = $"{ClientFileSources.SkuaSettingsDIR}.{Environment.ProcessId}.{Guid.NewGuid():N}.tmp";
 
-            JsonSerializerOptions options = GetJsonOptions();
-            string json = JsonSerializer.Serialize(_root, options);
+            string json = JsonSerializer.Serialize(_root, _jsonOptions);
             File.WriteAllText(tempFile, json);
             ClientFileSources.RestrictFilePermissions(tempFile);
 
@@ -394,43 +349,6 @@ public class UnifiedSettingsService : ISettingsService, IDisposable
         _root.Shared.InitializeDefaults();
     }
 
-    private bool CleanupDeprecatedKeys()
-    {
-        bool changed = false;
-
-        if (_root.Shared.ExtensionData != null)
-        {
-            if (_root.Shared.ExtensionData.ContainsKey("DefaultBackground"))
-            {
-                if (_root.Shared.ExtensionData.TryGetValue("DefaultBackground", out object? oldValue))
-                {
-                    string? oldBg = oldValue?.ToString();
-                    if (!string.IsNullOrEmpty(oldBg) && string.IsNullOrEmpty(_root.Shared.sBG))
-                        _root.Shared.sBG = oldBg;
-                }
-                _root.Shared.ExtensionData.Remove("DefaultBackground");
-                changed = true;
-            }
-        }
-
-        if (_root.Client.ExtensionData != null)
-        {
-            if (_root.Client.ExtensionData.ContainsKey("CustomBackgroundPath"))
-            {
-                if (_root.Client.ExtensionData.TryGetValue("CustomBackgroundPath", out object? oldCustomPath))
-                {
-                    string? customPath = oldCustomPath?.ToString();
-                    if (!string.IsNullOrEmpty(customPath) && string.IsNullOrEmpty(_root.Shared.CustomBackgroundPath))
-                        _root.Shared.CustomBackgroundPath = customPath;
-                }
-                _root.Client.ExtensionData.Remove("CustomBackgroundPath");
-                changed = true;
-            }
-        }
-
-        return changed;
-    }
-
     private void BackupCorruptFile()
     {
         try
@@ -446,7 +364,7 @@ public class UnifiedSettingsService : ISettingsService, IDisposable
         catch { }
     }
 
-    private JsonSerializerOptions GetJsonOptions()
+    private static JsonSerializerOptions CreateJsonOptions()
     {
         JsonSerializerOptions options = new()
         {
@@ -462,16 +380,22 @@ public class UnifiedSettingsService : ISettingsService, IDisposable
         return options;
     }
 
-    private System.Reflection.PropertyInfo? FindPropertyByJsonName(Type type, string jsonName)
+    private static PropertyInfo? FindPropertyByJsonName(
+        [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicProperties)] Type type,
+        string jsonName)
     {
-        PropertyInfo[] properties = type.GetProperties(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance);
-        foreach (PropertyInfo prop in properties)
+        if (!_propertyCache.TryGetValue(type, out Dictionary<string, PropertyInfo>? map))
         {
-            if (prop.GetCustomAttributes(typeof(System.Text.Json.Serialization.JsonPropertyNameAttribute), false)
-                .FirstOrDefault() is System.Text.Json.Serialization.JsonPropertyNameAttribute jsonAttr && jsonAttr.Name == jsonName)
-                return prop;
+            map = new Dictionary<string, PropertyInfo>(StringComparer.Ordinal);
+            foreach (PropertyInfo prop in type.GetProperties(BindingFlags.Public | BindingFlags.Instance))
+            {
+                if (prop.GetCustomAttribute<JsonPropertyNameAttribute>(inherit: false) is { Name: var name })
+                    map[name] = prop;
+            }
+            _propertyCache.TryAdd(type, map);
         }
-        return null;
+
+        return map.GetValueOrDefault(jsonName);
     }
 
     public void SetApplicationVersion()
