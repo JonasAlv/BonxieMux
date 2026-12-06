@@ -46,6 +46,8 @@ public sealed class SyncWatcher : IDisposable
         DebugLog.Log("SyncWatcher", $"watching {directory} filter {filter}");
     }
 
+    private int _disposed;
+
     private void OnEvent(object sender, FileSystemEventArgs e) => Schedule();
 
     // Buffer overflow (too many changes at once) — force a re-evaluation.
@@ -53,12 +55,21 @@ public sealed class SyncWatcher : IDisposable
 
     private void Schedule()
     {
+        if (Volatile.Read(ref _disposed) != 0)
+            return;
+
         if (Interlocked.Exchange(ref _pending, 1) == 0)
-            _debounce.Start();
+        {
+            try { _debounce.Start(); }
+            catch (ObjectDisposedException) { }
+        }
     }
 
     public void Dispose()
     {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
+            return;
+
         try { _fsw.EnableRaisingEvents = false; } catch { }
         try { _fsw.Dispose(); } catch { }
         try { _debounce.Dispose(); } catch { }

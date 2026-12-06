@@ -112,6 +112,7 @@ public class Follower
     private volatile bool _isParking;
     private readonly ClientStateGuard _stateGuard;
     private CancellationTokenSource? _parkCts;
+    private Task? _parkTask;
     private bool _autoStopLogged;  // logged the "stopped Skua Auto" notice once per on->off transition
     private string? _ownHouseUsername;  // cache belongs to this logged-in account only
     private string? _ownHouseRoom;      // house-<CharID>, not ScriptPlayer.ID (session uid)
@@ -142,52 +143,92 @@ public class Follower
 
     public void Start(string master, FollowSource source)
     {
-        Stop();
-
-        lock (_lifecycleLock)
+        while (true)
         {
-            try { _parkCts?.Cancel(); } catch { }
-            if (_cts != null)
-                StopLocked(out _, out _);
+            Task? prevLoop = null;
+            CancellationTokenSource? prevCts = null;
+            Task? prevPark = null;
 
-            Master = master;
-            Source = source;
-            _lastReportedOffGoto = null;
-            _lastQuestSyncCheck = DateTime.MinValue;
-            _lastQuestSyncFileTime = DateTime.MinValue;
-            _lastWalkCommandTime = DateTime.MinValue;
-            _lastWalkTargetX = 0;
-            _lastWalkTargetY = 0;
-            _hasWalkTarget = false;
-            _directJoinTarget = null;
-            _directJoinAttempts = 0;
-            _suspended = false;
-            _parked = false;
-            _lastWithMaster = null;
-            _lastPreApplyMap = null;
-            _lastRescueMap = null;
-            _rescueRounds = 0;
-            _blockedMap = null;
-            _roomFullAttempts = 0;
-            _fullCountRoom = null;
-            _blockedRoom = null;
-            _lockedZone = _roomFull = _gotoOff = false;
-            DebugLog.Log("Follower", $"Start following {master} ({source})");
+            lock (_lifecycleLock)
+            {
+                if (_cts != null)
+                    StopLocked(out prevLoop, out prevCts);
 
-            _cts = new CancellationTokenSource();
-            CancellationToken token = _cts.Token;
+                if (_parkTask is { IsCompleted: false } activePark)
+                {
+                    try { _parkCts?.Cancel(); } catch { }
+                    prevPark = activePark;
+                }
 
-            _bot.Events.ExtensionPacketReceived += PacketListener;
-            try { _bot.Flash.FlashCall += OnFlashCall; } catch { }
-            _packetStreamLogged = false;
-            DebugLog.Log("Follower",
-                $"options in THIS client: passiveAttack={_settings.PassiveAttack()} leech={_settings.LeechMode()} " +
-                $"park={_settings.Park()} gotoDelay={_settings.GotoDelayMs()}ms alwaysGoto={_settings.AlwaysGoto()} copyWalk={_settings.CopyWalk()} " +
-                $"questSync={_settings.QuestSync()} rescue={_settings.RescueThreshold()} " +
-                $"instantWarnings={_settings.InstantWarnings()} questBypass={_settings.QuestBypasses()} questClone={_settings.QuestClone()}");
-            _log($"Following {master} ({source}).", $"Following the master ({source}).");
+                if (prevLoop == null && prevPark == null)
+                {
+                    Master = master;
+                    Source = source;
+                    _lastReportedOffGoto = null;
+                    _lastQuestSyncCheck = DateTime.MinValue;
+                    _lastQuestSyncFileTime = DateTime.MinValue;
+                    _lastWalkCommandTime = DateTime.MinValue;
+                    _lastWalkTargetX = 0;
+                    _lastWalkTargetY = 0;
+                    _hasWalkTarget = false;
+                    _directJoinTarget = null;
+                    _directJoinAttempts = 0;
+                    _suspended = false;
+                    _parked = false;
+                    _lastWithMaster = null;
+                    _lastPreApplyMap = null;
+                    _lastRescueMap = null;
+                    _rescueRounds = 0;
+                    _blockedMap = null;
+                    _roomFullAttempts = 0;
+                    _fullCountRoom = null;
+                    _blockedRoom = null;
+                    _lockedZone = _roomFull = _gotoOff = false;
+                    DebugLog.Log("Follower", $"Start following {master} ({source})");
 
-            _loop = Task.Run(() => Run(master, token), token);
+                    _cts = new CancellationTokenSource();
+                    CancellationToken token = _cts.Token;
+
+                    _bot.Events.ExtensionPacketReceived += PacketListener;
+                    try { _bot.Flash.FlashCall += OnFlashCall; } catch { }
+                    _packetStreamLogged = false;
+                    DebugLog.Log("Follower",
+                        $"options in THIS client: passiveAttack={_settings.PassiveAttack()} leech={_settings.LeechMode()} " +
+                        $"park={_settings.Park()} gotoDelay={_settings.GotoDelayMs()}ms alwaysGoto={_settings.AlwaysGoto()} copyWalk={_settings.CopyWalk()} " +
+                        $"questSync={_settings.QuestSync()} rescue={_settings.RescueThreshold()} " +
+                        $"instantWarnings={_settings.InstantWarnings()} questBypass={_settings.QuestBypasses()} questClone={_settings.QuestClone()}");
+                    _log($"Following {master} ({source}).", $"Following the master ({source}).");
+
+                    _loop = Task.Run(() => Run(master, token), token);
+                    return;
+                }
+            }
+
+            WaitAndDisposeRun(prevLoop, prevCts);
+            if (prevPark != null)
+            {
+                try { prevPark.Wait(5000); } catch { }
+            }
+        }
+    }
+
+    private static void WaitAndDisposeRun(Task? loopToWait, CancellationTokenSource? ctsToDispose)
+    {
+        if (loopToWait != null)
+        {
+            bool loopFinished = false;
+            try { loopFinished = loopToWait.Wait(5000); } catch { loopFinished = true; }
+            if (ctsToDispose != null)
+            {
+                if (loopFinished)
+                    ctsToDispose.Dispose();
+                else
+                    _ = loopToWait.ContinueWith(_ => ctsToDispose.Dispose(), TaskScheduler.Default);
+            }
+        }
+        else
+        {
+            ctsToDispose?.Dispose();
         }
     }
 
@@ -196,6 +237,7 @@ public class Follower
         Task? loopToWait;
         CancellationTokenSource? ctsToDispose;
         CancellationTokenSource? parkCts = null;
+        TaskCompletionSource<bool>? parkDone = null;
 
         lock (_lifecycleLock)
         {
@@ -215,7 +257,9 @@ public class Follower
             if (shouldPark)
             {
                 parkCts = new CancellationTokenSource();
+                parkDone = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
                 _parkCts = parkCts;
+                _parkTask = parkDone.Task;
             }
             else if (park)
             {
@@ -223,24 +267,9 @@ public class Follower
             }
         }
 
-        if (loopToWait != null)
-        {
-            bool loopFinished = false;
-            try { loopFinished = loopToWait.Wait(5000); } catch { loopFinished = true; }
-            if (ctsToDispose != null)
-            {
-                if (loopFinished)
-                    ctsToDispose.Dispose();
-                else
-                    _ = loopToWait.ContinueWith(_ => ctsToDispose.Dispose(), TaskScheduler.Default);
-            }
-        }
-        else
-        {
-            ctsToDispose?.Dispose();
-        }
+        WaitAndDisposeRun(loopToWait, ctsToDispose);
 
-        if (parkCts != null)
+        if (parkCts != null && parkDone != null)
         {
             try
             {
@@ -252,7 +281,10 @@ public class Follower
                 {
                     if (ReferenceEquals(_parkCts, parkCts))
                         _parkCts = null;
+                    if (ReferenceEquals(_parkTask, parkDone.Task))
+                        _parkTask = null;
                 }
+                parkDone.TrySetResult(true);
                 parkCts.Dispose();
             }
         }
@@ -372,9 +404,9 @@ public class Follower
                         DateTime fileTime = QuestClone.GetFileTime(master);
                         if (fileTime > _lastCloneFileTime)
                         {
-                            _lastCloneFileTime = fileTime;
                             DebugLog.Log("QuestClone", $"{master}'s quest file changed - re-cloning");
-                            QuestClone.ApplyFromMaster(_bot, master);
+                            if (QuestClone.ApplyFromMaster(_bot, master))
+                                _lastCloneFileTime = fileTime;
                         }
                     }
 
@@ -994,10 +1026,10 @@ public class Follower
             // used by Pause. Stopping while paused therefore strands its worker inside
             // WaitOne(), leaves TimerRunning true, and makes every later StartAdvanced a
             // no-op. Wake the worker first so it can observe cancellation and exit.
-            if (_bot.Skills is Skua.Core.Scripts.ScriptSkill ss && ss.IsPaused)
+            if (_bot.Skills.IsPaused)
             {
                 DebugLog.Log("Follower", "resuming paused skill engine before stop to release Skua's pause wait");
-                ss.Resume();
+                _bot.Skills.Resume();
             }
 
             _bot.Skills.Stop();
@@ -1024,25 +1056,18 @@ public class Follower
         RefreshSkillState();
         if (!_skillsActive || _skillsPaused)
             return;
-        if (_bot.Skills is Skua.Core.Scripts.ScriptSkill ss)
+        try
         {
-            try
-            {
-                ss.Pause();
-                RefreshSkillState();
-                DebugLog.Log("Follower", _skillsPaused
-                    ? "skill engine paused (rotation kept)"
-                    : "skill engine did not enter the paused state");
-            }
-            catch (Exception ex)
-            {
-                RefreshSkillState();
-                DebugLog.Log("Follower", $"skill pause failed: {ex.Message}");
-            }
+            _bot.Skills.Pause();
+            RefreshSkillState();
+            DebugLog.Log("Follower", _skillsPaused
+                ? "skill engine paused (rotation kept)"
+                : "skill engine did not enter the paused state");
         }
-        else
+        catch (Exception ex)
         {
-            StopSkills(); // no Pause on this build - degrade to old behavior
+            RefreshSkillState();
+            DebugLog.Log("Follower", $"skill pause failed: {ex.Message}");
         }
     }
 
@@ -1057,21 +1082,18 @@ public class Follower
         if (!_skillsPaused)
             return;
 
-        if (_bot.Skills is Skua.Core.Scripts.ScriptSkill ss)
+        try
         {
-            try
-            {
-                ss.Resume();
-                RefreshSkillState();
-                DebugLog.Log("Follower", !_skillsPaused
-                    ? "skill engine resumed"
-                    : "skill engine still reports paused after Resume");
-            }
-            catch (Exception ex)
-            {
-                RefreshSkillState();
-                DebugLog.Log("Follower", $"skill resume failed: {ex.Message}");
-            }
+            _bot.Skills.Resume();
+            RefreshSkillState();
+            DebugLog.Log("Follower", !_skillsPaused
+                ? "skill engine resumed"
+                : "skill engine still reports paused after Resume");
+        }
+        catch (Exception ex)
+        {
+            RefreshSkillState();
+            DebugLog.Log("Follower", $"skill resume failed: {ex.Message}");
         }
     }
 
@@ -1083,9 +1105,7 @@ public class Follower
     private void RefreshSkillState()
     {
         bool running = _bot.Skills.TimerRunning;
-        bool paused = running &&
-            _bot.Skills is Skua.Core.Scripts.ScriptSkill ss &&
-            ss.IsPaused;
+        bool paused = running && _bot.Skills.IsPaused;
 
         _skillsActive = running;
         _skillsPaused = paused;

@@ -124,8 +124,7 @@ public static class QuestClone
             {
             }
 
-            Directory.CreateDirectory(SyncFile.Directory);
-            File.WriteAllText(path, content);
+            SyncFile.WriteAtomicText(path, content);
             DebugLog.Log("QuestClone", $"published quest state ({content.Count(c => c == '\n')} slots) to {Path.GetFileName(path)}");
             return true;
         }
@@ -156,7 +155,7 @@ public static class QuestClone
     /// gates read their values from exactly these strings). Falls back to per-slot
     /// UpdateQuest packets for files without strings.
     /// </summary>
-    public static void ApplyFromMaster(IScriptInterface bot, string masterUsername)
+    public static bool ApplyFromMaster(IScriptInterface bot, string masterUsername)
     {
         try
         {
@@ -164,7 +163,7 @@ public static class QuestClone
             if (!File.Exists(path))
             {
                 DebugLog.Log("QuestClone", $"no quest file from {masterUsername} - is cloning enabled on their client?");
-                return;
+                return false;
             }
 
             List<(string Field, string Value)> strings = new();
@@ -217,10 +216,13 @@ public static class QuestClone
                 DebugLog.Log("QuestClone",
                     $"(experimental clone) merged & set {set}/{strings.Count} quest strings from {masterUsername} in {sw.ElapsedMilliseconds}ms (merge-max)");
             }
+
+            return true;
         }
         catch (Exception ex)
         {
             DebugLog.Log("QuestClone", $"apply failed: {ex.Message}");
+            return false;
         }
     }
 

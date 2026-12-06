@@ -55,8 +55,7 @@ public static class QuestSync
             {
             }
 
-            Directory.CreateDirectory(SyncFile.Directory);
-            File.WriteAllText(path, content);
+            SyncFile.WriteAtomicText(path, content);
             DebugLog.Log("QuestSync", $"published {entries.Length} active/registered quest(s) for {username}");
             return true;
         }

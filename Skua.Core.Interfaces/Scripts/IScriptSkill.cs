@@ -51,6 +51,11 @@ public interface IScriptSkill
     bool TimerRunning { get; }
 
     /// <summary>
+    /// Determines whether skill casting is currently paused without stopping the skill thread.
+    /// </summary>
+    bool IsPaused { get; }
+
+    /// <summary>
     /// The way the bot will use skills:
     /// <list type="bullet">
     /// <item><see cref="SkillUseMode.WaitForCooldown"/>

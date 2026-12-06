@@ -156,21 +156,38 @@ public static class SyncFile
     /// so after a few attempts it falls back to a direct shared-mode write. Readers
     /// tolerate the rare partial read (parse fails, next read half a second later wins).
     /// </summary>
+    internal static void WriteAtomicText(string path, string content)
+    {
+        string? dir = Path.GetDirectoryName(path);
+        if (!string.IsNullOrEmpty(dir))
+            System.IO.Directory.CreateDirectory(dir);
+
+        string temp = $"{path}.{Environment.ProcessId}.{Guid.NewGuid():N}.tmp";
+        try
+        {
+            File.WriteAllText(temp, content);
+            File.Move(temp, path, overwrite: true);
+        }
+        catch
+        {
+            try { if (File.Exists(temp)) File.Delete(temp); } catch { }
+            throw;
+        }
+    }
+
     public static bool Write(SyncData data)
     {
         try
         {
             System.IO.Directory.CreateDirectory(Directory);
             string path = PathFor(data.Username);
-            string temp = path + ".tmp";
             string content = data.Serialize();
 
             for (int attempt = 0; attempt < 3; attempt++)
             {
                 try
                 {
-                    File.WriteAllText(temp, content);
-                    File.Move(temp, path, overwrite: true);
+                    WriteAtomicText(path, content);
                     return true;
                 }
                 // Replacing a file another Skua instance holds open throws
@@ -180,8 +197,6 @@ public static class SyncFile
                     Thread.Sleep(30);
                 }
             }
-
-            try { File.Delete(temp); } catch { }
 
             using FileStream fs = new(path, FileMode.Create, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete);
             using StreamWriter sw = new(fs);
