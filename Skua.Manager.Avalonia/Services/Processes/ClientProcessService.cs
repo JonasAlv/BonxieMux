@@ -135,7 +135,19 @@ public sealed class ClientProcessService : IClientProcessService
             ? request.DisplayName!
             : (!string.IsNullOrWhiteSpace(request.Username) ? request.Username! : $"BonxieMux #{process.Id}");
 
-        TrackProcess(process, label);
+        // Track an independent Process handle so callers disposing the returned Process never corrupt _tracked.
+        try
+        {
+            Process trackedHandle = Process.GetProcessById(process.Id);
+            TrackProcess(trackedHandle, label);
+        }
+        catch (ArgumentException)
+        {
+        }
+        catch (InvalidOperationException)
+        {
+        }
+
         return process;
     }
 
@@ -218,9 +230,10 @@ public sealed class ClientProcessService : IClientProcessService
 
     public async Task StopAsync(Process process)
     {
+        int pid = TryGetProcessId(process);
         ProcessInfo? tracked;
         lock (_lock)
-            tracked = _tracked.FirstOrDefault(p => p.Process == process || p.Process.Id == process.Id);
+            tracked = _tracked.FirstOrDefault(p => p.Process == process || (pid > 0 && TryGetProcessId(p.Process) == pid));
 
         if (tracked is not null)
         {
@@ -234,8 +247,14 @@ public sealed class ClientProcessService : IClientProcessService
         }
         catch (Exception ex)
         {
-            Trace.WriteLine($"Failed to stop process {process.Id}: {ex.Message}");
+            Trace.WriteLine($"Failed to stop process {pid}: {ex.Message}");
         }
+    }
+
+    private static int TryGetProcessId(Process process)
+    {
+        try { return process.Id; }
+        catch { return -1; }
     }
 
     public async Task StopAllAsync()

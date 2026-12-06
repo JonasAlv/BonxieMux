@@ -124,10 +124,9 @@ public sealed class SchedulerService : ISchedulerService, IDisposable
         bool cancelled = false;
         lock (_lock)
         {
-            if (_runningJobTokens.TryGetValue(job.Id, out CancellationTokenSource? cts))
+            if (_runningJobTokens.TryGetValue(job.Id, out CancellationTokenSource? cts) && !cts.IsCancellationRequested)
             {
                 try { cts.Cancel(); } catch { }
-                _runningJobTokens.Remove(job.Id);
                 cancelled = true;
             }
         }

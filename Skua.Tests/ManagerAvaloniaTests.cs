@@ -114,6 +114,96 @@ public sealed class ManagerAvaloniaTests
         Assert.Equal(42, Assert.Single(catalog.Servers).Ping);
     }
 
+    [Fact]
+    public async Task SchedulerService_AbortJob_KeepsRunningStateUntilExecutionUnwinds()
+    {
+        string root = Path.Combine(Path.GetTempPath(), $"skua-scheduler-abort-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(root);
+
+        try
+        {
+            ScheduledJobStore store = new(root, root);
+            TaskCompletionSource<bool> entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            TaskCompletionSource<bool> releaseUnwind = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            int runCount = 0;
+            BlockingArmyRunner blockingRunner = new(entered, releaseUnwind, () => Interlocked.Increment(ref runCount));
+            BlockingArmyStore blockingStore = new();
+
+            ScheduledJobExecutor executor = new(
+                CreateNoOp<IAccountStore>(),
+                CreateNoOp<IClientProcessService>(),
+                blockingStore,
+                blockingRunner,
+                store);
+            using SchedulerService service = new(store, executor);
+
+            ScheduledJob job = new()
+            {
+                Name = "Abort Race Job",
+                Target = new ScheduleTargetConfig { TargetType = ScheduleTargetType.ArmyQueuePreset, TargetName = "Squad" }
+            };
+            service.AddJob(job);
+
+            int stopEvents = 0;
+            service.JobStatusChanged += (_, _, kind) =>
+            {
+                if (kind == JobStatusKind.Stopped)
+                    Interlocked.Increment(ref stopEvents);
+            };
+
+            Task firstRun = service.RunJobNowAsync(job);
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(2));
+
+            service.AbortJob(job);
+            Assert.Equal(1, stopEvents);
+
+            // Second AbortJob or RunJobNowAsync while firstRun is still unwinding must not re-run or re-emit Stopped.
+            service.AbortJob(job);
+            Assert.Equal(1, stopEvents);
+            await service.RunJobNowAsync(job);
+            Assert.Equal(1, runCount);
+
+            releaseUnwind.SetResult(true);
+            await firstRun.WaitAsync(TimeSpan.FromSeconds(2));
+
+            // Once unwound, the token is removed and the job can be run again.
+            await service.RunJobNowAsync(job);
+            Assert.Equal(2, runCount);
+        }
+        finally
+        {
+            try { Directory.Delete(root, recursive: true); } catch { }
+        }
+    }
+
+    private sealed class BlockingArmyStore : IArmyQueueStore
+    {
+        public Dictionary<string, ArmyQueueConfig> LoadPresets() => new() { ["Squad"] = new() { Name = "Squad", Steps = [new ArmyQueueStep()] } };
+        public ArmyQueueConfig? GetPreset(string name) => new() { Name = name, Steps = [new ArmyQueueStep()] };
+        public void SavePreset(ArmyQueueConfig preset) { }
+        public void DeletePreset(string name) { }
+        public ArmyQueueConfig LoadActiveQueue() => new() { Name = "Active" };
+        public void SaveActiveQueue(ArmyQueueConfig config) { }
+    }
+
+    private sealed class BlockingArmyRunner(
+        TaskCompletionSource<bool> entered,
+        TaskCompletionSource<bool> releaseUnwind,
+        Action onRun) : IArmyQueueRunner
+    {
+        public Task RunAsync(
+            ArmyQueueConfig queue,
+            IArmyQueueRunObserver? observer,
+            Func<string, string, CancellationToken, Task>? onStepStarted,
+            CancellationToken ct)
+        {
+            onRun();
+            entered.TrySetResult(true);
+            return releaseUnwind.Task;
+        }
+    }
+
     private sealed class ImmediateDispatcher : IDispatcherService
     {
         public bool CheckAccess() => true;

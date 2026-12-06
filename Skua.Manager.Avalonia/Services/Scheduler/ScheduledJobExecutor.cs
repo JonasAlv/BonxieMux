@@ -277,7 +277,15 @@ public sealed class ScheduledJobExecutor
                 throw new InvalidOperationException($"Failed to launch client process for account '{acc.Username}'.");
 
             observer.OnLog($"Client process started (PID: {proc.Id}). Waiting for completion...");
-            await proc.WaitForExitAsync(token).ConfigureAwait(false);
+            try
+            {
+                await proc.WaitForExitAsync(token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested)
+            {
+                try { await _clientProcessService.StopAsync(proc).ConfigureAwait(false); } catch { }
+                throw;
+            }
 
             observer.OnLog($"Client process (PID: {proc.Id}) exited with code {proc.ExitCode}.");
 
