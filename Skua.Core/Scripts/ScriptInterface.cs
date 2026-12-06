@@ -1211,10 +1211,11 @@ public partial class ScriptInterface : IScriptInterface, IScriptInterfaceManager
         Servers.DisconnectForRelogin();
         Log($"Waiting {delay}ms for re-login.");
         DogNotice.Working(Player.Kicked ? "Kicked from the game: logging back in" : "Logged out: logging back in", (int)Math.Ceiling(delay / 1000.0));
-        Task task = Schedule(delay, async _ =>
+        Task task = Task.Run(async () =>
         {
             try
             {
+                await Task.Delay(delay, reloginCts.Token).ConfigureAwait(false);
                 reloginCts.Token.ThrowIfCancellationRequested();
                 Stats.Relogins++;
                 bool relogged = await Servers.EnsureRelogin(reloginCts.Token);
@@ -1253,7 +1254,8 @@ public partial class ScriptInterface : IScriptInterface, IScriptInterfaceManager
         });
         lock (_reloginLock)
         {
-            _reloginTask = task;
+            if (ReferenceEquals(_reloginCTS, reloginCts))
+                _reloginTask = task;
         }
     }
 

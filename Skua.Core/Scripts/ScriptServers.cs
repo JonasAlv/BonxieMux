@@ -552,8 +552,6 @@ public partial class ScriptServers : ObservableRecipient, IScriptServers
             try { Flash.Call("loadPolicyFile", ip, 5588); } catch { }
             try { Flash.Call("killLoginModals"); } catch { }
             ConnectIP(ip);
-
-            Wait.ForTrue(() => !Manager.ShouldExit && Player.Playing && Flash.IsWorldLoaded, Options.LoginTimeout / 100);
             bool connected = Player.Playing;
             ReloginLog(connected ? "Relogin by IP successful." : "Relogin by IP failed.");
             return connected;
@@ -616,8 +614,6 @@ public partial class ScriptServers : ObservableRecipient, IScriptServers
             try { Flash.Call("loadPolicyFile", server.IP, port); } catch { }
             try { Flash.Call("killLoginModals"); } catch { }
             ConnectToServer(JsonConvert.SerializeObject(server));
-
-            Wait.ForTrue(() => !Manager.ShouldExit && Player.Playing && Flash.IsWorldLoaded, Options.LoginTimeout / 100);
             bool connected = Player.Playing;
             ReloginLog(connected ? $"Relogin successful on {server.Name}." : $"Relogin failed on {server.Name}.");
             return connected;
@@ -892,9 +888,9 @@ public partial class ScriptServers : ObservableRecipient, IScriptServers
                         if (!connectedDirect)
                         {
                             if (targetServer.Port > 0)
-                                ConnectIP(targetServer.IP, targetServer.Port);
+                                Flash.CallGameFunction("connectTo", targetServer.IP, targetServer.Port);
                             else
-                                ConnectIP(targetServer.IP);
+                                Flash.CallGameFunction("connectTo", targetServer.IP);
                         }
                     }
 

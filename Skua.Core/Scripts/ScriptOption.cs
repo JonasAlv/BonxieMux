@@ -541,7 +541,10 @@ public partial class ScriptOption : ObservableRecipient, IScriptOption, IOptionD
 
     private void ScriptStopped(ScriptOption recipient, ScriptStoppedMessage message)
     {
-        recipient.AutoRelogin = false;
+        using (BeginSharedOptionApply())
+        {
+            recipient.AutoRelogin = false;
+        }
         recipient.AggroAllMonsters = false;
         recipient.AggroMonsters = false;
         recipient.SkipCutscenes = false;
@@ -1746,12 +1749,15 @@ public partial class ScriptOption : ObservableRecipient, IScriptOption, IOptionD
     public void ResetToDefault()
     {
         ScriptOption defaults = new(_lazyFlash);
-        foreach (PropertyInfo pi in GetType().GetProperties())
+        using (BeginSharedOptionApply())
         {
-            if (!pi.CanWrite || (_scriptRunning && pi.Name == nameof(LagKiller)) || pi.Name is nameof(CanRenderFullQuality) or nameof(StageQuality) or nameof(AcceptACDrops) or nameof(HeadlessMode) or nameof(OptionDictionary) or nameof(CustomName) or nameof(CustomGuild) or nameof(NameColor) or nameof(GuildColor) or nameof(RescueAllies) or nameof(AllowThisAccountToRescue) or nameof(RescueDelayMinutes) or nameof(RescueDeathsBeforeCalling) or nameof(RescueCooldownEnabled) or nameof(RescueCooldownMinutes) or nameof(RescueHelperDeathLimit) or nameof(RescueHoldLimitMinutes) or nameof(RescueUseBossLoadout))
-                continue;
+            foreach (PropertyInfo pi in GetType().GetProperties())
+            {
+                if (!pi.CanWrite || (_scriptRunning && pi.Name == nameof(LagKiller)) || pi.Name is nameof(CanRenderFullQuality) or nameof(StageQuality) or nameof(AcceptACDrops) or nameof(HeadlessMode) or nameof(OptionDictionary) or nameof(CustomName) or nameof(CustomGuild) or nameof(NameColor) or nameof(GuildColor) or nameof(RescueAllies) or nameof(AllowThisAccountToRescue) or nameof(RescueDelayMinutes) or nameof(RescueDeathsBeforeCalling) or nameof(RescueCooldownEnabled) or nameof(RescueCooldownMinutes) or nameof(RescueHelperDeathLimit) or nameof(RescueHoldLimitMinutes) or nameof(RescueUseBossLoadout))
+                    continue;
 
-            pi.SetValue(this, pi.GetValue(defaults), null);
+                pi.SetValue(this, pi.GetValue(defaults), null);
+            }
         }
     }
 

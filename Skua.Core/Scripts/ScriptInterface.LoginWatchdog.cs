@@ -392,6 +392,8 @@ public partial class ScriptInterface
         CancellationTokenSource? previousCts;
         lock (_reloginLock)
         {
+            if (_wdBusy)
+                return;
             if (_disposed || Servers.IsIntentionalLogout)
             {
                 _waitForLogin = false;
@@ -404,8 +406,8 @@ public partial class ScriptInterface
         }
         if (previousCts is not null)
         {
+            // Only cancel here; the owning Relogin task disposes previousCts in its finally block.
             try { previousCts.Cancel(); } catch (ObjectDisposedException) { }
-            try { previousCts.Dispose(); } catch { }
         }
         try
         {
@@ -488,6 +490,8 @@ public partial class ScriptInterface
                 return;
             }
 
+            if (_wdBusy)
+                return;
             if (_disposed || Servers.IsIntentionalLogout)
             {
                 _waitForLogin = false;
@@ -551,7 +555,9 @@ public partial class ScriptInterface
             }
             lock (_reloginLock)
             {
-                if (_disposed || Servers.IsIntentionalLogout)
+                if (_wdBusy)
+                return;
+            if (_disposed || Servers.IsIntentionalLogout)
                     return;
                 _waitForLogin = true;
             }
@@ -562,6 +568,8 @@ public partial class ScriptInterface
                 WdLog(" stopping the script; it starts again once back in game.");
                 await Manager.StopScript();
             }
+            if (_wdBusy)
+                return;
             if (_disposed || Servers.IsIntentionalLogout)
             {
                 _waitForLogin = false;

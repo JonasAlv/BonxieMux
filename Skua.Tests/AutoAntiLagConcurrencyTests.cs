@@ -1,4 +1,6 @@
+using CommunityToolkit.Mvvm.Messaging;
 using Skua.Core.Interfaces;
+using Skua.Core.Messaging;
 using Skua.Core.Models;
 using Skua.Core.Scripts;
 using System.Collections.Concurrent;
@@ -127,5 +129,21 @@ public sealed class AutoAntiLagConcurrencyTests
             result = default;
             return false;
         }
+    }
+
+    [Fact]
+    public void ScriptStoppedAndResetToDefaultClearAutoReloginLocally()
+    {
+        BlockingFlashUtil flash = new();
+        using ScriptOption options = new(new Lazy<IFlashUtil>(() => flash), new TestSettingsService());
+        options.AutoRelogin = true;
+        Assert.True(options.AutoRelogin);
+
+        StrongReferenceMessenger.Default.Send(new ScriptStoppedMessage(), (int)MessageChannels.ScriptStatus);
+        Assert.False(options.AutoRelogin);
+
+        options.AutoRelogin = true;
+        options.ResetToDefault();
+        Assert.False(options.AutoRelogin);
     }
 }
