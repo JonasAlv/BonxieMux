@@ -1,14 +1,19 @@
-<UserControl xmlns="https://github.com/avaloniaui"
-             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-             x:Class="Skua.Shared.Avalonia.Controls.Shell.TopbarPopupPanel"
-             x:Name="Root">
-    <Border Classes="topbar-popup"
-            Background="{DynamicResource SkuaSurfaceBrush}"
-            BorderBrush="{DynamicResource SkuaBorderBrush}"
-            BorderThickness="{DynamicResource UiBorderThin}"
-            CornerRadius="{DynamicResource UiRadiusCard}"
-            Padding="0">
-        <ContentPresenter Content="{Binding Content, ElementName=Root}" />
-    </Border>
-</UserControl>
+<ContentControl xmlns="https://github.com/avaloniaui"
+                xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                xmlns:shell="clr-namespace:Skua.Shared.Avalonia.Controls.Shell"
+                x:Class="Skua.Shared.Avalonia.Controls.Shell.TopbarPopupPanel">
+    <ContentControl.Template>
+        <ControlTemplate TargetType="shell:TopbarPopupPanel">
+            <Border Classes="topbar-popup"
+                    Background="{DynamicResource SkuaSurfaceBrush}"
+                    BorderBrush="{DynamicResource SkuaBorderBrush}"
+                    BorderThickness="{DynamicResource UiBorderThin}"
+                    CornerRadius="{DynamicResource UiRadiusCard}"
+                    Padding="0">
+                <ContentPresenter Content="{TemplateBinding Content}"
+                                  ContentTemplate="{TemplateBinding ContentTemplate}" />
+            </Border>
+        </ControlTemplate>
+    </ContentControl.Template>
+</ContentControl>
 
