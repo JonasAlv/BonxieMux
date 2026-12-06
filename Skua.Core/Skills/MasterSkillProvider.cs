@@ -139,7 +139,7 @@ public class MasterSkillProvider : ISkillProvider
 
     private void Configure()
     {
-        N = IScriptInterface.Instance.Player.CurrentClass?.Name?.ToLower() ?? "";
+        N = P?.CurrentClass?.Name?.ToLowerInvariant() ?? "";
         _activeRoutine = ClassRoutineCache.GetRoutine(N);
         X = 0;
     }
@@ -333,6 +333,7 @@ public static class ClassRoutineCache
 
     public static IClassRoutine GetRoutine(string className)
     {
+        className = className?.ToLowerInvariant() ?? "";
         int[] seq = Sequences.TryGetValue(className, out var res) ? res : new[] { 1, 2, 3, 4 };
         
         foreach (var mapping in LogicMappings)

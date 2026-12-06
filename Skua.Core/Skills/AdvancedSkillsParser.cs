@@ -89,10 +89,10 @@ public static class AdvancedSkillsParser
             if (trimmed.Length > 1)
             {
                 string rulesPart = trimmed[1..].Trim();
-                bool hasSkipFlag = rulesPart.EndsWith('S') || rulesPart.EndsWith('s');
+                ParsedSkillStep parsed = SkillRuleParser.Parse(rulesPart);
                 List<SkillRuleJson>? rules = ParseRules(rulesPart, out string multiAuraOperator);
                 skill.Rules = rules?.Count > 0 ? rules : null;
-                skill.SkipOnMatch = hasSkipFlag;
+                skill.SkipOnMatch = parsed.ShouldSkip;
                 if (SkillRuleText.HasOr(rulesPart))
                     skill.RuleOperator = "OR";
 

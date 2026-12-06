@@ -1,3 +1,4 @@
+using Skua.Core.Interfaces;
 using Skua.Core.Models.Skills;
 using Skua.Core.Skills;
 using System.Collections.Generic;
@@ -35,5 +36,51 @@ public sealed class CoreSkillsTests
     {
         IClassRoutine routine = ClassRoutineCache.GetRoutine("Timeless Dark Caster");
         Assert.NotEqual("ChronomancerRoutine", routine.GetType().Name);
+    }
+
+    [Fact]
+    public void SkillRuleParserPreservesFollowingRuleWhenAuraTargetOmitted()
+    {
+        ParsedSkillStep step = SkillRuleParser.Parse("A<\"Buff\" 0 H<50%");
+        Assert.Equal(2, step.Rules.Count);
+        Assert.Equal(ParsedRuleKind.Aura, step.Rules[0].Kind);
+        Assert.Equal("self", step.Rules[0].AuraTarget);
+        Assert.Equal(ParsedRuleKind.Health, step.Rules[1].Kind);
+        Assert.Equal(50f, step.Rules[1].Value);
+    }
+
+    [Fact]
+    public void SkillRuleParserAndAdvancedSkillsParserDoNotSetShouldSkipOnAuraEndingInS()
+    {
+        ParsedSkillStep step = SkillRuleParser.Parse("A<Chaos");
+        Assert.False(step.ShouldSkip);
+        SkillRuleJson aura = Assert.Single(AdvancedSkillsParser.ParseSkillString("1 A<Chaos")[0].Rules!);
+        Assert.Equal("Chaos", aura.AuraName);
+        Assert.False(AdvancedSkillsParser.ParseSkillString("1 A<Chaos")[0].SkipOnMatch);
+
+        Assert.True(SkillRuleParser.Parse("A<Chaos S").ShouldSkip);
+        Assert.True(AdvancedSkillsParser.ParseSkillString("1 A<Chaos S")[0].SkipOnMatch);
+    }
+
+    [Fact]
+    public void ClassRoutineCacheGetRoutineIsCaseInsensitive()
+    {
+        IClassRoutine mixed = ClassRoutineCache.GetRoutine("Void Highlord");
+        IClassRoutine lower = ClassRoutineCache.GetRoutine("void highlord");
+        Assert.Equal(lower.GetType(), mixed.GetType());
+        Assert.Equal("VoidHighlordRoutine", mixed.GetType().Name);
+    }
+
+    [Fact]
+    public void MasterSkillProviderInitUsesInjectedPlayerWithoutStaticInstance()
+    {
+        var provider = new MasterSkillProvider();
+        provider.Init(
+            CoreEngineTests.NoopProxy<IScriptPlayer>.Create(),
+            CoreEngineTests.NoopProxy<IScriptSelfAuras>.Create(),
+            CoreEngineTests.NoopProxy<IScriptTargetAuras>.Create(),
+            CoreEngineTests.NoopProxy<IScriptCombat>.Create(),
+            CoreEngineTests.NoopProxy<IFlashUtil>.Create());
+        Assert.False(provider.OnTargetReset());
     }
 }

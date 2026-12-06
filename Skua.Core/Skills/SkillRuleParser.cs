@@ -39,7 +39,7 @@ internal static class SkillRuleParser
 
         List<ParsedSkillRule> rules = new();
         MultiAuraOperator multiAuraOp = MultiAuraOperator.And;
-        bool shouldSkip = rulesPart[^1] is 's' or 'S';
+        bool shouldSkip = false;
         bool hasOr = SkillRuleText.HasOr(rulesPart);
 
         int pos = 0;
@@ -129,6 +129,7 @@ internal static class SkillRuleParser
 
             if (rulesPart[pos] is 's' or 'S')
             {
+                shouldSkip = true;
                 pos++;
                 continue;
             }
@@ -266,10 +267,22 @@ internal static class SkillRuleParser
         if (pos >= s.Length || !char.IsLetter(s[pos]))
             return "self";
 
-        int targetStart = pos;
-        while (pos < s.Length && char.IsLetter(s[pos]))
-            pos++;
+        int targetEnd = pos;
+        while (targetEnd < s.Length && char.IsLetter(s[targetEnd]))
+            targetEnd++;
 
-        return s[targetStart..pos].Contains("TARGET", StringComparison.OrdinalIgnoreCase) ? "target" : "self";
+        ReadOnlySpan<char> token = s.AsSpan(pos, targetEnd - pos);
+        if (token.Equals("TARGET", StringComparison.OrdinalIgnoreCase))
+        {
+            pos = targetEnd;
+            return "target";
+        }
+        if (token.Equals("SELF", StringComparison.OrdinalIgnoreCase))
+        {
+            pos = targetEnd;
+            return "self";
+        }
+
+        return "self";
     }
 }

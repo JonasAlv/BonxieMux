@@ -16,8 +16,7 @@ public class AdvancedSkillContainer : ObservableRecipient, IAdvancedSkillContain
     private readonly string _defaultSkillsSetsPath;
     private readonly string _userSkillsSetsPath;
     private CancellationTokenSource? _saveCts;
-    private Task? _saveTask;
-    private AdvancedSkillsConfigJson? _jsonConfig;
+    private readonly List<Task> _inFlightIoTasks = new();
     private string? _loadedFilePath;
 
     public List<AdvancedSkill> LoadedSkills
@@ -98,38 +97,58 @@ public class AdvancedSkillContainer : ObservableRecipient, IAdvancedSkillContain
             _saveCts?.Cancel();
             cts = new CancellationTokenSource();
             _saveCts = cts;
-            _saveTask = Task.Run(() => RunSerializedAsync(ct =>
+            TrackIoTask(Task.Run(() => RunSerializedAsync(ct =>
             {
                 _CopyDefaultSkills();
-                LoadSkillsInternal(ct, notify: false);
+                LoadSkillsInternal(ct, notify: false, acquireGate: false);
                 return Task.CompletedTask;
-            }, cts, notifyAfterGate: true));
+            }, cts, notifyAfterGate: true)));
         }
     }
 
-    public void LoadSkills() => LoadSkillsInternal(CancellationToken.None, notify: true);
+    public void LoadSkills() => LoadSkillsInternal(CancellationToken.None, notify: true, acquireGate: true);
 
-    private void LoadSkillsInternal(CancellationToken ct, bool notify)
+    private void LoadSkillsInternal(CancellationToken ct, bool notify, bool acquireGate)
     {
         if (ct.IsCancellationRequested)
             return;
 
-        _loadedFilePath = _userSkillsSetsPath;
-
-        if (!File.Exists(_userSkillsSetsPath))
-            _CopyDefaultSkills();
-
-        if (File.Exists(_userSkillsSetsPath))
+        bool acquired = false;
+        try
         {
-            string fileContent = File.ReadAllText(_userSkillsSetsPath);
-            LoadFromJson(fileContent);
-        }
-        else
-        {
-            lock (_sync)
+            if (acquireGate)
             {
-                Volatile.Write(ref _loadedSkills, new List<AdvancedSkill>());
-                _jsonConfig = null;
+                _ioGate.Wait(ct);
+                acquired = true;
+            }
+
+            _loadedFilePath = _userSkillsSetsPath;
+
+            if (!File.Exists(_userSkillsSetsPath))
+                _CopyDefaultSkills();
+
+            if (File.Exists(_userSkillsSetsPath))
+            {
+                string fileContent = File.ReadAllText(_userSkillsSetsPath);
+                LoadFromJson(fileContent);
+            }
+            else
+            {
+                lock (_sync)
+                {
+                    Volatile.Write(ref _loadedSkills, new List<AdvancedSkill>());
+                }
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            return;
+        }
+        finally
+        {
+            if (acquired)
+            {
+                try { _ioGate.Release(); } catch (ObjectDisposedException) { }
             }
         }
 
@@ -178,7 +197,6 @@ public class AdvancedSkillContainer : ObservableRecipient, IAdvancedSkillContain
 
             lock (_sync)
             {
-                _jsonConfig = parsed;
                 Volatile.Write(ref _loadedSkills, loadedList);
             }
         }
@@ -298,23 +316,18 @@ public class AdvancedSkillContainer : ObservableRecipient, IAdvancedSkillContain
     {
         lock (_sync)
         {
-            if (_jsonConfig == null)
-            {
-                string jsonPath = Path.ChangeExtension(_userSkillsSetsPath, ".json");
-                if (File.Exists(jsonPath))
-                {
-                    string fileContent = File.ReadAllText(jsonPath);
-                    _jsonConfig = JsonSerializer.Deserialize<AdvancedSkillsConfigJson>(fileContent);
-                }
-            }
-
             Dictionary<string, List<string>> result = new();
-            if (_jsonConfig != null)
+            foreach (AdvancedSkill skill in _loadedSkills)
             {
-                foreach (KeyValuePair<string, Dictionary<string, SkillModeJson>> classEntry in _jsonConfig)
+                if (!result.TryGetValue(skill.ClassName, out List<string>? modes))
                 {
-                    result[classEntry.Key] = new List<string>(classEntry.Value.Keys);
+                    modes = new List<string>();
+                    result[skill.ClassName] = modes;
                 }
+
+                string mode = skill.ClassUseMode.ToString();
+                if (!modes.Contains(mode))
+                    modes.Add(mode);
             }
             return result;
         }
@@ -350,12 +363,18 @@ public class AdvancedSkillContainer : ObservableRecipient, IAdvancedSkillContain
             if (!jsonPath.EndsWith(".json"))
                 jsonPath = Path.ChangeExtension(jsonPath, ".json");
 
-            _saveTask = Task.Run(() => RunSerializedAsync(ct =>
+            TrackIoTask(Task.Run(() => RunSerializedAsync(ct =>
             {
                 SaveToJson(jsonPath, snapshot);
                 return Task.CompletedTask;
-            }, cts, notifyAfterGate: false));
+            }, cts, notifyAfterGate: false)));
         }
+    }
+
+    private void TrackIoTask(Task task)
+    {
+        _inFlightIoTasks.RemoveAll(static t => t.IsCompleted);
+        _inFlightIoTasks.Add(task);
     }
 
     private async Task RunSerializedAsync(Func<CancellationToken, Task> work, CancellationTokenSource cts, bool notifyAfterGate)
@@ -382,7 +401,9 @@ public class AdvancedSkillContainer : ObservableRecipient, IAdvancedSkillContain
         finally
         {
             if (acquired)
-                _ioGate.Release();
+            {
+                try { _ioGate.Release(); } catch (ObjectDisposedException) { }
+            }
             lock (_sync)
             {
                 if (ReferenceEquals(_saveCts, cts))
@@ -456,16 +477,21 @@ public class AdvancedSkillContainer : ObservableRecipient, IAdvancedSkillContain
         if (disposing)
         {
             CancellationTokenSource? cts;
-            Task? saveTask;
+            Task[] pendingTasks;
             lock (_sync)
             {
                 _disposed = true;
                 cts = _saveCts;
-                saveTask = _saveTask;
+                pendingTasks = _inFlightIoTasks.Where(static t => !t.IsCompleted).ToArray();
             }
 
             try { cts?.Cancel(); } catch (ObjectDisposedException) { }
-            try { saveTask?.Wait(1000); } catch { }
+            try
+            {
+                if (pendingTasks.Length > 0)
+                    Task.WhenAll(pendingTasks).Wait(2000);
+            }
+            catch { }
             _ioGate.Dispose();
             lock (_sync)
             {
