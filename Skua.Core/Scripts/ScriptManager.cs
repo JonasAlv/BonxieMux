@@ -668,7 +668,7 @@ public partial class ScriptManager : ObservableObject, IScriptManager, IDisposab
         {
             if (_refCache.Count == 0 && Directory.Exists(ClientFileSources.SkuaPluginsDIR))
             {
-                foreach (string file in Directory.EnumerateFiles(ClientFileSources.SkuaPluginsDIR, "*.dll"))
+                foreach (string file in Directory.EnumerateFiles(ClientFileSources.SkuaPluginsDIR, "*.dll", SearchOption.AllDirectories))
                 {
                     if (CanLoadAssembly(file))
                     {

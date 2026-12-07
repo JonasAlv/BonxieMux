@@ -27,16 +27,49 @@ public class PluginManager : IPluginManager
     private const string BuiltInManifestFile = ".builtin-plugins";
     private const string SyncLockFile = ".builtin-sync.lock";
 
+    public static string GetPluginFolderName(string dllOrName)
+    {
+        string name = Path.GetFileNameWithoutExtension(dllOrName).Trim();
+        const string prefix = "Skua.Plugin.";
+        if (name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+            name = name[prefix.Length..];
+
+        char[] invalid = Path.GetInvalidFileNameChars();
+        string cleaned = new string(name.ToLowerInvariant()
+            .Select(ch => invalid.Contains(ch) || ch == Path.DirectorySeparatorChar || ch == Path.AltDirectorySeparatorChar ? '_' : ch)
+            .ToArray());
+        return string.IsNullOrWhiteSpace(cleaned) ? "plugin" : cleaned;
+    }
+
+    public static string GetPluginDataDirectory(ISkuaPlugin plugin)
+    {
+        string? asmDir = Path.GetDirectoryName(plugin.GetType().Assembly.Location);
+        string pluginsRoot = Path.GetFullPath(ClientFileSources.SkuaPluginsDIR)
+            .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
+        if (!string.IsNullOrEmpty(asmDir) &&
+            Path.GetFullPath(asmDir).StartsWith(pluginsRoot, StringComparison.OrdinalIgnoreCase))
+        {
+            Directory.CreateDirectory(asmDir);
+            return asmDir;
+        }
+
+        string fallbackDir = Path.Combine(ClientFileSources.SkuaPluginsDIR, GetPluginFolderName(plugin.OptionsStorage));
+        Directory.CreateDirectory(fallbackDir);
+        return fallbackDir;
+    }
+
     public void Initialize()
     {
-        Directory.CreateDirectory(Path.Combine(ClientFileSources.SkuaPluginsDIR, "options"));
+        Directory.CreateDirectory(ClientFileSources.SkuaPluginsDIR);
 
         string localPluginsDir = Path.Combine(AppContext.BaseDirectory, "plugins");
         if (Directory.Exists(localPluginsDir))
             SyncBuiltInPlugins(localPluginsDir, ClientFileSources.SkuaPluginsDIR);
 
-        Directory.GetFiles(ClientFileSources.SkuaPluginsDIR)
-            .Where(f => f.EndsWith(".dll", StringComparison.OrdinalIgnoreCase))
+        MigrateLooseRootPlugins(ClientFileSources.SkuaPluginsDIR);
+
+        Directory.EnumerateFiles(ClientFileSources.SkuaPluginsDIR, "*.dll", SearchOption.AllDirectories)
+            .Where(f => !IsExcludedPluginSubdir(ClientFileSources.SkuaPluginsDIR, f))
             .ForEach(f =>
             {
                 Exception? e = Load(f);
@@ -45,10 +78,39 @@ public class PluginManager : IPluginManager
             });
     }
 
+    private static bool IsExcludedPluginSubdir(string pluginsRoot, string filePath)
+    {
+        string relative = Path.GetRelativePath(pluginsRoot, filePath);
+        return relative.StartsWith($"options{Path.DirectorySeparatorChar}", StringComparison.OrdinalIgnoreCase) ||
+               relative.StartsWith($"WatchDog{Path.DirectorySeparatorChar}", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static void MigrateLooseRootPlugins(string pluginsRoot)
+    {
+        foreach (string rootDll in Directory.GetFiles(pluginsRoot, "*.dll", SearchOption.TopDirectoryOnly))
+        {
+            string fileName = Path.GetFileName(rootDll);
+            string targetDir = Path.Combine(pluginsRoot, GetPluginFolderName(fileName));
+            string targetPath = Path.Combine(targetDir, fileName);
+            try
+            {
+                Directory.CreateDirectory(targetDir);
+                if (!File.Exists(targetPath))
+                    File.Move(rootDll, targetPath);
+                else
+                    File.Delete(rootDll);
+            }
+            catch (Exception ex)
+            {
+                Trace.WriteLine($"Error migrating plugin '{rootDll}' to '{targetPath}': {ex.Message}");
+            }
+        }
+    }
+
     /// <summary>
-    /// Syncs built-in plugins into <paramref name="userPluginsDir"/> by SHA-256 content hash
+    /// Syncs built-in plugins into <paramref name="userPluginsDir"/>/<c>&lt;plugin&gt;/</c> by SHA-256 content hash
     /// (ignoring filesystem timestamps) and removes previously synced built-ins that are no
-    /// longer shipped, while preserving third-party plugins and <c>options/*.cfg</c>.
+    /// longer shipped, while preserving third-party plugins and per-plugin config files.
     /// </summary>
     public static void SyncBuiltInPlugins(string localPluginsDir, string userPluginsDir)
     {
@@ -62,16 +124,25 @@ public class PluginManager : IPluginManager
         HashSet<string> previousBuiltIns = ReadManifest(manifestPath);
         HashSet<string> currentBuiltIns = new(StringComparer.OrdinalIgnoreCase);
 
-        foreach (string srcFile in Directory.GetFiles(localPluginsDir, "*.dll"))
+        foreach (string srcFile in Directory.EnumerateFiles(localPluginsDir, "*.dll", SearchOption.AllDirectories))
         {
             string fileName = Path.GetFileName(srcFile);
-            currentBuiltIns.Add(fileName);
-            string destFile = Path.Combine(userPluginsDir, fileName);
+            string folderName = GetPluginFolderName(fileName);
+            string relativeDest = Path.Combine(folderName, fileName);
+            currentBuiltIns.Add(relativeDest);
+
+            string destDir = Path.Combine(userPluginsDir, folderName);
+            Directory.CreateDirectory(destDir);
+            string destFile = Path.Combine(destDir, fileName);
 
             try
             {
                 if (!File.Exists(destFile) || !FilesHaveSameSha256(srcFile, destFile))
                     CopyAtomically(srcFile, destFile);
+
+                string legacyRootCopy = Path.Combine(userPluginsDir, fileName);
+                if (File.Exists(legacyRootCopy))
+                    File.Delete(legacyRootCopy);
             }
             catch (Exception ex)
             {
@@ -138,7 +209,7 @@ public class PluginManager : IPluginManager
             {
                 string trimmed = line.Trim();
                 if (!string.IsNullOrEmpty(trimmed))
-                    set.Add(Path.GetFileName(trimmed));
+                    set.Add(trimmed);
             }
         }
         catch (Exception ex)

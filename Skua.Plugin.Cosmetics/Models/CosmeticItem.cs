@@ -34,6 +34,15 @@ public class CosmeticItem : IEquatable<CosmeticItem>
     public bool IsFavorite { get; set; }
 
     [JsonIgnore]
+    public bool IsOwned { get; set; }
+
+    [JsonIgnore]
+    public bool IsInBank { get; set; }
+
+    [JsonIgnore]
+    public string OwnedBadge => IsInBank ? "BANK" : IsOwned ? "INVENTORY" : string.Empty;
+
+    [JsonIgnore]
     public ItemCategory Category
     {
         get

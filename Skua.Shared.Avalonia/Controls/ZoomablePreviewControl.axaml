@@ -1,0 +1,70 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:icons="clr-namespace:Skua.Shared.Avalonia.Controls.Icons"
+             x:Class="Skua.Shared.Avalonia.Controls.ZoomablePreviewControl">
+    <Border x:Name="PreviewHost"
+            Background="{DynamicResource SkuaSurfaceBrush}"
+            BorderBrush="{DynamicResource SkuaBorderBrush}"
+            BorderThickness="{DynamicResource UiBorderThin}"
+            CornerRadius="{DynamicResource UiRadiusControl}"
+            MinHeight="200"
+            VerticalAlignment="Stretch"
+            ClipToBounds="True"
+            HorizontalAlignment="Stretch"
+            PointerWheelChanged="PreviewHost_PointerWheelChanged"
+            PointerPressed="PreviewHost_PointerPressed"
+            PointerMoved="PreviewHost_PointerMoved"
+            PointerReleased="PreviewHost_PointerReleased"
+            PointerCaptureLost="PreviewHost_PointerCaptureLost">
+        <Grid Background="Transparent">
+            <icons:Codicon x:Name="PlaceholderIcon"
+                           Kind="Package"
+                           Width="{DynamicResource UiIconLg}"
+                           Height="{DynamicResource UiIconLg}"
+                           Foreground="{DynamicResource SkuaMutedTextBrush}"
+                           HorizontalAlignment="Center"
+                           VerticalAlignment="Center" />
+
+            <Image x:Name="PreviewImage"
+                   Stretch="Uniform"
+                   RenderTransformOrigin="0.5,0.5"
+                   IsHitTestVisible="False"
+                   HorizontalAlignment="Center"
+                   VerticalAlignment="Center" />
+
+            <StackPanel Orientation="Horizontal"
+                        Spacing="{DynamicResource UiGap2xs}"
+                        Margin="{DynamicResource UiPaddingXs}"
+                        HorizontalAlignment="Right"
+                        VerticalAlignment="Top">
+                <Button Classes="skua-button"
+                        Width="{DynamicResource UiSmallControlHeight}"
+                        Height="{DynamicResource UiSmallControlHeight}"
+                        ToolTip.Tip="Reset Zoom &amp; Pan"
+                        Click="ResetZoom_Click">
+                    <icons:Codicon Kind="Refresh"
+                                   Width="{DynamicResource UiIconXs}"
+                                   Height="{DynamicResource UiIconXs}" />
+                </Button>
+                <Button Classes="skua-button"
+                        Width="{DynamicResource UiSmallControlHeight}"
+                        Height="{DynamicResource UiSmallControlHeight}"
+                        ToolTip.Tip="Zoom Out"
+                        Click="ZoomOut_Click">
+                    <icons:Codicon Kind="ZoomOut"
+                                   Width="{DynamicResource UiIconXs}"
+                                   Height="{DynamicResource UiIconXs}" />
+                </Button>
+                <Button Classes="skua-button"
+                        Width="{DynamicResource UiSmallControlHeight}"
+                        Height="{DynamicResource UiSmallControlHeight}"
+                        ToolTip.Tip="Zoom In"
+                        Click="ZoomIn_Click">
+                    <icons:Codicon Kind="ZoomIn"
+                                   Width="{DynamicResource UiIconXs}"
+                                   Height="{DynamicResource UiIconXs}" />
+                </Button>
+            </StackPanel>
+        </Grid>
+    </Border>
+</UserControl>

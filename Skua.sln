@@ -38,6 +38,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Skua.Backend", "Skua.Backen
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Skua.Tests", "Skua.Tests\Skua.Tests.csproj", "{D53FC910-8001-4D0C-BD0C-632394F04DF0}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Skua.Plugin.Bank", "Skua.Plugin.Bank\Skua.Plugin.Bank.csproj", "{37C2B157-08D9-47DC-9078-D9F58AE504AD}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -211,6 +213,18 @@ Global
 		{D53FC910-8001-4D0C-BD0C-632394F04DF0}.Release|x64.Build.0 = Release|x64
 		{D53FC910-8001-4D0C-BD0C-632394F04DF0}.Release|x86.ActiveCfg = Release|x86
 		{D53FC910-8001-4D0C-BD0C-632394F04DF0}.Release|x86.Build.0 = Release|x86
+		{37C2B157-08D9-47DC-9078-D9F58AE504AD}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{37C2B157-08D9-47DC-9078-D9F58AE504AD}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{37C2B157-08D9-47DC-9078-D9F58AE504AD}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{37C2B157-08D9-47DC-9078-D9F58AE504AD}.Debug|x64.Build.0 = Debug|Any CPU
+		{37C2B157-08D9-47DC-9078-D9F58AE504AD}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{37C2B157-08D9-47DC-9078-D9F58AE504AD}.Debug|x86.Build.0 = Debug|Any CPU
+		{37C2B157-08D9-47DC-9078-D9F58AE504AD}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{37C2B157-08D9-47DC-9078-D9F58AE504AD}.Release|Any CPU.Build.0 = Release|Any CPU
+		{37C2B157-08D9-47DC-9078-D9F58AE504AD}.Release|x64.ActiveCfg = Release|Any CPU
+		{37C2B157-08D9-47DC-9078-D9F58AE504AD}.Release|x64.Build.0 = Release|Any CPU
+		{37C2B157-08D9-47DC-9078-D9F58AE504AD}.Release|x86.ActiveCfg = Release|Any CPU
+		{37C2B157-08D9-47DC-9078-D9F58AE504AD}.Release|x86.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE

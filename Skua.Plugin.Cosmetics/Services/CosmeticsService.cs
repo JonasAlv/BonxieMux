@@ -7,6 +7,7 @@ using System.Linq;
 using System.Net.Http;
 using System.Threading;
 using System.Threading.Tasks;
+using Avalonia.Media.Imaging;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using Skua.Core.Interfaces;
@@ -97,18 +98,36 @@ public class CosmeticsService : IDisposable
                 }
             }
 
-            List<CosmeticSet>? sets = _storage.LoadSets();
-            if (sets != null)
-            {
-                SavedSets.Clear();
-                foreach (var s in sets)
-                    SavedSets.Add(s);
-            }
+            EnsureAccountSetsLoaded(raiseEvent: false);
         }
         catch (Exception ex)
         {
             _bot.Log($"[CosmeticsService] Error loading favorites/sets: {ex.Message}");
         }
+    }
+
+    private string _loadedAccountKey = string.Empty;
+
+    private string CurrentAccountKey =>
+        CosmeticsStorage.GetAccountKey(_bot.Player.LoggedIn ? _bot.Player.Username : null);
+
+    public void EnsureAccountSetsLoaded(bool raiseEvent = true)
+    {
+        string accountKey = CurrentAccountKey;
+        if (string.Equals(_loadedAccountKey, accountKey, StringComparison.Ordinal))
+            return;
+
+        _loadedAccountKey = accountKey;
+        SavedSets.Clear();
+        List<CosmeticSet>? sets = _storage.LoadSets(accountKey);
+        if (sets != null)
+        {
+            foreach (CosmeticSet s in sets)
+                SavedSets.Add(s);
+        }
+
+        if (raiseEvent)
+            SetsUpdated?.Invoke();
     }
 
     public void CaptureOriginalStateIfEmpty()
@@ -416,15 +435,31 @@ public class CosmeticsService : IDisposable
 
     public void AddSavedSet(CosmeticSet set)
     {
+        EnsureAccountSetsLoaded(raiseEvent: false);
+        if (string.IsNullOrWhiteSpace(set.Id))
+            set.Id = Guid.NewGuid().ToString("N");
         SavedSets.Add(set);
+        SaveSets();
+        SetsUpdated?.Invoke();
+    }
+
+    public void RenameSavedSet(CosmeticSet set, string newName)
+    {
+        string trimmed = newName.Trim();
+        if (string.IsNullOrEmpty(trimmed) || string.Equals(set.Name, trimmed, StringComparison.Ordinal))
+            return;
+
+        set.Name = trimmed;
         SaveSets();
         SetsUpdated?.Invoke();
     }
 
     public void RemoveSavedSet(CosmeticSet set)
     {
+        EnsureAccountSetsLoaded(raiseEvent: false);
         if (SavedSets.Remove(set))
         {
+            _storage.DeleteSetPreviews(CurrentAccountKey, set.Id);
             SaveSets();
             SetsUpdated?.Invoke();
         }
@@ -434,7 +469,7 @@ public class CosmeticsService : IDisposable
     {
         try
         {
-            _storage.SaveSets(SavedSets.ToList());
+            _storage.SaveSets(SavedSets.ToList(), CurrentAccountKey);
         }
         catch (Exception ex)
         {
@@ -442,7 +477,202 @@ public class CosmeticsService : IDisposable
         }
     }
 
-    public void Equip(CosmeticItem item)
+    public Bitmap? TryLoadCachedSetPreview(string setId)
+    {
+        try { return _storage.LoadSetStaticPreview(CurrentAccountKey, setId); }
+        catch { return null; }
+    }
+
+    public void SaveCachedSetPreview(string setId, Bitmap bitmap)
+    {
+        try { _storage.SaveSetStaticPreview(CurrentAccountKey, setId, bitmap); }
+        catch { }
+    }
+
+    public IReadOnlyList<Bitmap>? TryLoadCachedSetAnimation(string setId)
+    {
+        try { return _storage.LoadSetAnimationFrames(CurrentAccountKey, setId); }
+        catch { return null; }
+    }
+
+    public void SaveCachedSetAnimation(string setId, IReadOnlyList<Bitmap> frames)
+    {
+        try { _storage.SaveSetAnimationFrames(CurrentAccountKey, setId, frames); }
+        catch { }
+    }
+
+    public void DeleteCachedSetPreviews(string setId)
+    {
+        try { _storage.DeleteSetPreviews(CurrentAccountKey, setId); }
+        catch { }
+    }
+
+    public bool AutoShowOwned { get; set; } = true;
+
+    // AQW rejects back-to-back item/bank requests with "Please slow down. Last action was too soon!",
+    // so every server-touching cosmetic action is serialized and spaced through this gate.
+    private static readonly TimeSpan ServerActionSpacing = TimeSpan.FromMilliseconds(1500);
+    private readonly object _serverActionLock = new();
+    private DateTime _lastServerActionUtc = DateTime.MinValue;
+    private string _bankLoadAttemptedFor = string.Empty;
+
+    private void WaitForServerActionSlot()
+    {
+        TimeSpan wait = _lastServerActionUtc + ServerActionSpacing - DateTime.UtcNow;
+        if (wait > TimeSpan.Zero)
+            Thread.Sleep(wait);
+        _lastServerActionUtc = DateTime.UtcNow;
+    }
+
+    public bool EnsureBankLoaded()
+    {
+        if (!_bot.Player.LoggedIn)
+            return false;
+
+        if (_bot.Bank.Loaded || _bot.Bank.Items.Count > 0)
+            return true;
+
+        lock (_serverActionLock)
+        {
+            if (_bot.Bank.Loaded || _bot.Bank.Items.Count > 0)
+                return true;
+
+            // Only request the bank once per account session; an empty bank never sets Items.Count > 0,
+            // and re-requesting it on every Show is what triggered the server rate limit.
+            string accountKey = CurrentAccountKey;
+            if (string.Equals(_bankLoadAttemptedFor, accountKey, StringComparison.Ordinal))
+                return false;
+            _bankLoadAttemptedFor = accountKey;
+
+            try
+            {
+                WaitForServerActionSlot();
+                _bot.Flash.CallGameFunction("getBank");
+                DateTime deadline = DateTime.UtcNow.AddSeconds(4);
+                while (DateTime.UtcNow < deadline && !_bot.Bank.Loaded && _bot.Bank.Items.Count == 0)
+                    Thread.Sleep(100);
+                _lastServerActionUtc = DateTime.UtcNow;
+            }
+            catch { }
+        }
+
+        return _bot.Bank.Loaded || _bot.Bank.Items.Count > 0;
+    }
+
+    public void RefreshOwnedStatus(IEnumerable<CosmeticItem> items)
+    {
+        if (!_bot.Player.LoggedIn)
+        {
+            foreach (CosmeticItem item in items)
+            {
+                item.IsOwned = false;
+                item.IsInBank = false;
+            }
+            return;
+        }
+
+        HashSet<int> invIds = _bot.Inventory.Items.Select(i => i.ID).ToHashSet();
+        HashSet<int> bankIds = _bot.Bank.Items.Select(i => i.ID).ToHashSet();
+
+        foreach (CosmeticItem item in items)
+        {
+            bool inInv = invIds.Contains(item.ID);
+            bool inBank = !inInv && bankIds.Contains(item.ID);
+            item.IsOwned = inInv || inBank;
+            item.IsInBank = inBank;
+        }
+    }
+
+    private bool EnsureItemInInventoryForServer(CosmeticItem item, string actionVerb)
+    {
+        if (!_bot.Player.LoggedIn)
+            return false;
+
+        if (_bot.Inventory.TryGetItem(item.ID, out InventoryItem? invItem) && invItem is not null)
+        {
+            if (invItem.Upgrade && !_bot.Player.IsMember)
+            {
+                _bot.Log($"[Cosmetics] {item.Name} requires Membership to {actionVerb}.");
+                return false;
+            }
+
+            return true;
+        }
+
+        // Only consult the bank for items we already know are banked (or when the bank was never read),
+        // so showing unowned catalog items stays purely client-side with zero server traffic.
+        if (!item.IsInBank && (_bot.Bank.Loaded || _bot.Bank.Items.Count > 0))
+            return false;
+
+        EnsureBankLoaded();
+        if (_bot.Bank.TryGetItem(item.ID, out InventoryItem? bankItem) && bankItem is not null)
+        {
+            if (bankItem.Upgrade && !_bot.Player.IsMember)
+            {
+                _bot.Log($"[Cosmetics] {item.Name} is in Bank but requires Membership to {actionVerb}.");
+                return false;
+            }
+
+            if (!_bot.Inventory.HasSpaceFor(bankItem))
+            {
+                _bot.Log($"[Cosmetics] Inventory full ({_bot.Inventory.UsedSlots}/{_bot.Inventory.Slots}): cannot unbank {item.Name} to {actionVerb}.");
+                return false;
+            }
+
+            _bot.Log($"[Cosmetics] Unbanking {item.Name} to {actionVerb}...");
+            bool moved;
+            lock (_serverActionLock)
+            {
+                WaitForServerActionSlot();
+                moved = _bot.Bank.ToInventory(bankItem);
+                _lastServerActionUtc = DateTime.UtcNow;
+            }
+
+            if (!moved)
+            {
+                _bot.Log($"[Cosmetics] Failed to unbank {item.Name}.");
+                return false;
+            }
+
+            item.IsInBank = false;
+            item.IsOwned = true;
+            return true;
+        }
+
+        return false;
+    }
+
+    public bool TryWearOwnedItem(CosmeticItem item)
+    {
+        if (!EnsureItemInInventoryForServer(item, "Show"))
+            return false;
+
+        lock (_serverActionLock)
+        {
+            WaitForServerActionSlot();
+            _bot.Send.Packet($"%xt%zm%wearItem%{_bot.Map.RoomID}%{item.ID}%");
+        }
+        return true;
+    }
+
+    public bool TryEquipRealItem(CosmeticItem item)
+    {
+        if (!EnsureItemInInventoryForServer(item, "Equip"))
+            return false;
+
+        if (_bot.Inventory.TryGetItem(item.ID, out InventoryItem? invItem) && invItem is { Equipped: true })
+            return true;
+
+        lock (_serverActionLock)
+        {
+            WaitForServerActionSlot();
+            _bot.Inventory.EquipItem(item.ID);
+            _lastServerActionUtc = DateTime.UtcNow;
+        }
+        return true;
+    }
+
+    public void Equip(CosmeticItem item, bool allowServerShow = true, bool equipReal = false)
     {
         if (!_bot.Player.LoggedIn)
         {
@@ -454,17 +684,35 @@ public class CosmeticsService : IDisposable
 
         try
         {
-            dynamic val = new ExpandoObject();
-            val.sFile = item.Path;
-            val.sLink = item.Link;
-            val.sType = (item.Category == ItemCategory.Armor || item.Category == ItemCategory.Class) ? "Armor" : item.CategoryString;
-            val.sMeta = item.Meta ?? string.Empty;
-            string itemGroup = (item.ItemGroup == "ar") ? "co" : item.ItemGroup;
+            if (equipReal)
+            {
+                if (!TryEquipRealItem(item))
+                {
+                    _bot.Log($"[Cosmetics] Cannot equip {item.Name}: not owned or could not unbank.");
+                    return;
+                }
+                _bot.Log($"[Cosmetics] Equipped real {item.DisplayCategory}: {item.Name}");
+            }
+            else if (allowServerShow && AutoShowOwned && TryWearOwnedItem(item))
+            {
+                _bot.Log($"[Cosmetics] Showing owned {item.DisplayCategory} (wearItem): {item.Name}");
+            }
+            else
+            {
+                dynamic val = new ExpandoObject();
+                val.sFile = item.Path;
+                val.sLink = item.Link;
+                val.sType = (item.Category == ItemCategory.Armor || item.Category == ItemCategory.Class) ? "Armor" : item.CategoryString;
+                val.sMeta = item.Meta ?? string.Empty;
+                string itemGroup = (item.ItemGroup == "ar") ? "co" : item.ItemGroup;
 
-            _bot.Flash.SetGameObject($"world.myAvatar.objData.eqp[{itemGroup}]", val);
-            _bot.Flash.CallGameFunction("world.myAvatar.loadMovieAtES", itemGroup, val.sFile, val.sLink);
+                _bot.Flash.SetGameObject($"world.myAvatar.objData.eqp[{itemGroup}]", val);
+                _bot.Flash.CallGameFunction("world.myAvatar.loadMovieAtES", itemGroup, val.sFile, val.sLink);
+                _bot.Log($"[Cosmetics] Equipping {item.DisplayCategory}: {item.Name}");
+            }
 
-            switch (itemGroup.ToLowerInvariant())
+            string slotKey = (item.ItemGroup == "ar") ? "co" : item.ItemGroup;
+            switch (slotKey.ToLowerInvariant())
             {
                 case "co":
                 case "ar":
@@ -488,7 +736,6 @@ public class CosmeticsService : IDisposable
             }
 
             VisualsUpdated?.Invoke();
-            _bot.Log($"[Cosmetics] Equipping {item.DisplayCategory}: {item.Name}");
         }
         catch (Exception ex)
         {
@@ -496,11 +743,14 @@ public class CosmeticsService : IDisposable
         }
     }
 
-    public async Task EquipSetAsync(CosmeticSet set, CancellationToken cancellationToken = default)
+    public async Task EquipSetAsync(CosmeticSet set, CancellationToken cancellationToken = default, bool equipReal = false)
     {
         if (!_bot.Player.LoggedIn) return;
 
         CaptureOriginalColorsIfEmpty();
+
+        if (equipReal || AutoShowOwned)
+            EnsureBankLoaded();
 
         if (set.Gender.HasValue)
         {
@@ -512,7 +762,8 @@ public class CosmeticsService : IDisposable
         foreach (CosmeticItem item in CosmeticsMappingHelpers.EnumerateNonNullSlots(set))
         {
             cancellationToken.ThrowIfCancellationRequested();
-            Equip(item);
+            Equip(item, allowServerShow: !equipReal, equipReal: equipReal);
+            // Server-side spacing is enforced by WaitForServerActionSlot; this only paces client-side swf loads.
             await Task.Delay(140, cancellationToken).ConfigureAwait(false);
         }
 
@@ -933,6 +1184,9 @@ public class CosmeticsService : IDisposable
 
         CaptureOriginalColorsIfEmpty();
 
+        if (AutoShowOwned)
+            EnsureBankLoaded();
+
         try
         {
             if (baseColor.HasValue)
@@ -956,9 +1210,9 @@ public class CosmeticsService : IDisposable
 
             if (reloadGear)
             {
-                if (CurrentVisualSet.Armor != null) Equip(CurrentVisualSet.Armor);
-                if (CurrentVisualSet.Helm != null) Equip(CurrentVisualSet.Helm);
-                if (CurrentVisualSet.Cape != null) Equip(CurrentVisualSet.Cape);
+                if (CurrentVisualSet.Armor != null) Equip(CurrentVisualSet.Armor, allowServerShow: false);
+                if (CurrentVisualSet.Helm != null) Equip(CurrentVisualSet.Helm, allowServerShow: false);
+                if (CurrentVisualSet.Cape != null) Equip(CurrentVisualSet.Cape, allowServerShow: false);
             }
 
             _bot.Log("[Cosmetics] Palette colors updated.");
@@ -987,6 +1241,84 @@ public class CosmeticsService : IDisposable
         {
             return (0, 0, 0, 0, 0, 0);
         }
+    }
+
+    public async Task<(bool success, string message)> SaveColorsToServerAsync(
+        int? baseColor,
+        int? trimColor,
+        int? accColor,
+        int? eyeColor,
+        int? skinColor,
+        int? hairColor)
+    {
+        if (!_bot.Player.LoggedIn)
+            return (false, "You must be logged in.");
+
+        var (curB, curT, curA, curE, curS, curH) = GetCurrentColors();
+        int b = baseColor ?? curB;
+        int t = trimColor ?? curT;
+        int a = accColor ?? curA;
+        int e = eyeColor ?? curE;
+        int s = skinColor ?? curS;
+        int h = hairColor ?? curH;
+
+        int hairId = 1;
+        try
+        {
+            int currentHairId = _bot.Flash.GetGameObject<int>("world.myAvatar.objData.HairID");
+            if (currentHairId > 0)
+                hairId = currentHairId;
+        }
+        catch { }
+
+        SetColors(b, t, a, e, s, h, reloadGear: false);
+
+        string prevMap = _bot.Map.FullName;
+        string prevCell = string.IsNullOrWhiteSpace(_bot.Player.Cell) ? "Enter" : _bot.Player.Cell;
+        string prevPad = string.IsNullOrWhiteSpace(_bot.Player.Pad) ? "Spawn" : _bot.Player.Pad;
+
+        bool alreadyInCustomizeRoom =
+            string.Equals(_bot.Map.Name, "yulgar", StringComparison.OrdinalIgnoreCase) &&
+            string.Equals(_bot.Player.Cell, "Room", StringComparison.OrdinalIgnoreCase);
+
+        DateTime joinedAt = DateTime.UtcNow;
+        if (!alreadyInCustomizeRoom)
+        {
+            string privateYulgar = $"yulgar-{Random.Shared.Next(100000, 999999)}";
+            _bot.Log($"[Cosmetics] Hopping to {privateYulgar} (Room/Center) to save colors...");
+            _bot.Map.Join(privateYulgar, "Room", "Center");
+
+            DateTime deadline = DateTime.UtcNow.AddSeconds(8);
+            while (DateTime.UtcNow < deadline &&
+                   (!string.Equals(_bot.Map.Name, "yulgar", StringComparison.OrdinalIgnoreCase) || !_bot.Map.Loaded || _bot.Map.RoomID <= 0))
+            {
+                await Task.Delay(150).ConfigureAwait(false);
+            }
+
+            if (!string.Equals(_bot.Map.Name, "yulgar", StringComparison.OrdinalIgnoreCase) || _bot.Map.RoomID <= 0)
+                return (false, "Could not join private yulgar to save colors.");
+
+            joinedAt = DateTime.UtcNow;
+        }
+
+        int roomId = _bot.Map.RoomID;
+        _bot.Send.Packet($"%xt%zm%changeArmorColor%{roomId}%{b}%{t}%{a}%");
+        await Task.Delay(800).ConfigureAwait(false);
+        _bot.Send.Packet($"%xt%zm%changeColor%{roomId}%{s}%{h}%{e}%{hairId}%1%");
+
+        if (!alreadyInCustomizeRoom && !string.IsNullOrWhiteSpace(prevMap))
+        {
+            TimeSpan elapsed = DateTime.UtcNow - joinedAt;
+            TimeSpan minCooldown = TimeSpan.FromMilliseconds(5200);
+            if (elapsed < minCooldown)
+                await Task.Delay(minCooldown - elapsed).ConfigureAwait(false);
+
+            _bot.Log($"[Cosmetics] Returning to {prevMap} ({prevCell}/{prevPad})...");
+            _bot.Map.Join(prevMap, prevCell, prevPad);
+        }
+
+        _bot.Log("[Cosmetics] Saved Armor & Character colors to server.");
+        return (true, "Saved colors to server!");
     }
 
     public void SwapGender(char? targetGender = null, bool force = false)

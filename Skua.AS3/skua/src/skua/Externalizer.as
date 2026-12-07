@@ -4,6 +4,7 @@ import flash.external.ExternalInterface;
 import skua.api.Auras;
 import skua.api.Combat;
 import skua.api.Inventory;
+import skua.api.ItemPreview;
 import skua.api.Monster;
 import skua.api.Player;
 import skua.api.Server;
@@ -124,6 +125,9 @@ public class Externalizer {
         this.addCallback("syncStageQuality", Main.syncStageQuality);
         this.addCallback("syncRenderState", Main.syncRenderState);
         this.addCallback("clearSpFXQueues", Modules.clearAllSpFXQueues);
+        this.addCallback("requestItemPreview", ItemPreview.requestItemPreview);
+        this.addCallback("requestSetPreview", ItemPreview.requestSetPreview);
+        this.addCallback("requestSetAnimationPreview", ItemPreview.requestSetAnimationPreview);
 
         // Remote Registry
         this.addCallback("lnkCreate", RemoteRegistry.ext_create);

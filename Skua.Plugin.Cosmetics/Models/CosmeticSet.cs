@@ -1,12 +1,30 @@
 using System;
+using System.ComponentModel;
 using Newtonsoft.Json;
 
 namespace Skua.Plugin.Cosmetics.Models;
 
-public class CosmeticSet
+public class CosmeticSet : INotifyPropertyChanged
 {
+    private string _name = "Default Outfit";
+
+    public event PropertyChangedEventHandler? PropertyChanged;
+
+    [JsonProperty("id")]
+    public string Id { get; set; } = Guid.NewGuid().ToString("N");
+
     [JsonProperty("name")]
-    public string Name { get; set; } = "Default Outfit";
+    public string Name
+    {
+        get => _name;
+        set
+        {
+            if (string.Equals(_name, value, StringComparison.Ordinal))
+                return;
+            _name = value;
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Name)));
+        }
+    }
 
     [JsonProperty("createdAt")]
     public DateTime CreatedAt { get; set; } = DateTime.Now;

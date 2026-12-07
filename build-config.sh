@@ -294,6 +294,7 @@ assemble_payload() {
         "$SCRIPT_DIR/Skua.Plugin.ButlerV5/bin/Release/net10.0/ButlerV5.dll"
         "$SCRIPT_DIR/Skua.Plugin.Cosmetics/bin/Release/net10.0/Skua.Plugin.Cosmetics.dll"
         "$SCRIPT_DIR/Skua.Plugin.Omniscope/bin/Release/net10.0/Skua.Plugin.Omniscope.dll"
+        "$SCRIPT_DIR/Skua.Plugin.Bank/bin/Release/net10.0/Skua.Plugin.Bank.dll"
     )
     for req in "${required_outputs[@]}"; do
         if [[ ! -s "$req" ]]; then
@@ -307,11 +308,13 @@ assemble_payload() {
     [ -f "$APP_BIN/AdvancedSkills.json" ] && cp -f "$APP_BIN/AdvancedSkills.json" "$CURRENT_DIR/"
     [ -f "$SCRIPT_DIR/Skua.Core/ScriptDates.json" ] && cp -f "$SCRIPT_DIR/Skua.Core/ScriptDates.json" "$CURRENT_DIR/"
 
-    # Copy plugins
-    cp -f "$SCRIPT_DIR/Skua.Plugin.DailyTracker/bin/Release/net10.0"/Skua.Plugin.*.dll "$CURRENT_DIR/plugins/"
-    cp -f "$SCRIPT_DIR/Skua.Plugin.ButlerV5/bin/Release/net10.0"/ButlerV5.dll "$CURRENT_DIR/plugins/"
-    cp -f "$SCRIPT_DIR/Skua.Plugin.Cosmetics/bin/Release/net10.0"/Skua.Plugin.Cosmetics.dll "$CURRENT_DIR/plugins/"
-    cp -f "$SCRIPT_DIR/Skua.Plugin.Omniscope/bin/Release/net10.0"/Skua.Plugin.Omniscope.dll "$CURRENT_DIR/plugins/"
+    # Copy plugins into per-plugin folders
+    mkdir -p "$CURRENT_DIR/plugins/dailytracker" "$CURRENT_DIR/plugins/butlerv5" "$CURRENT_DIR/plugins/cosmetics" "$CURRENT_DIR/plugins/omniscope" "$CURRENT_DIR/plugins/bank"
+    cp -f "$SCRIPT_DIR/Skua.Plugin.DailyTracker/bin/Release/net10.0"/Skua.Plugin.DailyTracker.dll "$CURRENT_DIR/plugins/dailytracker/"
+    cp -f "$SCRIPT_DIR/Skua.Plugin.ButlerV5/bin/Release/net10.0"/ButlerV5.dll "$CURRENT_DIR/plugins/butlerv5/"
+    cp -f "$SCRIPT_DIR/Skua.Plugin.Cosmetics/bin/Release/net10.0"/Skua.Plugin.Cosmetics.dll "$CURRENT_DIR/plugins/cosmetics/"
+    cp -f "$SCRIPT_DIR/Skua.Plugin.Omniscope/bin/Release/net10.0"/Skua.Plugin.Omniscope.dll "$CURRENT_DIR/plugins/omniscope/"
+    cp -f "$SCRIPT_DIR/Skua.Plugin.Bank/bin/Release/net10.0"/Skua.Plugin.Bank.dll "$CURRENT_DIR/plugins/bank/"
 
     # Copy skua.swf
     cp -f "$SWF_SOURCE" "$CURRENT_DIR/skua.swf"

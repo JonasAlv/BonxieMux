@@ -74,21 +74,23 @@ public sealed class CoreEngineTests
             File.WriteAllText(userThirdParty, "user-plugin");
             File.WriteAllText(userCfg, "setting=1");
 
-            // Release 1 sync: copies both built-ins and records manifest
+            // Release 1 sync: copies both built-ins into per-plugin folders and records manifest
             PluginManager.SyncBuiltInPlugins(localDir, userDir);
-            Assert.Equal("butler-v1", File.ReadAllText(Path.Combine(userDir, "ButlerV5.dll")));
-            Assert.True(File.Exists(Path.Combine(userDir, "Skua.Plugin.PerfRecorder.dll")));
+            string butlerDest = Path.Combine(userDir, "butlerv5", "ButlerV5.dll");
+            string perfDest = Path.Combine(userDir, "perfrecorder", "Skua.Plugin.PerfRecorder.dll");
+            Assert.Equal("butler-v1", File.ReadAllText(butlerDest));
+            Assert.True(File.Exists(perfDest));
 
             // Release 2: update ButlerV5 content with an OLDER mtime, and remove PerfRecorder
             File.WriteAllText(localButler, "butler-v2-updated");
             File.SetLastWriteTimeUtc(localButler, new DateTime(2020, 1, 1, 0, 0, 0, DateTimeKind.Utc));
-            File.SetLastWriteTimeUtc(Path.Combine(userDir, "ButlerV5.dll"), new DateTime(2026, 12, 4, 0, 0, 0, DateTimeKind.Utc));
+            File.SetLastWriteTimeUtc(butlerDest, new DateTime(2026, 12, 4, 0, 0, 0, DateTimeKind.Utc));
             File.Delete(localPerf);
 
             PluginManager.SyncBuiltInPlugins(localDir, userDir);
 
-            Assert.Equal("butler-v2-updated", File.ReadAllText(Path.Combine(userDir, "ButlerV5.dll")));
-            Assert.False(File.Exists(Path.Combine(userDir, "Skua.Plugin.PerfRecorder.dll")));
+            Assert.Equal("butler-v2-updated", File.ReadAllText(butlerDest));
+            Assert.False(File.Exists(perfDest));
             Assert.Equal("user-plugin", File.ReadAllText(userThirdParty));
             Assert.Equal("setting=1", File.ReadAllText(userCfg));
         }

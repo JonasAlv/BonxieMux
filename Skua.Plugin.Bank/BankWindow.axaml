@@ -1,0 +1,323 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:shell="clr-namespace:Skua.Shared.Avalonia.Controls.Shell;assembly=Skua.Shared.Avalonia"
+        xmlns:icons="clr-namespace:Skua.Shared.Avalonia.Controls.Icons;assembly=Skua.Shared.Avalonia"
+        xmlns:controls="clr-namespace:Skua.Shared.Avalonia.Controls;assembly=Skua.Shared.Avalonia"
+        xmlns:models="clr-namespace:Skua.Plugin.Bank.Models"
+        x:Class="Skua.Plugin.Bank.BankWindow"
+        Classes="skua"
+        Title="Bank"
+        Width="920" Height="620"
+        MinWidth="760" MinHeight="480"
+        WindowDecorations="None"
+        ExtendClientAreaToDecorationsHint="True"
+        ExtendClientAreaTitleBarHeightHint="{DynamicResource UiTitleBarHeight}"
+        WindowStartupLocation="CenterScreen">
+
+    <Border Classes="window-frame">
+        <Grid RowDefinitions="Auto,Auto,*,Auto">
+            <shell:WindowTitleBar Grid.Row="0" TitleText="Bank" />
+
+            <!-- Search, Filter, Category, Refresh -->
+            <Border Grid.Row="1"
+                    Background="{DynamicResource SkuaSurfaceBrush}"
+                    BorderBrush="{DynamicResource SkuaBorderBrush}"
+                    BorderThickness="0,0,0,1"
+                    Padding="{DynamicResource UiPaddingSm}">
+                <Grid ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="{DynamicResource UiGapSm}">
+                    <TextBox Grid.Column="0"
+                             x:Name="SearchBox"
+                             PlaceholderText="Search bank &amp; inventory..."
+                             Height="{DynamicResource UiControlHeight}"
+                             TextChanged="FilterChanged" />
+
+                    <ComboBox Grid.Column="1"
+                              x:Name="TypeFilterBox"
+                              MinWidth="110"
+                              Height="{DynamicResource UiControlHeight}"
+                              SelectedIndex="0"
+                              SelectionChanged="FilterSelectionChanged">
+                        <ComboBoxItem Content="All Types" />
+                        <ComboBoxItem Content="AC" />
+                        <ComboBoxItem Content="Gold / Free" />
+                        <ComboBoxItem Content="Legend" />
+                    </ComboBox>
+
+                    <ComboBox Grid.Column="2"
+                              x:Name="CategoryBox"
+                              MinWidth="140"
+                              Height="{DynamicResource UiControlHeight}"
+                              SelectedIndex="0"
+                              SelectionChanged="FilterSelectionChanged" />
+
+                    <Button Grid.Column="3"
+                            x:Name="RefreshButton"
+                            Classes="skua-button"
+                            Height="{DynamicResource UiControlHeight}"
+                            Padding="{DynamicResource UiControlPadding}"
+                            ToolTip.Tip="Load / Refresh Bank &amp; Inventory"
+                            Click="Refresh_Click">
+                        <StackPanel Orientation="Horizontal" Spacing="{DynamicResource UiGapXs}">
+                            <icons:Codicon Kind="Refresh"
+                                           Width="{DynamicResource UiIconSm}"
+                                           Height="{DynamicResource UiIconSm}" />
+                            <TextBlock Text="Refresh" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+                </Grid>
+            </Border>
+
+            <!-- Main 3-Column Area -->
+            <Grid Grid.Row="2"
+                  ColumnDefinitions="*,260,*"
+                  ColumnSpacing="{DynamicResource UiGapMd}"
+                  Margin="{DynamicResource UiPaddingLg}">
+
+                <!-- Left: Bank -->
+                <Border Grid.Column="0" Classes="card-flat" Padding="{DynamicResource UiPaddingSm}">
+                    <Grid RowDefinitions="Auto,*,Auto" RowSpacing="{DynamicResource UiGapXs}">
+                        <DockPanel Grid.Row="0">
+                            <TextBlock x:Name="BankHeaderText"
+                                       Text="Bank (0)"
+                                       FontSize="{DynamicResource UiFontHeading}"
+                                       FontWeight="SemiBold"
+                                       Foreground="{DynamicResource SkuaTextBrush}"
+                                       VerticalAlignment="Center"
+                                       DockPanel.Dock="Left" />
+                            <StackPanel Orientation="Horizontal"
+                                        Spacing="{DynamicResource UiGapXs}"
+                                        HorizontalAlignment="Right"
+                                        DockPanel.Dock="Right">
+                                <Button Classes="skua-button"
+                                        Content="All"
+                                        Height="{DynamicResource UiSmallControlHeight}"
+                                        Padding="{DynamicResource UiButtonPadding}"
+                                        Click="BankSelectAll_Click" />
+                                <Button Classes="skua-button"
+                                        Content="None"
+                                        Height="{DynamicResource UiSmallControlHeight}"
+                                        Padding="{DynamicResource UiButtonPadding}"
+                                        Click="BankSelectNone_Click" />
+                            </StackPanel>
+                        </DockPanel>
+
+                        <ListBox Grid.Row="1"
+                                 x:Name="BankList"
+                                 SelectionMode="Multiple"
+                                 SelectionChanged="ListSelectionChanged"
+                                 DoubleTapped="BankList_DoubleTapped">
+                            <ListBox.ItemTemplate>
+                                <DataTemplate x:DataType="models:BankItemRow">
+                                    <Grid ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="{DynamicResource UiGapSm}">
+                                        <TextBlock Grid.Column="0"
+                                                   Text="{Binding Name}"
+                                                   TextTrimming="CharacterEllipsis"
+                                                   Foreground="{DynamicResource SkuaTextBrush}"
+                                                   VerticalAlignment="Center" />
+                                        <TextBlock Grid.Column="1"
+                                                   Text="{Binding QtyText}"
+                                                   FontSize="{DynamicResource UiFontSmall}"
+                                                   Foreground="{DynamicResource SkuaMutedTextBrush}"
+                                                   VerticalAlignment="Center" />
+                                        <TextBlock Grid.Column="2"
+                                                   Text="{Binding LevelText}"
+                                                   FontSize="{DynamicResource UiFontSmall}"
+                                                   Foreground="{DynamicResource SkuaMutedTextBrush}"
+                                                   VerticalAlignment="Center" />
+                                        <TextBlock Grid.Column="3"
+                                                   Text="{Binding TagText}"
+                                                   FontSize="{DynamicResource UiFontMicro}"
+                                                   Foreground="{DynamicResource SkuaAccentBrush}"
+                                                   VerticalAlignment="Center" />
+                                    </Grid>
+                                </DataTemplate>
+                            </ListBox.ItemTemplate>
+                        </ListBox>
+
+                        <TextBlock Grid.Row="2"
+                                   x:Name="BankSlotsText"
+                                   Text="0 / 0 Bank spaces"
+                                   FontSize="{DynamicResource UiFontSmall}"
+                                   Foreground="{DynamicResource SkuaMutedTextBrush}" />
+                    </Grid>
+                </Border>
+
+                <!-- Center: Item Details + Actions -->
+                <Grid Grid.Column="1" RowDefinitions="*,Auto" RowSpacing="{DynamicResource UiGapMd}">
+                    <Border Grid.Row="0" Classes="card-flat" Padding="{DynamicResource UiCardPadding}">
+                        <ScrollViewer VerticalScrollBarVisibility="Auto">
+                            <StackPanel Spacing="{DynamicResource UiGapSm}">
+                                <controls:ZoomablePreviewControl x:Name="PreviewControl" Height="200" />
+                                <TextBlock x:Name="DetailNameText"
+                                           Text="Select an item"
+                                           FontSize="{DynamicResource UiFontHeading}"
+                                           FontWeight="SemiBold"
+                                           TextWrapping="Wrap"
+                                           Foreground="{DynamicResource SkuaTextBrush}" />
+                                <TextBlock x:Name="DetailMetaText"
+                                           Text="Click Bank or Inventory items to inspect, deposit, withdraw, or swap."
+                                           FontSize="{DynamicResource UiFontSmall}"
+                                           TextWrapping="Wrap"
+                                           Foreground="{DynamicResource SkuaMutedTextBrush}" />
+                                <TextBlock x:Name="DetailBadgesText"
+                                           Text=""
+                                           FontSize="{DynamicResource UiFontSmall}"
+                                           FontFamily="{DynamicResource UiFontMono}"
+                                           Foreground="{DynamicResource SkuaAccentBrush}"
+                                           TextWrapping="Wrap" />
+                                <TextBlock x:Name="DetailDescText"
+                                           Text=""
+                                           FontSize="{DynamicResource UiFontSmall}"
+                                           TextWrapping="Wrap"
+                                           Foreground="{DynamicResource SkuaTextBrush}" />
+                            </StackPanel>
+                        </ScrollViewer>
+                    </Border>
+
+                    <StackPanel Grid.Row="1" Spacing="{DynamicResource UiGapSm}">
+                        <Button x:Name="DepositButton"
+                                Classes="skua-button skua-primary"
+                                Height="{DynamicResource UiControlHeight}"
+                                HorizontalAlignment="Stretch"
+                                HorizontalContentAlignment="Center"
+                                Click="Deposit_Click">
+                            <StackPanel Orientation="Horizontal" Spacing="{DynamicResource UiGapXs}">
+                                <icons:Codicon Kind="ArrowLeft"
+                                               Width="{DynamicResource UiIconSm}"
+                                               Height="{DynamicResource UiIconSm}" />
+                                <TextBlock Text="Deposit" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Button>
+
+                        <Button x:Name="WithdrawButton"
+                                Classes="skua-button skua-primary"
+                                Height="{DynamicResource UiControlHeight}"
+                                HorizontalAlignment="Stretch"
+                                HorizontalContentAlignment="Center"
+                                Click="Withdraw_Click">
+                            <StackPanel Orientation="Horizontal" Spacing="{DynamicResource UiGapXs}">
+                                <TextBlock Text="Withdraw" VerticalAlignment="Center" />
+                                <icons:Codicon Kind="ArrowRight"
+                                               Width="{DynamicResource UiIconSm}"
+                                               Height="{DynamicResource UiIconSm}" />
+                            </StackPanel>
+                        </Button>
+
+                        <Button x:Name="SwapButton"
+                                Classes="skua-button"
+                                Height="{DynamicResource UiControlHeight}"
+                                HorizontalAlignment="Stretch"
+                                HorizontalContentAlignment="Center"
+                                ToolTip.Tip="Swap 1 selected Bank item with 1 selected Inventory item"
+                                Click="Swap_Click">
+                            <StackPanel Orientation="Horizontal" Spacing="{DynamicResource UiGapXs}">
+                                <icons:Codicon Kind="ArrowSwap"
+                                               Width="{DynamicResource UiIconSm}"
+                                               Height="{DynamicResource UiIconSm}" />
+                                <TextBlock Text="Swap" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Button>
+                    </StackPanel>
+                </Grid>
+
+                <!-- Right: Inventory -->
+                <Border Grid.Column="2" Classes="card-flat" Padding="{DynamicResource UiPaddingSm}">
+                    <Grid RowDefinitions="Auto,*,Auto" RowSpacing="{DynamicResource UiGapXs}">
+                        <DockPanel Grid.Row="0">
+                            <TextBlock x:Name="InvHeaderText"
+                                       Text="Inventory (0)"
+                                       FontSize="{DynamicResource UiFontHeading}"
+                                       FontWeight="SemiBold"
+                                       Foreground="{DynamicResource SkuaTextBrush}"
+                                       VerticalAlignment="Center"
+                                       DockPanel.Dock="Left" />
+                            <StackPanel Orientation="Horizontal"
+                                        Spacing="{DynamicResource UiGapXs}"
+                                        HorizontalAlignment="Right"
+                                        DockPanel.Dock="Right">
+                                <Button Classes="skua-button"
+                                        Content="All"
+                                        Height="{DynamicResource UiSmallControlHeight}"
+                                        Padding="{DynamicResource UiButtonPadding}"
+                                        Click="InvSelectAll_Click" />
+                                <Button Classes="skua-button"
+                                        Content="None"
+                                        Height="{DynamicResource UiSmallControlHeight}"
+                                        Padding="{DynamicResource UiButtonPadding}"
+                                        Click="InvSelectNone_Click" />
+                            </StackPanel>
+                        </DockPanel>
+
+                        <ListBox Grid.Row="1"
+                                 x:Name="InvList"
+                                 SelectionMode="Multiple"
+                                 SelectionChanged="ListSelectionChanged"
+                                 DoubleTapped="InvList_DoubleTapped">
+                            <ListBox.ItemTemplate>
+                                <DataTemplate x:DataType="models:BankItemRow">
+                                    <Grid ColumnDefinitions="*,Auto,Auto,Auto,Auto" ColumnSpacing="{DynamicResource UiGapSm}">
+                                        <TextBlock Grid.Column="0"
+                                                   Text="{Binding Name}"
+                                                   TextTrimming="CharacterEllipsis"
+                                                   Foreground="{DynamicResource SkuaTextBrush}"
+                                                   VerticalAlignment="Center" />
+                                        <TextBlock Grid.Column="1"
+                                                   Text="{Binding StatusBadge}"
+                                                   FontSize="{DynamicResource UiFontMicro}"
+                                                   Foreground="{DynamicResource SkuaWarningBrush}"
+                                                   VerticalAlignment="Center" />
+                                        <TextBlock Grid.Column="2"
+                                                   Text="{Binding QtyText}"
+                                                   FontSize="{DynamicResource UiFontSmall}"
+                                                   Foreground="{DynamicResource SkuaMutedTextBrush}"
+                                                   VerticalAlignment="Center" />
+                                        <TextBlock Grid.Column="3"
+                                                   Text="{Binding LevelText}"
+                                                   FontSize="{DynamicResource UiFontSmall}"
+                                                   Foreground="{DynamicResource SkuaMutedTextBrush}"
+                                                   VerticalAlignment="Center" />
+                                        <TextBlock Grid.Column="4"
+                                                   Text="{Binding TagText}"
+                                                   FontSize="{DynamicResource UiFontMicro}"
+                                                   Foreground="{DynamicResource SkuaAccentBrush}"
+                                                   VerticalAlignment="Center" />
+                                    </Grid>
+                                </DataTemplate>
+                            </ListBox.ItemTemplate>
+                        </ListBox>
+
+                        <TextBlock Grid.Row="2"
+                                   x:Name="InvSlotsText"
+                                   Text="0 / 0 Item spaces | 0 / 0 Misc spaces"
+                                   FontSize="{DynamicResource UiFontSmall}"
+                                   Foreground="{DynamicResource SkuaMutedTextBrush}" />
+                    </Grid>
+                </Border>
+            </Grid>
+
+            <!-- Bottom Status Bar -->
+            <Border Grid.Row="3"
+                    Background="{DynamicResource SkuaSurfaceBrush}"
+                    BorderBrush="{DynamicResource SkuaBorderBrush}"
+                    BorderThickness="0,1,0,0"
+                    Height="{DynamicResource UiStatusBarHeight}"
+                    Padding="{DynamicResource UiControlPadding}">
+                <DockPanel>
+                    <TextBlock x:Name="CurrencyText"
+                               Text="Gold: 0 | AC: 0"
+                               FontSize="{DynamicResource UiFontSmall}"
+                               Foreground="{DynamicResource SkuaTextBrush}"
+                               VerticalAlignment="Center"
+                               DockPanel.Dock="Left" />
+                    <TextBlock x:Name="StatusText"
+                               Text="Ready"
+                               FontSize="{DynamicResource UiFontSmall}"
+                               Foreground="{DynamicResource SkuaMutedTextBrush}"
+                               VerticalAlignment="Center"
+                               HorizontalAlignment="Right"
+                               DockPanel.Dock="Right" />
+                </DockPanel>
+            </Border>
+        </Grid>
+    </Border>
+</Window>
