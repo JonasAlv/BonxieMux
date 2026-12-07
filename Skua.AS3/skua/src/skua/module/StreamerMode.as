@@ -204,6 +204,9 @@ public class StreamerMode extends Module {
                 data.dOptions["showShadows"] = _savedLitePrefs.showShadows;
                 data.dOptions["groundSelf"] = _savedLitePrefs.groundSelf;
                 _savedLitePrefs = null;
+                try {
+                    game.litePreference.flush();
+                } catch (flushErr:Error) {}
             }
             // Immediately unhide players, nameplates, pets, and ground items in the current room.
             if (game.world != null && game.world.avatars != null) {

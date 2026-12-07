@@ -8,6 +8,7 @@ using System.Collections.Immutable;
 using System.Collections.Specialized;
 using System.Linq.Expressions;
 using System.Reflection;
+using System.Text.Json;
 
 namespace Skua.Core.Scripts;
 
@@ -38,6 +39,9 @@ public partial class ScriptOption : ObservableRecipient, IScriptOption, IOptionD
         {
             if (!_isInitializing && e.PropertyName == nameof(SetFPS) && (IsHeadlessNow() || _isBackgroundThrottled))
                 RequestRenderStateSync(flushGamePref: false);
+
+            if (!_isInitializing && !_suppressUserLagKillerSave && e.PropertyName == nameof(DamageNumbers))
+                HandleDamageNumbersChanged();
 
             if (!_isInitializing && !_isApplyingSharedOption && e.PropertyName is { } propName && GlobalSyncedOptions.Contains(propName))
             {
@@ -79,10 +83,19 @@ public partial class ScriptOption : ObservableRecipient, IScriptOption, IOptionD
     private long _antiLagEpoch;
     private volatile bool _disposed;
 
+    private bool _antiLag;
     public bool AntiLag
     {
-        get => AutoAntiLag;
-        set => AutoAntiLag = value;
+        get => _antiLag;
+        set
+        {
+            if (_antiLag == value)
+                return;
+
+            _antiLag = value;
+            OnPropertyChanged();
+            EvaluateAntiLagState();
+        }
     }
 
     public void ApplySharedAntiLag(bool value)
@@ -139,7 +152,7 @@ public partial class ScriptOption : ObservableRecipient, IScriptOption, IOptionD
             wantAuto = !excluded;
         }
 
-        _manualOrAutoAntiLagDesired = wantAuto;
+        _manualOrAutoAntiLagDesired = wantAuto || _antiLag;
         return _manualOrAutoAntiLagDesired;
     }
 
@@ -212,6 +225,298 @@ public partial class ScriptOption : ObservableRecipient, IScriptOption, IOptionD
         });
     }
 
+    private const string AntiLagBaselineSettingKey = "AntiLagLiteBaseline";
+    private const string StreamerBaselineSettingKey = "StreamerLiteBaseline";
+    private const string DamageNumbersBaselineSettingKey = "DamageNumbersLiteBaseline";
+
+    private sealed record DamageNumbersLiteBaseline(
+        bool DisDmgDisplay,
+        bool DisDmgStrobe);
+
+    private sealed record AntiLagLiteBaseline(
+        bool FreezeMons,
+        bool DisMonAnim,
+        bool DisDmgStrobe,
+        bool DisSelfMAnim,
+        bool DisWepAnim,
+        bool DisSkillAnim,
+        bool DisAuraAnim,
+        bool DisDmgDisplay,
+        string CrowdMode);
+
+    private sealed record StreamerLiteBaseline(
+        bool HideNames,
+        bool HidePlayers,
+        bool DisGround,
+        bool DisHealBubble,
+        bool HideGuild,
+        bool HideSelf,
+        bool ShowNames,
+        bool ShowShadows,
+        bool GroundSelf);
+
+    private AntiLagLiteBaseline? _antiLagBaseline;
+    private StreamerLiteBaseline? _streamerBaseline;
+    private DamageNumbersLiteBaseline? _damageNumbersBaseline;
+
+    private void HandleDamageNumbersChanged()
+    {
+        try
+        {
+            var flash = _lazyFlash.Value;
+            if (flash == null || !flash.IsWorldLoaded)
+                return;
+
+            if (DamageNumbers)
+            {
+                EnsureDamageNumbersBaselineCaptured(flash);
+                flash.SetGameObject("litePreference.data.bDisDmgDisplay", true);
+                flash.SetGameObject("litePreference.data.bDisDmgStrobe", true);
+            }
+            else
+            {
+                RestoreAndClearDamageNumbersBaseline(flash);
+            }
+        }
+        catch { }
+    }
+
+    private void EnsureDamageNumbersBaselineCaptured(IFlashUtil flash)
+    {
+        if (_damageNumbersBaseline != null)
+            return;
+
+        if (TryLoadSetting(DamageNumbersBaselineSettingKey, out DamageNumbersLiteBaseline? stored) && stored != null)
+        {
+            _damageNumbersBaseline = stored;
+            return;
+        }
+
+        try
+        {
+            // If AntiLag already captured the user's true baseline, inherit those values instead of reading forced true.
+            if (TryLoadSetting(AntiLagBaselineSettingKey, out AntiLagLiteBaseline? antiLagStored) && antiLagStored != null)
+            {
+                _damageNumbersBaseline = new DamageNumbersLiteBaseline(antiLagStored.DisDmgDisplay, antiLagStored.DisDmgStrobe);
+            }
+            else
+            {
+                _damageNumbersBaseline = new DamageNumbersLiteBaseline(
+                    DisDmgDisplay: flash.GetGameObject<bool>("litePreference.data.bDisDmgDisplay"),
+                    DisDmgStrobe: flash.GetGameObject<bool>("litePreference.data.bDisDmgStrobe"));
+            }
+
+            SaveSetting(DamageNumbersBaselineSettingKey, _damageNumbersBaseline);
+        }
+        catch { }
+    }
+
+    private bool HasPendingDamageNumbersBaseline() =>
+        _damageNumbersBaseline != null || HasSetting(DamageNumbersBaselineSettingKey);
+
+    private void RestoreAndClearDamageNumbersBaseline(IFlashUtil flash)
+    {
+        DamageNumbersLiteBaseline? baseline = _damageNumbersBaseline;
+        if (baseline == null)
+            TryLoadSetting(DamageNumbersBaselineSettingKey, out baseline);
+
+        if (baseline == null)
+            return;
+
+        try
+        {
+            flash.SetGameObject("litePreference.data.bDisDmgDisplay", baseline.DisDmgDisplay);
+            flash.SetGameObject("litePreference.data.bDisDmgStrobe", baseline.DisDmgStrobe);
+            FlushLitePreferences(flash);
+        }
+        catch { }
+
+        _damageNumbersBaseline = null;
+        ClearSetting(DamageNumbersBaselineSettingKey);
+    }
+
+    private void EnsureAntiLagBaselineCaptured(IFlashUtil flash)
+    {
+        if (_antiLagBaseline != null)
+            return;
+
+        if (TryLoadSetting(AntiLagBaselineSettingKey, out AntiLagLiteBaseline? stored) && stored != null)
+        {
+            _antiLagBaseline = stored;
+            return;
+        }
+
+        try
+        {
+            string? rawCrowd = flash.GetGameObject<string>("litePreference.data.sCrowd");
+            string crowd = string.Equals(rawCrowd, "on", StringComparison.OrdinalIgnoreCase) ? "on" : "off";
+
+            _antiLagBaseline = new AntiLagLiteBaseline(
+                FreezeMons: flash.GetGameObject<bool>("litePreference.data.bFreezeMons"),
+                DisMonAnim: flash.GetGameObject<bool>("litePreference.data.bDisMonAnim"),
+                DisDmgStrobe: flash.GetGameObject<bool>("litePreference.data.bDisDmgStrobe"),
+                DisSelfMAnim: flash.GetGameObject<bool>("litePreference.data.bDisSelfMAnim"),
+                DisWepAnim: flash.GetGameObject<bool>("litePreference.data.bDisWepAnim"),
+                DisSkillAnim: flash.GetGameObject<bool>("litePreference.data.bDisSkillAnim"),
+                DisAuraAnim: flash.GetGameObject<bool>("litePreference.data.bDisAuraAnim"),
+                DisDmgDisplay: flash.GetGameObject<bool>("litePreference.data.bDisDmgDisplay"),
+                CrowdMode: crowd);
+            SaveSetting(AntiLagBaselineSettingKey, _antiLagBaseline);
+        }
+        catch { }
+    }
+
+    private AntiLagLiteBaseline PeekAntiLagBaseline()
+    {
+        if (_antiLagBaseline != null)
+            return _antiLagBaseline;
+
+        if (TryLoadSetting(AntiLagBaselineSettingKey, out AntiLagLiteBaseline? stored) && stored != null)
+        {
+            _antiLagBaseline = stored;
+            return stored;
+        }
+
+        return new AntiLagLiteBaseline(false, false, false, false, false, false, false, false, "off");
+    }
+
+    private void ClearAntiLagBaseline()
+    {
+        _antiLagBaseline = null;
+        ClearSetting(AntiLagBaselineSettingKey);
+    }
+
+    private bool HasPendingAntiLagBaseline() =>
+        _antiLagBaseline != null || HasSetting(AntiLagBaselineSettingKey);
+
+    private void EnsureStreamerBaselineCaptured(IFlashUtil flash)
+    {
+        if (_streamerBaseline != null)
+            return;
+
+        if (TryLoadSetting(StreamerBaselineSettingKey, out StreamerLiteBaseline? stored) && stored != null)
+        {
+            _streamerBaseline = stored;
+            return;
+        }
+
+        try
+        {
+            _streamerBaseline = new StreamerLiteBaseline(
+                HideNames: flash.GetGameObject<bool>("litePreference.data.bHideNames"),
+                HidePlayers: flash.GetGameObject<bool>("litePreference.data.bHidePlayers"),
+                DisGround: flash.GetGameObject<bool>("litePreference.data.bDisGround"),
+                DisHealBubble: flash.GetGameObject<bool>("litePreference.data.bDisHealBubble"),
+                HideGuild: flash.GetGameObject<bool>("litePreference.data.dOptions.hideGuild"),
+                HideSelf: flash.GetGameObject<bool>("litePreference.data.dOptions.hideSelf"),
+                ShowNames: flash.GetGameObject<bool>("litePreference.data.dOptions.showNames"),
+                ShowShadows: flash.GetGameObject<bool>("litePreference.data.dOptions.showShadows"),
+                GroundSelf: flash.GetGameObject<bool>("litePreference.data.dOptions.groundSelf"));
+            SaveSetting(StreamerBaselineSettingKey, _streamerBaseline);
+        }
+        catch { }
+    }
+
+    private bool HasPendingStreamerBaseline() =>
+        _streamerBaseline != null || HasSetting(StreamerBaselineSettingKey);
+
+    private void RestoreAndClearStreamerBaseline(IFlashUtil flash)
+    {
+        StreamerLiteBaseline? baseline = _streamerBaseline;
+        if (baseline == null)
+            TryLoadSetting(StreamerBaselineSettingKey, out baseline);
+
+        if (baseline == null)
+            return;
+
+        try
+        {
+            flash.SetGameObject("litePreference.data.bHideNames", baseline.HideNames);
+            flash.SetGameObject("litePreference.data.bHidePlayers", baseline.HidePlayers);
+            flash.SetGameObject("litePreference.data.bDisGround", baseline.DisGround);
+            flash.SetGameObject("litePreference.data.bDisHealBubble", baseline.DisHealBubble);
+            flash.SetGameObject("litePreference.data.dOptions.hideGuild", baseline.HideGuild);
+            flash.SetGameObject("litePreference.data.dOptions.hideSelf", baseline.HideSelf);
+            flash.SetGameObject("litePreference.data.dOptions.showNames", baseline.ShowNames);
+            flash.SetGameObject("litePreference.data.dOptions.showShadows", baseline.ShowShadows);
+            flash.SetGameObject("litePreference.data.dOptions.groundSelf", baseline.GroundSelf);
+            FlushLitePreferences(flash);
+        }
+        catch { }
+
+        _streamerBaseline = null;
+        ClearSetting(StreamerBaselineSettingKey);
+    }
+
+    private static void FlushLitePreferences(IFlashUtil flash)
+    {
+        try
+        {
+            flash.CallGameFunction("litePreference.flush");
+        }
+        catch { }
+    }
+
+    private bool TryLoadSetting<T>(string key, out T? value)
+    {
+        value = default;
+        if (_settingsService == null)
+            return false;
+
+        try
+        {
+            string? json = _settingsService.Get<string>(key);
+            if (string.IsNullOrWhiteSpace(json))
+                return false;
+
+            value = JsonSerializer.Deserialize<T>(json);
+            return value != null;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private void SaveSetting<T>(string key, T value)
+    {
+        if (_settingsService == null)
+            return;
+
+        try
+        {
+            _settingsService.Set(key, JsonSerializer.Serialize(value));
+        }
+        catch { }
+    }
+
+    private bool HasSetting(string key)
+    {
+        if (_settingsService == null)
+            return false;
+
+        try
+        {
+            return !string.IsNullOrWhiteSpace(_settingsService.Get<string>(key));
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private void ClearSetting(string key)
+    {
+        if (_settingsService == null)
+            return;
+
+        try
+        {
+            _settingsService.Set(key, string.Empty);
+        }
+        catch { }
+    }
+
     private void ApplyFullAntiLagBundle()
     {
         try
@@ -219,6 +524,8 @@ public partial class ScriptOption : ObservableRecipient, IScriptOption, IOptionD
             var flash = _lazyFlash.Value;
             if (flash == null || !flash.IsWorldLoaded)
                 return;
+
+            EnsureAntiLagBaselineCaptured(flash);
 
             _suppressUserLagKillerSave = true;
             try
@@ -326,29 +633,32 @@ public partial class ScriptOption : ObservableRecipient, IScriptOption, IOptionD
                     return;
 
                 var flash = _lazyFlash.Value;
+                AntiLagLiteBaseline baseline = PeekAntiLagBaseline();
 
                 SetSuppressingUserLagKillerSave(() => LagKiller = false);
                 if (flash != null && flash.IsWorldLoaded)
                 {
-                    flash.SetGameObject("litePreference.data.bFreezeMons", false);
-                    flash.SetGameObject("litePreference.data.bDisDmgStrobe", false);
-                    flash.SetGameObject("litePreference.data.bDisSelfMAnim", false);
-                    flash.SetGameObject("litePreference.data.bDisWepAnim", false);
-                    flash.SetGameObject("litePreference.data.bDisAuraAnim", false);
+                    try { flash.Call("clearSpFXQueues"); } catch { }
+                    flash.SetGameObject("litePreference.data.bFreezeMons", baseline.FreezeMons);
+                    flash.SetGameObject("litePreference.data.bDisDmgStrobe", DamageNumbers || baseline.DisDmgStrobe);
+                    flash.SetGameObject("litePreference.data.bDisSelfMAnim", baseline.DisSelfMAnim);
+                    flash.SetGameObject("litePreference.data.bDisWepAnim", baseline.DisWepAnim);
+                    flash.SetGameObject("litePreference.data.bDisAuraAnim", baseline.DisAuraAnim);
                 }
 
                 await Task.Delay(60).ConfigureAwait(false);
                 if (!IsAntiLagRestoreEpochValid(expectedEpoch))
                     return;
 
+                SetSuppressingUserLagKillerSave(() => DamageNumbers = true);
                 if (flash != null && flash.IsWorldLoaded)
                 {
-                    flash.SetGameObject("litePreference.data.bDisDmgDisplay", false);
-                    flash.SetGameObject("litePreference.data.bDisMonAnim", false);
+                    flash.SetGameObject("litePreference.data.bDisDmgDisplay", DamageNumbers || baseline.DisDmgDisplay);
+                    flash.SetGameObject("litePreference.data.bDisDmgStrobe", DamageNumbers || baseline.DisDmgStrobe);
+                    flash.SetGameObject("litePreference.data.bDisMonAnim", baseline.DisMonAnim);
                     if (flash.GetGameObject<bool>("ui.monsterIcon.redX.visible"))
                         flash.CallGameFunction("world.toggleMonsters");
                 }
-                SetSuppressingUserLagKillerSave(() => DamageNumbers = true);
 
                 await Task.Delay(60).ConfigureAwait(false);
                 if (!IsAntiLagRestoreEpochValid(expectedEpoch))
@@ -356,7 +666,7 @@ public partial class ScriptOption : ObservableRecipient, IScriptOption, IOptionD
 
                 SetSuppressingUserLagKillerSave(() => DisableFX = false);
                 if (flash != null && flash.IsWorldLoaded)
-                    flash.SetGameObject("litePreference.data.bDisSkillAnim", false);
+                    flash.SetGameObject("litePreference.data.bDisSkillAnim", baseline.DisSkillAnim);
 
                 await Task.Delay(60).ConfigureAwait(false);
                 if (!IsAntiLagRestoreEpochValid(expectedEpoch))
@@ -364,7 +674,11 @@ public partial class ScriptOption : ObservableRecipient, IScriptOption, IOptionD
 
                 SetSuppressingUserLagKillerSave(() => HidePlayers = false);
                 if (flash != null && flash.IsWorldLoaded)
-                    ApplyCrowdMode(false, "off");
+                {
+                    ApplyCrowdMode(string.Equals(baseline.CrowdMode, "on", StringComparison.OrdinalIgnoreCase), baseline.CrowdMode);
+                    FlushLitePreferences(flash);
+                    ClearAntiLagBaseline();
+                }
 
                 lock (_antiLagSyncLock)
                 {
@@ -385,8 +699,7 @@ public partial class ScriptOption : ObservableRecipient, IScriptOption, IOptionD
         try
         {
             var flash = _lazyFlash.Value;
-            if (flash != null && flash.IsWorldLoaded)
-                flash.SetGameObject("litePreference.data.bDisDmgDisplay", false);
+            AntiLagLiteBaseline baseline = PeekAntiLagBaseline();
 
             _suppressUserLagKillerSave = true;
             try
@@ -404,18 +717,22 @@ public partial class ScriptOption : ObservableRecipient, IScriptOption, IOptionD
             if (flash == null || !flash.IsWorldLoaded)
                 return;
 
-            flash.SetGameObject("litePreference.data.bFreezeMons", false);
-            flash.SetGameObject("litePreference.data.bDisMonAnim", false);
-            flash.SetGameObject("litePreference.data.bDisDmgStrobe", false);
-            flash.SetGameObject("litePreference.data.bDisSelfMAnim", false);
-            flash.SetGameObject("litePreference.data.bDisWepAnim", false);
-            flash.SetGameObject("litePreference.data.bDisSkillAnim", false);
-            flash.SetGameObject("litePreference.data.bDisAuraAnim", false);
+            try { flash.Call("clearSpFXQueues"); } catch { }
+            flash.SetGameObject("litePreference.data.bDisDmgDisplay", DamageNumbers || baseline.DisDmgDisplay);
+            flash.SetGameObject("litePreference.data.bFreezeMons", baseline.FreezeMons);
+            flash.SetGameObject("litePreference.data.bDisMonAnim", baseline.DisMonAnim);
+            flash.SetGameObject("litePreference.data.bDisDmgStrobe", DamageNumbers || baseline.DisDmgStrobe);
+            flash.SetGameObject("litePreference.data.bDisSelfMAnim", baseline.DisSelfMAnim);
+            flash.SetGameObject("litePreference.data.bDisWepAnim", baseline.DisWepAnim);
+            flash.SetGameObject("litePreference.data.bDisSkillAnim", baseline.DisSkillAnim);
+            flash.SetGameObject("litePreference.data.bDisAuraAnim", baseline.DisAuraAnim);
 
             if (flash.GetGameObject<bool>("ui.monsterIcon.redX.visible"))
                 flash.CallGameFunction("world.toggleMonsters");
 
-            ApplyCrowdMode(false, "off");
+            ApplyCrowdMode(string.Equals(baseline.CrowdMode, "on", StringComparison.OrdinalIgnoreCase), baseline.CrowdMode);
+            FlushLitePreferences(flash);
+            ClearAntiLagBaseline();
         }
         catch { }
     }
@@ -448,6 +765,26 @@ public partial class ScriptOption : ObservableRecipient, IScriptOption, IOptionD
             });
         }
 
+        else if (recipient.HasPendingAntiLagBaseline())
+        {
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    await Task.Delay(500).ConfigureAwait(false);
+                    bool stillApplied;
+                    lock (recipient._antiLagSyncLock)
+                    {
+                        stillApplied = recipient._anyAntiLagApplied;
+                    }
+
+                    if (!stillApplied && recipient.HasPendingAntiLagBaseline())
+                        recipient.DisableAntiLagBundle();
+                }
+                catch { }
+            });
+        }
+
         if (recipient.StreamerMode)
         {
             _ = Task.Run(async () =>
@@ -456,6 +793,53 @@ public partial class ScriptOption : ObservableRecipient, IScriptOption, IOptionD
                 {
                     await Task.Delay(1000).ConfigureAwait(false);
                     recipient.ApplyStreamerMode(true);
+                }
+                catch { }
+            });
+        }
+        else if (recipient.HasPendingStreamerBaseline())
+        {
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    await Task.Delay(1000).ConfigureAwait(false);
+                    var flash = recipient._lazyFlash.Value;
+                    if (!recipient.StreamerMode && flash != null && flash.IsWorldLoaded)
+                        recipient.RestoreAndClearStreamerBaseline(flash);
+                }
+                catch { }
+            });
+        }
+
+        if (recipient.DamageNumbers)
+        {
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    await Task.Delay(750).ConfigureAwait(false);
+                    var flash = recipient._lazyFlash.Value;
+                    if (recipient.DamageNumbers && flash != null && flash.IsWorldLoaded)
+                    {
+                        recipient.EnsureDamageNumbersBaselineCaptured(flash);
+                        flash.SetGameObject("litePreference.data.bDisDmgDisplay", true);
+                        flash.SetGameObject("litePreference.data.bDisDmgStrobe", true);
+                    }
+                }
+                catch { }
+            });
+        }
+        else if (!applyCrowd && recipient.HasPendingDamageNumbersBaseline())
+        {
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    await Task.Delay(750).ConfigureAwait(false);
+                    var flash = recipient._lazyFlash.Value;
+                    if (!recipient.DamageNumbers && flash != null && flash.IsWorldLoaded)
+                        recipient.RestoreAndClearDamageNumbersBaseline(flash);
                 }
                 catch { }
             });
@@ -986,7 +1370,7 @@ public partial class ScriptOption : ObservableRecipient, IScriptOption, IOptionD
             if (!_allowTrustedFpsWrite && (Thread.CurrentThread.Name == "Script Thread" || Thread.CurrentThread.IsThreadPoolThread))
                 return;
 
-            if (CommunityToolkit.Mvvm.DependencyInjection.Ioc.Default.GetService<IScriptManager>()?.ScriptRunning != true)
+            if (!_scriptRunning)
                 _userSetFPS = value;
 
             if (_setFPS == value)
@@ -1230,15 +1614,36 @@ public partial class ScriptOption : ObservableRecipient, IScriptOption, IOptionD
     [ObservableProperty]
     private bool _autoHeadlessExcludeGridView = true;
 
+    private bool _headlessMode;
     public bool HeadlessMode
     {
-        get => AutoHeadless;
-        set => AutoHeadless = value;
+        get => _headlessMode;
+        set
+        {
+            bool before;
+            bool nowHeadless;
+            lock (_renderLock)
+            {
+                if (_headlessMode == value)
+                    return;
+
+                before = IsHeadlessNow();
+                _headlessMode = value;
+                nowHeadless = IsHeadlessNow();
+            }
+
+            OnPropertyChanged();
+            if (before != nowHeadless)
+            {
+                OnPropertyChanged(AutoHeadlessActiveChanged);
+                RequestRenderStateSync(flushGamePref: false);
+            }
+        }
     }
 
     public const string AutoHeadlessActiveChanged = "AutoHeadlessActive";
     private bool _autoHeadlessActive;
-    public bool IsHeadlessNow() => _autoHeadlessActive;
+    public bool IsHeadlessNow() => _autoHeadlessActive || _headlessMode;
 
     public void SetAutoHeadless(bool active)
     {
@@ -1553,6 +1958,8 @@ public partial class ScriptOption : ObservableRecipient, IScriptOption, IOptionD
                 var flash = _lazyFlash.Value;
                 if (flash != null)
                 {
+                    if (flash.IsWorldLoaded)
+                        EnsureStreamerBaselineCaptured(flash);
                     flash.Call("setStreamerCustomName", CustomName ?? string.Empty);
                     flash.Call("setStreamerCustomGuild", CustomGuild ?? string.Empty);
                     flash.Call("setStreamerMode", true);
@@ -1564,7 +1971,10 @@ public partial class ScriptOption : ObservableRecipient, IScriptOption, IOptionD
         {
             try
             {
-                _lazyFlash.Value?.Call("setStreamerMode", false);
+                var flash = _lazyFlash.Value;
+                flash?.Call("setStreamerMode", false);
+                if (flash != null && flash.IsWorldLoaded)
+                    RestoreAndClearStreamerBaseline(flash);
             }
             catch { }
 
@@ -1719,7 +2129,7 @@ public partial class ScriptOption : ObservableRecipient, IScriptOption, IOptionD
 
         foreach (PropertyInfo pi in GetType().GetProperties(BindingFlags.Public | BindingFlags.Instance))
         {
-            if (!pi.CanWrite || (_scriptRunning && pi.Name == nameof(LagKiller)) || pi.Name is nameof(CanRenderFullQuality) or nameof(StageQuality) or nameof(AcceptACDrops) or nameof(HeadlessMode) or nameof(OptionDictionary) or nameof(CustomName) or nameof(CustomGuild) or nameof(NameColor) or nameof(GuildColor) or nameof(RescueAllies) or nameof(AllowThisAccountToRescue) or nameof(RescueDelayMinutes) or nameof(RescueDeathsBeforeCalling) or nameof(RescueCooldownEnabled) or nameof(RescueCooldownMinutes) or nameof(RescueHelperDeathLimit) or nameof(RescueHoldLimitMinutes) or nameof(RescueUseBossLoadout))
+            if (!pi.CanWrite || (_scriptRunning && pi.Name == nameof(LagKiller)) || pi.Name is nameof(CanRenderFullQuality) or nameof(StageQuality) or nameof(AcceptACDrops) or nameof(HeadlessMode) or nameof(AntiLag) or nameof(OptionDictionary) or nameof(CustomName) or nameof(CustomGuild) or nameof(NameColor) or nameof(GuildColor) or nameof(RescueAllies) or nameof(AllowThisAccountToRescue) or nameof(RescueDelayMinutes) or nameof(RescueDeathsBeforeCalling) or nameof(RescueCooldownEnabled) or nameof(RescueCooldownMinutes) or nameof(RescueHelperDeathLimit) or nameof(RescueHoldLimitMinutes) or nameof(RescueUseBossLoadout))
                 continue;
             if (_userOptions.ContainsKey(pi.Name))
             {

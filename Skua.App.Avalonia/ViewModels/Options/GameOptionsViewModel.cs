@@ -23,11 +23,11 @@ public class GameOptionsViewModel : BotControlViewModelBase
         "Artix", "Twilly", "Galanoth", "Gravelyn", "Safiria", "Sir Ver", "Sepulchure", "Yorumi", "Alteon", "Espada", "Yokai", "Zorbot"
     };
 
-    private static readonly string[] VisualsOptions = { "LagKiller", "HidePlayers", "OptimizePlayers", "DisableFX", "DisableCollisions", "ShowFPS", "SetFPS" };
+    private static readonly string[] VisualsOptions = { "AntiLag", "LagKiller", "HidePlayers", "OptimizePlayers", "DisableFX", "DisableCollisions", "ShowFPS", "SetFPS" };
     private static readonly string[] TweaksOptions = { "AutoAntiLag", "AutoAntiLagExcludeFocused", "AutoAntiLagExcludeGridView", "AutoMute", "AutoMuteExcludeFocused", "AutoMuteExcludeGridView", "DamageNumbers", "CompactNumbers", "UnitFrameHealth", "MovableTargetFrame" };
     private static readonly string[] HeadlessOptions =
     {
-        "AutoHeadless", "AutoHeadlessExcludeFocused", "AutoHeadlessExcludeGridView"
+        "HeadlessMode", "AutoHeadless", "AutoHeadlessExcludeFocused", "AutoHeadlessExcludeGridView"
     };
     private static readonly string[] CombatOptions = { "AggroMonsters", "AggroAllMonsters", "AttackWithoutTarget", "InfiniteRange", "Magnetise", "HuntDelay", "HuntBuffer", "RestPackets", "SafeTimings" };
     private static readonly string[] DropsOptions = { "AcceptACDrops", "AcceptAllDrops", "RejectAllDrops", "RejectNonACDrops", "PickupACDropsAndSendToBank" };

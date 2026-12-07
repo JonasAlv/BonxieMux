@@ -45,6 +45,7 @@ public class DamageNumbers extends Module {
     private static var _hookedSfc:* = null;
     private static var _ticker:Timer = null;
     private static var _savedNativeDmgDisplay:* = null;
+    private static var _savedNativeDmgStrobe:* = null;
 
     // Colors
     private static const COLOR_HIT:uint           = 0xFFFFFF; // Crisp white (native AQW: 16777215)
@@ -288,10 +289,28 @@ public class DamageNumbers extends Module {
                     if (_savedNativeDmgDisplay === null) {
                         _savedNativeDmgDisplay = Boolean(game.litePreference.data.bDisDmgDisplay);
                     }
+                    if (_savedNativeDmgStrobe === null) {
+                        _savedNativeDmgStrobe = Boolean(game.litePreference.data.bDisDmgStrobe);
+                    }
                     game.litePreference.data.bDisDmgDisplay = true;
-                } else if (_savedNativeDmgDisplay !== null) {
-                    game.litePreference.data.bDisDmgDisplay = Boolean(_savedNativeDmgDisplay);
-                    _savedNativeDmgDisplay = null;
+                    game.litePreference.data.bDisDmgStrobe = true;
+                } else {
+                    var restored:Boolean = false;
+                    if (_savedNativeDmgDisplay !== null) {
+                        game.litePreference.data.bDisDmgDisplay = Boolean(_savedNativeDmgDisplay);
+                        _savedNativeDmgDisplay = null;
+                        restored = true;
+                    }
+                    if (_savedNativeDmgStrobe !== null) {
+                        game.litePreference.data.bDisDmgStrobe = Boolean(_savedNativeDmgStrobe);
+                        _savedNativeDmgStrobe = null;
+                        restored = true;
+                    }
+                    if (restored) {
+                        try {
+                            game.litePreference.flush();
+                        } catch (flushErr:Error) {}
+                    }
                 }
             }
         } catch (err:Error) {}

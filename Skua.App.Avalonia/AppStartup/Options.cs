@@ -24,14 +24,14 @@ internal class Options
     {
         // Global options (synced across all tabs)
         [nameof(IScriptOption.AutoHeadless)] = ("Auto Headless", "(Global) Master switch. Puts all tabs in headless automatically based on focus, using the exclusions below."),
-        [nameof(IScriptOption.AutoHeadlessExcludeFocused)] = ("Exclude focused tab", "(Global) Needs Auto Headless. Focusing a tab disables Auto Headless for that tab."),
-        [nameof(IScriptOption.AutoHeadlessExcludeGridView)] = ("Exclude Grid View", "(Global) Needs Auto Headless. Keeps Grid View tiles out of Auto Headless while the window is focused."),
+        [nameof(IScriptOption.AutoHeadlessExcludeFocused)] = ("Exclude focused tab (Headless)", "(Global) Needs Auto Headless. Focusing a tab disables Auto Headless for that tab."),
+        [nameof(IScriptOption.AutoHeadlessExcludeGridView)] = ("Exclude Grid View (Headless)", "(Global) Needs Auto Headless. Keeps Grid View tiles out of Auto Headless while the window is focused."),
         [nameof(IScriptOption.AutoAntiLag)] = ("Auto Anti-Lag", "(Global) Master switch. Applies the full Anti-Lag bundle (Lag Killer, disabled animations, hidden monsters, Crowd Mode) across all tabs automatically based on focus, using the exclusions below."),
-        [nameof(IScriptOption.AutoAntiLagExcludeFocused)] = ("Exclude focused tab", "(Global) Needs Auto Anti-Lag. Focusing a tab disables Auto Anti-Lag for that tab."),
-        [nameof(IScriptOption.AutoAntiLagExcludeGridView)] = ("Exclude Grid View", "(Global) Needs Auto Anti-Lag. Keeps Grid View tiles out of Auto Anti-Lag while the window is focused."),
+        [nameof(IScriptOption.AutoAntiLagExcludeFocused)] = ("Exclude focused tab (Anti-Lag)", "(Global) Needs Auto Anti-Lag. Focusing a tab disables Auto Anti-Lag for that tab."),
+        [nameof(IScriptOption.AutoAntiLagExcludeGridView)] = ("Exclude Grid View (Anti-Lag)", "(Global) Needs Auto Anti-Lag. Keeps Grid View tiles out of Auto Anti-Lag while the window is focused."),
         [nameof(IScriptOption.AutoMute)] = ("Auto Mute", "(Global) Master switch. Mutes Mugetsu game audio in all tabs automatically based on focus (pauses audio stream and skips sound decoding), using the exclusions below."),
-        [nameof(IScriptOption.AutoMuteExcludeFocused)] = ("Exclude focused tab", "(Global) Needs Auto Mute. Focusing a tab unmutes game audio for that tab."),
-        [nameof(IScriptOption.AutoMuteExcludeGridView)] = ("Exclude Grid View", "(Global) Needs Auto Mute. Keeps Grid View tiles unmuted while the window is focused."),
+        [nameof(IScriptOption.AutoMuteExcludeFocused)] = ("Exclude focused tab (Mute)", "(Global) Needs Auto Mute. Focusing a tab unmutes game audio for that tab."),
+        [nameof(IScriptOption.AutoMuteExcludeGridView)] = ("Exclude Grid View (Mute)", "(Global) Needs Auto Mute. Keeps Grid View tiles unmuted while the window is focused."),
         [nameof(IScriptOption.DamageNumbers)] = (null, "(Global) Show floating damage numbers in combat across all tabs."),
         [nameof(IScriptOption.CompactNumbers)] = (null, "(Global) Format large damage numbers compactly (e.g. 12.5K) across all tabs."),
         [nameof(IScriptOption.UnitFrameHealth)] = (null, "(Global) Show numeric HP/MP values on unit frames across all tabs."),
@@ -45,6 +45,8 @@ internal class Options
         [nameof(IScriptOption.SafeRelogin)] = (null, "(Global) Wait longer between relogin attempts to avoid server rate limits across all tabs."),
 
         // Per-tab Visuals & Performance
+        [nameof(IScriptOption.AntiLag)] = ("Anti-Lag", "Enable the full Anti-Lag bundle (Lag Killer, disabled animations, hidden monsters, Crowd Mode) in this tab only, independent of Auto Anti-Lag."),
+        [nameof(IScriptOption.HeadlessMode)] = ("Headless Mode", "Disable Flash rendering in this tab only, independent of Auto Headless."),
         [nameof(IScriptOption.LagKiller)] = (null, "Hide map background and foreground layers to reduce rendering load in this tab."),
         [nameof(IScriptOption.HidePlayers)] = (null, "Hide other players and their pets in this tab."),
         [nameof(IScriptOption.OptimizePlayers)] = (null, "Reduce visual detail on other players to improve frame rate in this tab."),
@@ -121,7 +123,7 @@ internal class Options
 
         foreach ((string name, Type type) in source.Properties)
         {
-            if (name is nameof(ScriptOption.RescueDelayMinutes) or nameof(ScriptOption.RescueDeathsBeforeCalling) or nameof(ScriptOption.RescueCooldownEnabled) or nameof(ScriptOption.RescueCooldownMinutes) or nameof(ScriptOption.RescueHelperDeathLimit) or nameof(ScriptOption.RescueHoldLimitMinutes) or nameof(ScriptOption.RescueUseBossLoadout) or nameof(IScriptOption.OptionDictionary) or nameof(ObservableRecipient.IsActive) or nameof(IScriptOption.GuildColor) or nameof(IScriptOption.NameColor) or "IsIpcMessageProcessing" or nameof(IScriptOption.ReloginTryDelay) or nameof(IScriptOption.UseFunctionBasedSkills) or nameof(IScriptOption.ReloginServer) or nameof(IScriptOption.StageQuality) or nameof(IScriptOption.CanRenderFullQuality) or nameof(IScriptOption.AutoCrowdMode) or nameof(IScriptOption.HeadlessMode) or nameof(IScriptOption.AntiLag))
+            if (name is nameof(ScriptOption.RescueDelayMinutes) or nameof(ScriptOption.RescueDeathsBeforeCalling) or nameof(ScriptOption.RescueCooldownEnabled) or nameof(ScriptOption.RescueCooldownMinutes) or nameof(ScriptOption.RescueHelperDeathLimit) or nameof(ScriptOption.RescueHoldLimitMinutes) or nameof(ScriptOption.RescueUseBossLoadout) or nameof(IScriptOption.OptionDictionary) or nameof(ObservableRecipient.IsActive) or nameof(IScriptOption.GuildColor) or nameof(IScriptOption.NameColor) or "IsIpcMessageProcessing" or nameof(IScriptOption.ReloginTryDelay) or nameof(IScriptOption.UseFunctionBasedSkills) or nameof(IScriptOption.ReloginServer) or nameof(IScriptOption.StageQuality) or nameof(IScriptOption.CanRenderFullQuality) or nameof(IScriptOption.AutoCrowdMode))
                 continue;
             string binding = name;
             string label = GameOptionTexts.TryGetValue(binding, out (string? Label, string Description) text) && text.Label is not null

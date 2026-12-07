@@ -123,6 +123,7 @@ public class Externalizer {
         this.addCallback("injectScript", Main.injectScript);
         this.addCallback("syncStageQuality", Main.syncStageQuality);
         this.addCallback("syncRenderState", Main.syncRenderState);
+        this.addCallback("clearSpFXQueues", Modules.clearAllSpFXQueues);
 
         // Remote Registry
         this.addCallback("lnkCreate", RemoteRegistry.ext_create);

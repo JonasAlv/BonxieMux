@@ -52,6 +52,8 @@ public class Modules {
             return;
         }
 
+        clearSuppressedSpFXQueues(game, false);
+
         for (var name:String in _modules) {
             var module:Module = _modules[name];
             if (module.enabled) {
@@ -72,6 +74,53 @@ public class Modules {
         registerModule(new StreamerMode());
         registerModule(new DamageNumbers());
         registerModule(new NativeFramesEnhancer());
+    }
+
+    public static function clearAllSpFXQueues():void {
+        try {
+            clearSuppressedSpFXQueues(Main.instance.getGame(), true);
+        } catch (err:Error) {
+        }
+    }
+
+    private static function clearSuppressedSpFXQueues(game:*, force:Boolean):void {
+        try {
+            if (game == null || game.world == null || game.world.avatars == null) {
+                return;
+            }
+            var prefs:* = game.litePreference != null ? game.litePreference.data : null;
+            var disSelf:Boolean = prefs != null && Boolean(prefs.bDisSelfMAnim);
+            var disSkill:Boolean = prefs != null && Boolean(prefs.bDisSkillAnim);
+            var animSelf:Boolean = prefs != null && prefs.dOptions != null && Boolean(prefs.dOptions["animSelf"]);
+            var noShowAnims:Boolean = !Boolean(game.world.showAnimations);
+            var crowdOn:Boolean = Boolean(game.crowdOn);
+
+            if (!force && !disSelf && !disSkill && !noShowAnims && !crowdOn) {
+                return;
+            }
+
+            var avatars:* = game.world.avatars;
+            for (var id:* in avatars) {
+                var avt:* = avatars[id];
+                if (avt == null || avt.pMC == null) {
+                    continue;
+                }
+                var isSelf:Boolean = Boolean(avt.isMyAvatar);
+                var hiddenOther:Boolean = !isSelf && avt.pMC.mcChar != null && !avt.pMC.mcChar.visible;
+                var shouldClear:Boolean = force || noShowAnims || hiddenOther
+                    || (isSelf ? (disSelf || (disSkill && !animSelf)) : (disSkill || crowdOn));
+                if (!shouldClear) {
+                    continue;
+                }
+                if (avt.pMC.clearSpFXQueue != null) {
+                    avt.pMC.clearSpFXQueue();
+                }
+                if (avt.pMC.spFX != null) {
+                    avt.pMC.spFX.strl = "";
+                }
+            }
+        } catch (err:Error) {
+        }
     }
 }
 }
