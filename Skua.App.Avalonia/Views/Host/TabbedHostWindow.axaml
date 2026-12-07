@@ -55,11 +55,13 @@
                                     <Separator />
                                     <MenuItem x:Name="MiscOptionsMenu" Header="Misc Options">
                                         <MenuItem Header="Auto Anti-Lag" ToggleType="CheckBox" StaysOpenOnClick="True" IsChecked="{Binding AutoAntiLag, Mode=TwoWay}"
-                                                  ToolTip.Tip="Applies Anti-Lag across tabs automatically, following the focus and Grid View exclusions." />
+                                                  ToolTip.Tip="(Global) Applies Anti-Lag across all tabs automatically, following the focus and Grid View exclusions." />
                                         <MenuItem Header="Auto Headless" ToggleType="CheckBox" StaysOpenOnClick="True" IsChecked="{Binding AutoHeadless, Mode=TwoWay}"
-                                                  ToolTip.Tip="Puts tabs into Headless Mode automatically, following the focus and Grid View exclusions." />
-                                        <MenuItem Header="Streamer Mode" ToggleType="CheckBox" StaysOpenOnClick="True" IsChecked="{Binding StreamerMode, Mode=TwoWay}" />
-                                        <MenuItem Header="Infinite Range" ToggleType="CheckBox" StaysOpenOnClick="True" IsChecked="{Binding InfiniteRange, Mode=TwoWay}" />
+                                                  ToolTip.Tip="(Global) Puts all tabs into Headless Mode automatically, following the focus and Grid View exclusions." />
+                                        <MenuItem Header="Streamer Mode" ToggleType="CheckBox" StaysOpenOnClick="True" IsChecked="{Binding StreamerMode, Mode=TwoWay}"
+                                                  ToolTip.Tip="(Global) Hide player names, gold, coins, and map info across all tabs for streaming." />
+                                        <MenuItem Header="Infinite Range" ToggleType="CheckBox" StaysOpenOnClick="True" IsChecked="{Binding InfiniteRange, Mode=TwoWay}"
+                                                  ToolTip.Tip="Allow skills and attacks to hit from any distance across all tabs." />
                                     </MenuItem>
                                     <Separator />
                                     <MenuItem Header="Dock All Windows to Tabs" Click="MenuItem_DockAllWindows_Click" />

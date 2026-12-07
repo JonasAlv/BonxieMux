@@ -20,18 +20,78 @@ public sealed record AppSettingChangedMessage(string Key, object? Value);
 
 internal class Options
 {
-    private static readonly Dictionary<string, (string Label, string Description)> HeadlessTexts = new()
+    private static readonly Dictionary<string, (string? Label, string Description)> GameOptionTexts = new()
     {
-        [nameof(IScriptOption.AutoHeadless)] = ("Auto Headless", "(global) Master switch. Puts all tabs in headless automatically based on focus, using the exclusions below."),
-        [nameof(IScriptOption.AutoHeadlessExcludeFocused)] = ("Exclude focused tab", "(global) Needs Auto Headless. Focusing a tab disables Auto Headless for that tab."),
-        [nameof(IScriptOption.AutoHeadlessExcludeGridView)] = ("Exclude Grid View", "(global) Needs Auto Headless. Keeps Grid View tiles out of Auto Headless while the window is focused."),
-        [nameof(IScriptOption.AntiLag)] = ("Anti-Lag", "Manual. Applies the full Anti-Lag bundle (Lag Killer, disabled animations, hidden monsters, Crowd Mode) across all tabs until you turn it off."),
-        [nameof(IScriptOption.AutoAntiLag)] = ("Auto Anti-Lag", "Master switch. Applies Anti-Lag to all tabs automatically based on focus, using the exclusions below."),
-        [nameof(IScriptOption.AutoAntiLagExcludeFocused)] = ("Exclude focused tab", "Needs Auto Anti-Lag. Focusing a tab disables Auto Anti-Lag for that tab."),
-        [nameof(IScriptOption.AutoAntiLagExcludeGridView)] = ("Exclude Grid View", "Needs Auto Anti-Lag. Keeps Grid View tiles out of Auto Anti-Lag while the window is focused."),
-        [nameof(IScriptOption.AutoMute)] = ("Auto Mute", "Master switch. Mutes Mugetsu game audio in all tabs automatically based on focus (pauses audio stream and skips sound decoding), using the exclusions below."),
-        [nameof(IScriptOption.AutoMuteExcludeFocused)] = ("Exclude focused tab", "Needs Auto Mute. Focusing a tab unmutes game audio for that tab."),
-        [nameof(IScriptOption.AutoMuteExcludeGridView)] = ("Exclude Grid View", "Needs Auto Mute. Keeps Grid View tiles unmuted while the window is focused.")
+        // Global options (synced across all tabs)
+        [nameof(IScriptOption.AutoHeadless)] = ("Auto Headless", "(Global) Master switch. Puts all tabs in headless automatically based on focus, using the exclusions below."),
+        [nameof(IScriptOption.AutoHeadlessExcludeFocused)] = ("Exclude focused tab", "(Global) Needs Auto Headless. Focusing a tab disables Auto Headless for that tab."),
+        [nameof(IScriptOption.AutoHeadlessExcludeGridView)] = ("Exclude Grid View", "(Global) Needs Auto Headless. Keeps Grid View tiles out of Auto Headless while the window is focused."),
+        [nameof(IScriptOption.AutoAntiLag)] = ("Auto Anti-Lag", "(Global) Master switch. Applies the full Anti-Lag bundle (Lag Killer, disabled animations, hidden monsters, Crowd Mode) across all tabs automatically based on focus, using the exclusions below."),
+        [nameof(IScriptOption.AutoAntiLagExcludeFocused)] = ("Exclude focused tab", "(Global) Needs Auto Anti-Lag. Focusing a tab disables Auto Anti-Lag for that tab."),
+        [nameof(IScriptOption.AutoAntiLagExcludeGridView)] = ("Exclude Grid View", "(Global) Needs Auto Anti-Lag. Keeps Grid View tiles out of Auto Anti-Lag while the window is focused."),
+        [nameof(IScriptOption.AutoMute)] = ("Auto Mute", "(Global) Master switch. Mutes Mugetsu game audio in all tabs automatically based on focus (pauses audio stream and skips sound decoding), using the exclusions below."),
+        [nameof(IScriptOption.AutoMuteExcludeFocused)] = ("Exclude focused tab", "(Global) Needs Auto Mute. Focusing a tab unmutes game audio for that tab."),
+        [nameof(IScriptOption.AutoMuteExcludeGridView)] = ("Exclude Grid View", "(Global) Needs Auto Mute. Keeps Grid View tiles unmuted while the window is focused."),
+        [nameof(IScriptOption.DamageNumbers)] = (null, "(Global) Show floating damage numbers in combat across all tabs."),
+        [nameof(IScriptOption.CompactNumbers)] = (null, "(Global) Format large damage numbers compactly (e.g. 12.5K) across all tabs."),
+        [nameof(IScriptOption.UnitFrameHealth)] = (null, "(Global) Show numeric HP/MP values on unit frames across all tabs."),
+        [nameof(IScriptOption.MovableTargetFrame)] = (null, "(Global) Allow dragging the native target unit frame and remember its position across all tabs."),
+        [nameof(IScriptOption.StreamerMode)] = (null, "(Global) Hide player names, gold, coins, and map info across all tabs for streaming."),
+        [nameof(IScriptOption.AcceptACDrops)] = ("Accept AC Drops", "(Global) Automatically accept Adventure Coin (AC) tagged item drops across all tabs."),
+        [nameof(IScriptOption.AutoRelogin)] = (null, "(Global) Automatically log back in when disconnected across all tabs."),
+        [nameof(IScriptOption.AutoReloginAny)] = (null, "(Global) Allow relogging into any available server if the preferred server is full or offline across all tabs."),
+        [nameof(ScriptOption.ReloginFallback)] = (null, "(Global) Fall back to another available server when the preferred server fails across all tabs."),
+        [nameof(IScriptOption.RetryRelogin)] = (null, "(Global) Retry failed relogin attempts until Relogin Tries is exhausted across all tabs."),
+        [nameof(IScriptOption.SafeRelogin)] = (null, "(Global) Wait longer between relogin attempts to avoid server rate limits across all tabs."),
+
+        // Per-tab Visuals & Performance
+        [nameof(IScriptOption.LagKiller)] = (null, "Hide map background and foreground layers to reduce rendering load in this tab."),
+        [nameof(IScriptOption.HidePlayers)] = (null, "Hide other players and their pets in this tab."),
+        [nameof(IScriptOption.OptimizePlayers)] = (null, "Reduce visual detail on other players to improve frame rate in this tab."),
+        [nameof(IScriptOption.DisableFX)] = (null, "Disable skill and spell particle effects in this tab."),
+        [nameof(IScriptOption.DisableCollisions)] = (null, "Ignore map collision walls so your character can walk freely in this tab."),
+        [nameof(IScriptOption.ShowFPS)] = (null, "Show the Flash FPS counter overlay in this tab."),
+        [nameof(IScriptOption.SetFPS)] = (null, "Target Flash frame rate (FPS) for this tab when active."),
+
+        // Per-tab Combat & Targeting
+        [nameof(IScriptOption.AggroMonsters)] = (null, "Aggro nearby monsters in the current cell in this tab."),
+        [nameof(IScriptOption.AggroAllMonsters)] = (null, "Aggro all monsters across the map in this tab."),
+        [nameof(IScriptOption.AttackWithoutTarget)] = (null, "Allow skills to fire even when no target is selected in this tab."),
+        [nameof(IScriptOption.InfiniteRange)] = (null, "Allow skills and attacks to hit from any distance in this tab."),
+        [nameof(IScriptOption.Magnetise)] = (null, "Pull targeted monsters to your character's position in this tab."),
+        [nameof(IScriptOption.HuntDelay)] = (null, "Delay in milliseconds between map/cell jumps while hunting in this tab."),
+        [nameof(IScriptOption.HuntBuffer)] = (null, "Extra wait buffer in milliseconds after jumping cells while hunting in this tab."),
+        [nameof(IScriptOption.RestPackets)] = (null, "Use packet-based resting instead of the rest skill in this tab."),
+        [nameof(IScriptOption.SafeTimings)] = (null, "Enforce extra safety delays around game actions in this tab."),
+
+        // Per-tab Drops & Looting
+        [nameof(IScriptOption.AcceptAllDrops)] = (null, "Automatically accept all item drops in this tab."),
+        [nameof(IScriptOption.RejectAllDrops)] = (null, "Automatically reject all item drops in this tab."),
+        [nameof(IScriptOption.RejectNonACDrops)] = (null, "Automatically reject non-AC item drops in this tab."),
+        [nameof(IScriptOption.PickupACDropsAndSendToBank)] = (null, "Pick up AC drops and move them to the bank automatically when safe in this tab."),
+        [nameof(IScriptOption.IgnoreScriptRejectElse)] = (null, "Do not automatically reject unlisted drops when whitelist pickup is active in this tab."),
+
+        // Per-tab Relogin & Network
+        [nameof(IScriptOption.ReloginTries)] = (null, "Maximum number of consecutive relogin attempts before giving up in this tab."),
+        [nameof(IScriptOption.LoginTimeout)] = (null, "Timeout in milliseconds to wait for login and world load in this tab."),
+
+        // Per-tab Watchdog
+        [nameof(IScriptOption.EnableScriptWatchdog)] = (null, "Monitor running scripts for stalls and trigger tiered recovery in this tab."),
+        [nameof(IScriptOption.ScriptWatchdogTimeout)] = (null, "Seconds without script progress before Tier 1 watchdog rescue runs in this tab."),
+        [nameof(IScriptOption.WatchdogAutoRestart)] = (null, "Automatically restart the script if Tier 3 watchdog recovery is reached in this tab."),
+
+        // Per-tab Gameplay & Character
+        [nameof(IScriptOption.ActionDelay)] = (null, "Default delay in milliseconds between game actions in this tab."),
+        [nameof(IScriptOption.DisableDeathAds)] = (null, "Suppress death/resurrection ad popups in this tab."),
+        [nameof(IScriptOption.JoinMapTries)] = (null, "Maximum attempts to join a map before failing in this tab."),
+        [nameof(IScriptOption.LoadTimeout)] = (null, "Timeout in milliseconds to wait for map/shop/quest loads in this tab."),
+        [nameof(IScriptOption.MaximumTries)] = (null, "Default maximum retry count for script actions in this tab."),
+        [nameof(IScriptOption.PrivateNumber)] = (null, "Room number used when Private Rooms is enabled in this tab."),
+        [nameof(IScriptOption.PrivateRooms)] = (null, "Join private numbered rooms by default in this tab."),
+        [nameof(IScriptOption.QuestAcceptAndCompleteTries)] = (null, "Maximum attempts when accepting or turning in quests in this tab."),
+        [nameof(IScriptOption.SkipCutscenes)] = (null, "Automatically skip in-game cutscenes in this tab."),
+        [nameof(IScriptOption.StreamerName)] = (null, "Custom display name used when Streamer Mode is enabled."),
+        [nameof(IScriptOption.WalkSpeed)] = (null, "Character movement speed in this tab.")
     };
 
     internal static GameOptionsViewModel CreateGameOptions(IServiceProvider s)
@@ -54,29 +114,29 @@ internal class Options
         {
             IFlashUtil flash = s.GetRequiredService<IFlashUtil>();
             IScriptMap map = s.GetRequiredService<IScriptMap>();
-            options.Add(new CommandOptionItemViewModel<bool>("Upgrade Name Colour", "1", new RelayCommand<bool>(b => flash.SetGameObject("world.myAvatar.pMC.pname.ti.textColor", b ? 0x8CD5FF : 0xFFFFFF))));
-            options.Add(new CommandOptionItemViewModel<bool>("Staff Name Colour", "1", new RelayCommand<bool>(b => flash.SetGameObject("world.myAvatar.pMC.pname.ti.textColor", b ? 0xFECB38 : 0xFFFFFF))));
-            options.Add(new CommandOptionItemViewModel<IRelayCommand>("Reload Map", "4", new RelayCommand(map.Reload)) { ActionText = "Reload" });
+            options.Add(new CommandOptionItemViewModel<bool>("Upgrade Name Colour", "Preview Upgrade (member) blue name colour on your character in this tab.", "1", new RelayCommand<bool>(b => flash.SetGameObject("world.myAvatar.pMC.pname.ti.textColor", b ? 0x8CD5FF : 0xFFFFFF))));
+            options.Add(new CommandOptionItemViewModel<bool>("Staff Name Colour", "Preview AE Staff gold name colour on your character in this tab.", "1", new RelayCommand<bool>(b => flash.SetGameObject("world.myAvatar.pMC.pname.ti.textColor", b ? 0xFECB38 : 0xFFFFFF))));
+            options.Add(new CommandOptionItemViewModel<IRelayCommand>("Reload Map", "Reload the current map in this tab.", "4", new RelayCommand(map.Reload)) { ActionText = "Reload" });
         }
 
         foreach ((string name, Type type) in source.Properties)
         {
-            if (name is nameof(ScriptOption.RescueDelayMinutes) or nameof(ScriptOption.RescueDeathsBeforeCalling) or nameof(ScriptOption.RescueCooldownEnabled) or nameof(ScriptOption.RescueCooldownMinutes) or nameof(ScriptOption.RescueHelperDeathLimit) or nameof(ScriptOption.RescueHoldLimitMinutes) or nameof(ScriptOption.RescueUseBossLoadout) or nameof(IScriptOption.OptionDictionary) or nameof(ObservableRecipient.IsActive) or nameof(IScriptOption.GuildColor) or nameof(IScriptOption.NameColor) or "IsIpcMessageProcessing" or nameof(IScriptOption.ReloginTryDelay) or nameof(IScriptOption.UseFunctionBasedSkills) or nameof(IScriptOption.ReloginServer) or nameof(IScriptOption.StageQuality) or nameof(IScriptOption.CanRenderFullQuality) or nameof(IScriptOption.AutoCrowdMode))
+            if (name is nameof(ScriptOption.RescueDelayMinutes) or nameof(ScriptOption.RescueDeathsBeforeCalling) or nameof(ScriptOption.RescueCooldownEnabled) or nameof(ScriptOption.RescueCooldownMinutes) or nameof(ScriptOption.RescueHelperDeathLimit) or nameof(ScriptOption.RescueHoldLimitMinutes) or nameof(ScriptOption.RescueUseBossLoadout) or nameof(IScriptOption.OptionDictionary) or nameof(ObservableRecipient.IsActive) or nameof(IScriptOption.GuildColor) or nameof(IScriptOption.NameColor) or "IsIpcMessageProcessing" or nameof(IScriptOption.ReloginTryDelay) or nameof(IScriptOption.UseFunctionBasedSkills) or nameof(IScriptOption.ReloginServer) or nameof(IScriptOption.StageQuality) or nameof(IScriptOption.CanRenderFullQuality) or nameof(IScriptOption.AutoCrowdMode) or nameof(IScriptOption.HeadlessMode) or nameof(IScriptOption.AntiLag))
                 continue;
             string binding = name;
-            if (HeadlessTexts.TryGetValue(binding, out (string Label, string Description) headless))
-            {
-                options.Add(new BindingOptionItemViewModel<bool, OptionSource>(headless.Label, headless.Description, "1", binding, source, new RelayCommand<bool>(b => source.Set(binding, b))));
-                continue;
-            }
+            string label = GameOptionTexts.TryGetValue(binding, out (string? Label, string Description) text) && text.Label is not null
+                ? text.Label
+                : Label(s, binding);
+            string description = GameOptionTexts.TryGetValue(binding, out text) ? text.Description : label;
+
             if (type == typeof(bool))
-                options.Add(new BindingOptionItemViewModel<bool, OptionSource>(Label(s, binding), "1", binding, source, new RelayCommand<bool>(b => source.Set(binding, b))));
+                options.Add(new BindingOptionItemViewModel<bool, OptionSource>(label, description, "1", binding, source, new RelayCommand<bool>(b => source.Set(binding, b))));
             else if (type == typeof(string))
-                options.Add(new BindingOptionItemViewModel<string, OptionSource>(Label(s, binding), "2", binding, source, new RelayCommand<string>(value => source.Set(binding, value))));
+                options.Add(new BindingOptionItemViewModel<string, OptionSource>(label, description, "2", binding, source, new RelayCommand<string>(value => source.Set(binding, value))));
             else if (type == typeof(int))
             {
                 string? suffixText = binding == nameof(IScriptOption.SetFPS) ? "FPS" : binding == nameof(IScriptOption.ScriptWatchdogTimeout) ? "s" : null;
-                options.Add(new BindingOptionItemViewModel<int, OptionSource>(Label(s, binding), "3", binding, source, new RelayCommand<string>(value =>
+                options.Add(new BindingOptionItemViewModel<int, OptionSource>(label, description, "3", binding, source, new RelayCommand<string>(value =>
                 {
                     if (!int.TryParse(value, out int result))
                         return;

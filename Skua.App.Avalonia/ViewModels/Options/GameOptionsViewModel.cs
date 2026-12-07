@@ -24,7 +24,7 @@ public class GameOptionsViewModel : BotControlViewModelBase
     };
 
     private static readonly string[] VisualsOptions = { "LagKiller", "HidePlayers", "OptimizePlayers", "DisableFX", "DisableCollisions", "ShowFPS", "SetFPS" };
-    private static readonly string[] TweaksOptions = { "AntiLag", "AutoAntiLag", "AutoAntiLagExcludeFocused", "AutoAntiLagExcludeGridView", "AutoMute", "AutoMuteExcludeFocused", "AutoMuteExcludeGridView", "DamageNumbers", "CompactNumbers", "UnitFrameHealth", "MovableTargetFrame" };
+    private static readonly string[] TweaksOptions = { "AutoAntiLag", "AutoAntiLagExcludeFocused", "AutoAntiLagExcludeGridView", "AutoMute", "AutoMuteExcludeFocused", "AutoMuteExcludeGridView", "DamageNumbers", "CompactNumbers", "UnitFrameHealth", "MovableTargetFrame" };
     private static readonly string[] HeadlessOptions =
     {
         "AutoHeadless", "AutoHeadlessExcludeFocused", "AutoHeadlessExcludeGridView"
@@ -207,7 +207,7 @@ public class GameOptionsViewModel : BotControlViewModelBase
         if (_reloginServerItem is not null)
             _reloginServerItem.PropertyChanged -= ReloginServerItem_PropertyChanged;
         _reloginServerNames = ServersList;
-        _reloginServerItem = new CBOChoiceOptionItemViewModel("Relogin Server", "Server to log back in to", "ReloginServer",
+        _reloginServerItem = new CBOChoiceOptionItemViewModel("Relogin Server", "(Global) Server to log back in to across all tabs.", "ReloginServer",
             _reloginServerNames, Math.Max(0, _reloginServerNames.IndexOf(SelectedServer ?? string.Empty)));
         _reloginServerItem.PropertyChanged += ReloginServerItem_PropertyChanged;
     }
@@ -226,7 +226,7 @@ public class GameOptionsViewModel : BotControlViewModelBase
 
         _stageQualityItem = new CBOChoiceOptionItemViewModel(
             "Flash Stage Quality",
-            "Flash rendering quality (LOW, MEDIUM, HIGH, AUTO). Enforces your chosen quality on the focused tab, forces unfocused tabs to LOW, and stays synced globally with in-game Visuals.",
+            "(Global) Flash rendering quality (LOW, MEDIUM, HIGH, AUTO). Enforces your chosen quality on the focused tab, forces unfocused tabs to LOW, and stays synced globally with in-game Visuals.",
             nameof(IScriptOption.StageQuality),
             QualityOptions,
             GetStageQualityIndex());

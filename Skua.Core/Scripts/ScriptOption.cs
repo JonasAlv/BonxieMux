@@ -79,30 +79,19 @@ public partial class ScriptOption : ObservableRecipient, IScriptOption, IOptionD
     private long _antiLagEpoch;
     private volatile bool _disposed;
 
-    private bool _antiLag;
     public bool AntiLag
     {
-        get => _antiLag;
-        set
-        {
-            if (!SetProperty(ref _antiLag, value, true))
-                return;
-
-            if (!_isInitializing)
-            {
-                EvaluateAntiLagState();
-                BroadcastSharedCommandToOtherClients("antiLag", nameof(AntiLag), value ? "True" : "False");
-            }
-        }
+        get => AutoAntiLag;
+        set => AutoAntiLag = value;
     }
 
     public void ApplySharedAntiLag(bool value)
     {
-        if (_antiLag == value)
+        if (_autoAntiLag == value)
             return;
 
-        SetProperty(ref _antiLag, value, true);
-        EvaluateAntiLagState();
+        using (BeginSharedOptionApply())
+            AutoAntiLag = value;
     }
 
     [ObservableProperty]
@@ -150,7 +139,7 @@ public partial class ScriptOption : ObservableRecipient, IScriptOption, IOptionD
             wantAuto = !excluded;
         }
 
-        _manualOrAutoAntiLagDesired = _antiLag || wantAuto;
+        _manualOrAutoAntiLagDesired = wantAuto;
         return _manualOrAutoAntiLagDesired;
     }
 
@@ -1701,7 +1690,7 @@ public partial class ScriptOption : ObservableRecipient, IScriptOption, IOptionD
         StringCollection saveOptions = new();
         foreach (PropertyInfo pi in GetType().GetProperties(BindingFlags.Public | BindingFlags.Instance))
         {
-            if (pi.Name is nameof(IsActive) or nameof(CanRenderFullQuality) or nameof(OptionDictionary) or nameof(StageQuality) or nameof(AcceptACDrops) or nameof(HeadlessMode) or nameof(CustomName) or nameof(CustomGuild) or nameof(NameColor) or nameof(GuildColor) or nameof(RescueAllies) or nameof(AllowThisAccountToRescue) or nameof(RescueDelayMinutes) or nameof(RescueDeathsBeforeCalling) or nameof(RescueCooldownEnabled) or nameof(RescueCooldownMinutes) or nameof(RescueHelperDeathLimit) or nameof(RescueHoldLimitMinutes) or nameof(RescueUseBossLoadout))
+            if (pi.Name is nameof(IsActive) or nameof(CanRenderFullQuality) or nameof(OptionDictionary) or nameof(StageQuality) or nameof(AcceptACDrops) or nameof(HeadlessMode) or nameof(AntiLag) or nameof(CustomName) or nameof(CustomGuild) or nameof(NameColor) or nameof(GuildColor) or nameof(RescueAllies) or nameof(AllowThisAccountToRescue) or nameof(RescueDelayMinutes) or nameof(RescueDeathsBeforeCalling) or nameof(RescueCooldownEnabled) or nameof(RescueCooldownMinutes) or nameof(RescueHelperDeathLimit) or nameof(RescueHoldLimitMinutes) or nameof(RescueUseBossLoadout))
                 continue;
             string key = pi.Name;
             object? value = pi.GetValue(this);
@@ -1755,7 +1744,7 @@ public partial class ScriptOption : ObservableRecipient, IScriptOption, IOptionD
         {
             foreach (PropertyInfo pi in GetType().GetProperties(BindingFlags.Public | BindingFlags.Instance))
             {
-                if (!pi.CanWrite || (_scriptRunning && pi.Name == nameof(LagKiller)) || pi.Name is nameof(CanRenderFullQuality) or nameof(StageQuality) or nameof(AcceptACDrops) or nameof(HeadlessMode) or nameof(OptionDictionary) or nameof(CustomName) or nameof(CustomGuild) or nameof(NameColor) or nameof(GuildColor) or nameof(RescueAllies) or nameof(AllowThisAccountToRescue) or nameof(RescueDelayMinutes) or nameof(RescueDeathsBeforeCalling) or nameof(RescueCooldownEnabled) or nameof(RescueCooldownMinutes) or nameof(RescueHelperDeathLimit) or nameof(RescueHoldLimitMinutes) or nameof(RescueUseBossLoadout))
+                if (!pi.CanWrite || (_scriptRunning && pi.Name == nameof(LagKiller)) || pi.Name is nameof(CanRenderFullQuality) or nameof(StageQuality) or nameof(AcceptACDrops) or nameof(HeadlessMode) or nameof(AntiLag) or nameof(OptionDictionary) or nameof(CustomName) or nameof(CustomGuild) or nameof(NameColor) or nameof(GuildColor) or nameof(RescueAllies) or nameof(AllowThisAccountToRescue) or nameof(RescueDelayMinutes) or nameof(RescueDeathsBeforeCalling) or nameof(RescueCooldownEnabled) or nameof(RescueCooldownMinutes) or nameof(RescueHelperDeathLimit) or nameof(RescueHoldLimitMinutes) or nameof(RescueUseBossLoadout))
                     continue;
 
                 pi.SetValue(this, pi.GetValue(defaults), null);
@@ -1780,7 +1769,9 @@ public partial class ScriptOption : ObservableRecipient, IScriptOption, IOptionD
             string value = option[(eq + 1)..].Trim();
             parsed[key] = value;
         }
-        if (parsed.Remove("HeadlessMode"))
+        bool removedLegacy = parsed.Remove("HeadlessMode");
+        removedLegacy |= parsed.Remove("AntiLag");
+        if (removedLegacy)
         {
             StringCollection cleanedOptions = new();
             foreach (var (key, value) in parsed)

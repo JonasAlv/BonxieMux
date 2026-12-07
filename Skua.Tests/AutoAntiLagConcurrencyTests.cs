@@ -29,6 +29,23 @@ public sealed class AutoAntiLagConcurrencyTests
     }
 
     [Fact]
+    public void LegacyAntiLagAliasesAutoAntiLag()
+    {
+        BlockingFlashUtil flash = new();
+        using ScriptOption options = new(new Lazy<IFlashUtil>(() => flash), new TestSettingsService());
+        IScriptOption scriptOptions = options;
+
+        Assert.True(options.OptionDictionary.ContainsKey(nameof(IScriptOption.AntiLag)));
+        Assert.Equal(scriptOptions.AutoAntiLag, scriptOptions.AntiLag);
+
+        scriptOptions.AntiLag = false;
+        Assert.False(scriptOptions.AutoAntiLag);
+
+        scriptOptions.AntiLag = true;
+        Assert.True(scriptOptions.AutoAntiLag);
+    }
+
+    [Fact]
     public async Task ExcludingFocusedTabLeavesBundleOffAfterInflightEnableCompletes()
     {
         BlockingFlashUtil flash = new();
