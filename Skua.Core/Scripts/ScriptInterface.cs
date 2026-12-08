@@ -631,6 +631,7 @@ public partial class ScriptInterface : IScriptInterface, IScriptInterfaceManager
                         case "selectServer":
                             Log("Server chosen by user on server list. Watchdog armed.");
                             Servers.IsIntentionalLogout = false;
+                            Servers.UserLoggedOut = false;
                             break;
                     }
                 }
@@ -834,7 +835,12 @@ public partial class ScriptInterface : IScriptInterface, IScriptInterfaceManager
                             Options.CustomName = string.Empty;
                             Options.CustomGuild = string.Empty;
                             Servers.IsIntentionalLogout = false;
-                            _waitForLogin = false;
+                            Servers.UserLoggedOut = false;
+                            lock (_reloginLock)
+                            {
+                                if (_reloginCTS is null)
+                                    _waitForLogin = false;
+                            }
                             Messenger.Send<LoginMessage, int>(new(Convert.ToString(data[4])), (int)MessageChannels.GameEvents);
                             break;
                     }

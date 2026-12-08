@@ -61,10 +61,7 @@ public sealed partial class RosterWindow : Window
         => RunPluginActionOffUi(_plugin.StopFollow);
 
     private void ReleaseAllButton_Click(object? sender, RoutedEventArgs e)
-    {
-        _plugin.ReleaseFollowers();
-        Refresh(force: true);
-    }
+        => RunPluginActionOffUi(_plugin.ReleaseFollowers);
 
     private void TargetHistoryCombo_SelectionChanged(object? sender, SelectionChangedEventArgs e)
     {
@@ -74,10 +71,16 @@ public sealed partial class RosterWindow : Window
 
     private void SendAllButton_Click(object? sender, RoutedEventArgs e)
     {
-        _plugin.SendAllToPlayer(TargetPlayerText.Text ?? "");
-        TargetHistoryCombo.ItemsSource = _plugin.RecentPlayerTargets;
-        TargetHistoryCombo.SelectedItem = null;
-        Refresh(force: true);
+        string target = TargetPlayerText.Text ?? "";
+        RunPluginActionOffUi(() =>
+        {
+            _plugin.SendAllToPlayer(target);
+            Dispatcher.UIThread.Post(() =>
+            {
+                TargetHistoryCombo.ItemsSource = _plugin.RecentPlayerTargets;
+                TargetHistoryCombo.SelectedItem = null;
+            });
+        });
     }
 
     private void SummonAllButton_Click(object? sender, RoutedEventArgs e)
@@ -329,7 +332,8 @@ public sealed partial class RosterWindow : Window
         summon.Classes.Add("small");
         if (!summonedByMe)
             summon.Classes.Add("skua-primary");
-        summon.Click += (_, _) => { _plugin.ToggleFollower(account.Username); Refresh(force: true); };
+        string targetUser = account.Username;
+        summon.Click += (_, _) => RunPluginActionOffUi(() => _plugin.ToggleFollower(targetUser));
 
         string? summonBlock = summonedByMe
             ? null

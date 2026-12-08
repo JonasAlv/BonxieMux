@@ -1095,7 +1095,7 @@ public partial class CosmeticsWindow : Window
         }
     }
 
-    private void ApplyColors_Click(object? sender, RoutedEventArgs e)
+    private async void ApplyColors_Click(object? sender, RoutedEventArgs e)
     {
         int? b = ParseHexToInt(CcBaseHex.Text);
         int? t = ParseHexToInt(CcTrimHex.Text);
@@ -1104,8 +1104,9 @@ public partial class CosmeticsWindow : Window
         int? skin = ParseHexToInt(CcSkinHex.Text);
         int? hair = ParseHexToInt(CcHairHex.Text);
 
-        _service.SetColors(b, t, a, eye, skin, hair, reloadGear: true);
-        CcStatusText.Text = "Applied palette colors to character!";
+        await Task.Run(() => _service.SetColors(b, t, a, eye, skin, hair, reloadGear: true));
+        if (!_isClosing)
+            CcStatusText.Text = "Applied palette colors to character!";
     }
 
     private void ReadCurrentColors_Click(object? sender, RoutedEventArgs e)
@@ -1150,7 +1151,7 @@ public partial class CosmeticsWindow : Window
         }
     }
 
-    private void Preset_Click(object? sender, RoutedEventArgs e)
+    private async void Preset_Click(object? sender, RoutedEventArgs e)
     {
         if (sender is not Button btn || btn.Tag is not string tag) return;
         var parts = tag.Split('|');
@@ -1168,8 +1169,9 @@ public partial class CosmeticsWindow : Window
             int? skin = ParseHexToInt(CcSkinHex.Text);
             int? hair = ParseHexToInt(CcHairHex.Text);
 
-            _service.SetColors(b, t, a, eye, skin, hair, reloadGear: true);
-            CcStatusText.Text = $"Preset applied!";
+            await Task.Run(() => _service.SetColors(b, t, a, eye, skin, hair, reloadGear: true));
+            if (!_isClosing)
+                CcStatusText.Text = "Preset applied!";
         }
     }
 
@@ -1186,7 +1188,7 @@ public partial class CosmeticsWindow : Window
 
     #region Manual Injector
 
-    private void ManualInject_Click(object? sender, RoutedEventArgs e)
+    private async void ManualInject_Click(object? sender, RoutedEventArgs e)
     {
         string sFile = ManualFileText?.Text?.Trim() ?? "";
         string sLink = ManualLinkText?.Text?.Trim() ?? "";
@@ -1211,9 +1213,10 @@ public partial class CosmeticsWindow : Window
         };
 
         var customItem = new CosmeticItem("Manual Injected Item", 0, sFile, category, slotTag, sLink, sMeta);
-        _service.Equip(customItem);
+        await Task.Run(() => _service.Equip(customItem, allowServerShow: false));
 
-        ManualStatusText.Text = $"Injected '{sLink}' into slot '{slotTag}'!";
+        if (!_isClosing)
+            ManualStatusText.Text = $"Injected '{sLink}' into slot '{slotTag}'!";
     }
 
     #endregion

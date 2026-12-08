@@ -1222,9 +1222,6 @@ public class CosmeticsService : IDisposable
 
         CaptureOriginalColorsIfEmpty();
 
-        if (AutoShowOwned)
-            EnsureBankLoaded();
-
         try
         {
             if (baseColor.HasValue)

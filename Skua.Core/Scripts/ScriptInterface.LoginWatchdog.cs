@@ -386,13 +386,13 @@ public partial class ScriptInterface
     }
 
     /// <summary>The watchdog's own re-login, through VibeSkua's (cancellable by CancelRelogin like it).</summary>
-    private void WatchdogRelogin(int delay)
+    private void WatchdogRelogin(int delay, bool allowDuringRecovery = false)
     {
         CancellationTokenSource cts = new();
         CancellationTokenSource? previousCts;
         lock (_reloginLock)
         {
-            if (_wdBusy)
+            if (!allowDuringRecovery && _wdBusy)
                 return;
             if (_disposed || Servers.IsIntentionalLogout)
             {
@@ -490,8 +490,6 @@ public partial class ScriptInterface
                 return;
             }
 
-            if (_wdBusy)
-                return;
             if (_disposed || Servers.IsIntentionalLogout)
             {
                 _waitForLogin = false;
@@ -502,7 +500,7 @@ public partial class ScriptInterface
             // and restarts the script if one was running.
             // Spread out: when AQW hiccups, every client in the army recovers at once.
             int delay = (isServerRestarting ? 30000 : (level == 1 ? 1000 : 3000)) + Random.Shared.Next(0, 5000);
-            WatchdogRelogin(delay); // the script restart is handled by _wdRestartScript
+            WatchdogRelogin(delay, allowDuringRecovery: true); // the script restart is handled by _wdRestartScript
         }
         catch (Exception ex)
         {
@@ -935,35 +933,43 @@ public partial class ScriptInterface
             _wdFixTimes.Add(now);
             count = _wdFixTimes.Count;
         }
-        if ((count >= 3 || restartClientNow) && Flash is IRestartableGamePlayer player && player.CanRestartClient && ClientRestartAllowed())
+        if ((count >= 3 || restartClientNow) && Flash is IRestartableGamePlayer player && player.CanRestartClient)
         {
+            bool claimedRestart = false;
             lock (_wdEntryLock)
             {
                 if (_wdBusy)
                     return;
-                _wdBusy = true;
+                if (ClientRestartAllowed())
+                {
+                    _wdBusy = true;
+                    claimedRestart = true;
+                }
             }
-            lock (_wdFixTimes)
-                _wdFixTimes.Clear();
-            string reason = restartClientNow ? "it came back right after the relog" : $"logging out and back in hasn't fixed it ({count} times in 45 minutes)";
-            WdLog($"{why}; {reason}. Restarting the whole client (same as closing the tab and starting it again).");
-            Alert("whole client restarted", $"{why.Trim()}; {reason}, so the whole client was restarted (it comes back with its script).", VibeAlerts.Level.Warning);
-            _ = Task.Run(async () =>
+            if (claimedRestart)
             {
-                try
+                lock (_wdFixTimes)
+                    _wdFixTimes.Clear();
+                string reason = restartClientNow ? "it came back right after the relog" : $"logging out and back in hasn't fixed it ({count} times in 45 minutes)";
+                WdLog($"{why}; {reason}. Restarting the whole client (same as closing the tab and starting it again).");
+                Alert("whole client restarted", $"{why.Trim()}; {reason}, so the whole client was restarted (it comes back with its script).", VibeAlerts.Level.Warning);
+                _ = Task.Run(async () =>
                 {
-                    bool runScript = ScriptRanRecently;
-                    if (Manager.ScriptRunning)
-                        await Manager.StopScript();
-                    player.RestartClient(runScript);
-                }
-                catch (Exception ex)
-                {
-                    WdLog($" couldn't restart the client: {ex.Message}");
-                    _wdBusy = false;
-                }
-            });
-            return;
+                    try
+                    {
+                        bool runScript = ScriptRanRecently;
+                        if (Manager.ScriptRunning)
+                            await Manager.StopScript();
+                        player.RestartClient(runScript);
+                    }
+                    catch (Exception ex)
+                    {
+                        WdLog($" couldn't restart the client: {ex.Message}");
+                        _wdBusy = false;
+                    }
+                });
+                return;
+            }
         }
         if (count >= 2)
             StartRecovery($"{why}, again within 45 minutes of the last relog; restarting the game window this time", 2);

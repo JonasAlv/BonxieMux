@@ -331,7 +331,7 @@ public class ButlerV5Plugin : ISkuaPlugin
                     yesAndNo: true);
 
                 if (keepSuspended == false)
-                    StopFollow();
+                    _ = Task.Run(StopFollow);
             });
         }
         catch
@@ -417,8 +417,10 @@ public class ButlerV5Plugin : ISkuaPlugin
         }
 
         string myServer = MyServerName;
+        IReadOnlyList<string> activeFollowers = CurrentFollowers;
         bool Unavailable(SyncData account) =>
-            ButlerDomainHelpers.IsAccountUnavailable(account, me, myServer, CurrentFollowers);
+            ButlerDomainHelpers.IsAccountUnavailable(account, me, myServer, activeFollowers) ||
+            activeFollowers.Contains(account.Username, StringComparer.OrdinalIgnoreCase);
 
         List<string> skipped = roster.Where(Unavailable).Select(account => account.Username).ToList();
         List<string> recipients = roster.Where(account => !Unavailable(account))

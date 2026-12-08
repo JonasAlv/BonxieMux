@@ -205,6 +205,8 @@ public class Follower
             }
 
             WaitAndDisposeRun(prevLoop, prevCts);
+            if (prevLoop != null)
+                FinalizeStopAfterRun();
             if (prevPark != null)
             {
                 try { prevPark.Wait(5000); } catch { }
@@ -268,6 +270,7 @@ public class Follower
         }
 
         WaitAndDisposeRun(loopToWait, ctsToDispose);
+        FinalizeStopAfterRun();
 
         if (parkCts != null && parkDone != null)
         {
@@ -299,17 +302,20 @@ public class Follower
         try { ctsToDispose?.Cancel(); } catch { }
         _cts = null;
         _loop = null;
-        ClearSyncedQuestRegistrations();
-
-        StopSkills();
-        StopAttacking(deaggroJump: true);
-        _stateGuard.RevertAntiLag();
-        _stateGuard.RevertButlerOptions();
 
         _log(Master != null ? $"Stopped following {Master}." : "Follow stopped.",
             Master != null ? "Stopped following the master." : "Follow stopped.");
         Master = null;
         Source = FollowSource.None;
+    }
+
+    private void FinalizeStopAfterRun()
+    {
+        ClearSyncedQuestRegistrations();
+        StopSkills();
+        StopAttacking(deaggroJump: true);
+        _stateGuard.RevertAntiLag();
+        _stateGuard.RevertButlerOptions();
     }
 
     private void Run(string master, CancellationToken token)

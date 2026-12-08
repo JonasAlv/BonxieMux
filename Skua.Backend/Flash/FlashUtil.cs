@@ -342,7 +342,9 @@ public class FlashUtil : IFlashUtil, IRestartableGamePlayer
     {
         lock (_sendLock)
         {
-            Interlocked.Exchange(ref _bridgeStream, stream)?.Dispose();
+            Interlocked.Exchange(ref _bridgeStream, null)?.Dispose();
+            FailPending();
+            Interlocked.Exchange(ref _bridgeStream, stream);
             try
             {
                 if (_lastResizePayloadBytes != null)
@@ -361,7 +363,6 @@ public class FlashUtil : IFlashUtil, IRestartableGamePlayer
             }
             catch { }
         }
-        FailPending();
 
         try
         {
