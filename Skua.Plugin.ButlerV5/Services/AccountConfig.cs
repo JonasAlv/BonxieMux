@@ -1,5 +1,7 @@
 using System.IO;
 
+using Skua.Core.Models;
+
 namespace ButlerV5;
 
 /// <summary>Which CoreBots class the butler equips when it starts following.</summary>
@@ -16,9 +18,9 @@ public enum ParkSpot { House, Whitemap, Stay }
 public static class AccountConfig
 {
     private static readonly string Dir = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-        "Skua",
-        "butlerv5_options");
+        ClientFileSources.SkuaPluginsDIR,
+        "butlerv5",
+        "options");
 
     private static string PathFor(string username) =>
         Path.Combine(Dir, $"{username.ToLowerInvariant()}.txt");
@@ -83,10 +85,7 @@ public static class AccountConfig
     {
         try
         {
-            string optionsDir = Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-                "Skua",
-                "options");
+            string optionsDir = ClientFileSources.SkuaOptionsDIR;
             string expected = $"CBO_Storage({username}).txt";
 
             string? file = Directory.Exists(optionsDir)

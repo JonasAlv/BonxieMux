@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Skua.Core.Models;
 
 namespace ButlerV5;
 
@@ -11,9 +12,9 @@ public static class PlayerTargetHistory
     private const int MaxEntries = 20;
     private static readonly object Sync = new();
     private static readonly string HistoryPath = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-        "Skua",
-        "butlerv5_player_targets.json");
+        ClientFileSources.SkuaPluginsDIR,
+        "butlerv5",
+        "player_targets.json");
 
     public static List<string> Load()
     {

@@ -43,8 +43,7 @@ public sealed class HostArmyJumpStore
     }
 
     private static string SettingsPath => Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-        "Skua",
+        Skua.Core.Models.ClientFileSources.SkuaDIR,
         "army-control-jump.json");
 
     public string LastJumpMap { get; set; } = "";

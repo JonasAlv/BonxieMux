@@ -2,6 +2,8 @@ using System.Diagnostics;
 using System.IO;
 using System.Text;
 
+using Skua.Core.Models;
+
 namespace ButlerV5;
 
 /// <summary>
@@ -143,8 +145,8 @@ public static class SyncFile
     public const string Suffix = "_butlerv5";
 
     public static string Directory { get; } = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-        "Skua",
+        ClientFileSources.SkuaPluginsDIR,
+        "butlerv5",
         "character_locations");
 
     public static string PathFor(string username) =>

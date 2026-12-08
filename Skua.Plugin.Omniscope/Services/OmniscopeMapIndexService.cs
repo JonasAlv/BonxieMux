@@ -27,38 +27,11 @@ internal static class OmniscopeMapIndexService
     private static readonly JsonSerializerOptions s_readOptions = new() { PropertyNameCaseInsensitive = true };
     private static readonly JsonSerializerOptions s_writeOptions = new() { WriteIndented = true };
 
-    public static string GetSavedMapsPath(string? cacheDir = null)
-    {
-        string target = Path.Combine(cacheDir ?? Path.Combine(ClientFileSources.SkuaPluginsDIR, "omniscope"), "0SavedMaps.json");
-        if (cacheDir == null)
-            MigrateLegacyCacheFile("0SavedMaps.json", target);
-        return target;
-    }
+    public static string GetSavedMapsPath(string? cacheDir = null) =>
+        Path.Combine(cacheDir ?? Path.Combine(ClientFileSources.SkuaPluginsDIR, "omniscope"), "0SavedMaps.json");
 
-    public static string GetMapShopIndexCachePath(string? cacheDir = null)
-    {
-        string target = Path.Combine(cacheDir ?? Path.Combine(ClientFileSources.SkuaPluginsDIR, "omniscope"), "0SavedMapShops.json");
-        if (cacheDir == null)
-            MigrateLegacyCacheFile("0SavedMapShops.json", target);
-        return target;
-    }
-
-    private static void MigrateLegacyCacheFile(string fileName, string targetPath)
-    {
-        if (File.Exists(targetPath))
-            return;
-
-        string legacyPath = Path.Combine(ClientFileSources.SkuaDIR, "cache", fileName);
-        if (!File.Exists(legacyPath))
-            return;
-
-        try
-        {
-            Directory.CreateDirectory(Path.GetDirectoryName(targetPath)!);
-            File.Copy(legacyPath, targetPath);
-        }
-        catch { }
-    }
+    public static string GetMapShopIndexCachePath(string? cacheDir = null) =>
+        Path.Combine(cacheDir ?? Path.Combine(ClientFileSources.SkuaPluginsDIR, "omniscope"), "0SavedMapShops.json");
 
     public static async Task<LoadedSavedMapsResult> LoadSavedMapsAsync(
         IReadOnlyDictionary<int, QuestData>? questsById,

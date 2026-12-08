@@ -127,7 +127,6 @@ public class Externalizer {
         this.addCallback("clearSpFXQueues", Modules.clearAllSpFXQueues);
         this.addCallback("requestItemPreview", ItemPreview.requestItemPreview);
         this.addCallback("requestSetPreview", ItemPreview.requestSetPreview);
-        this.addCallback("requestSetAnimationPreview", ItemPreview.requestSetAnimationPreview);
 
         // Remote Registry
         this.addCallback("lnkCreate", RemoteRegistry.ext_create);

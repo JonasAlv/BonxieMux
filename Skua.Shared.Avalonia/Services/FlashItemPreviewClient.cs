@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Concurrent;
-using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Threading;
@@ -19,25 +18,12 @@ namespace Skua.Shared.Avalonia.Services;
 public sealed class FlashItemPreviewClient : IDisposable
 {
     private const int MaxCachedPreviews = 120;
-    private const int MaxCachedAnimations = 16;
     private readonly IScriptInterface _bot;
     private readonly ConcurrentDictionary<string, Bitmap> _cache = new(StringComparer.Ordinal);
     private readonly ConcurrentQueue<string> _order = new();
-    private readonly ConcurrentDictionary<string, IReadOnlyList<Bitmap>> _animCache = new(StringComparer.Ordinal);
-    private readonly ConcurrentQueue<string> _animOrder = new();
     private readonly ConcurrentDictionary<string, TaskCompletionSource<string?>> _pending = new(StringComparer.Ordinal);
-    private readonly ConcurrentDictionary<string, AnimPendingState> _animPending = new(StringComparer.Ordinal);
     private long _nextId;
     private bool _disposed;
-
-    private sealed class AnimPendingState
-    {
-        public readonly object Gate = new();
-        public int ExpectedTotal;
-        public Bitmap?[]? Frames;
-        public int ReceivedCount;
-        public readonly TaskCompletionSource<IReadOnlyList<Bitmap>?> Tcs = new(TaskCreationOptions.RunContinuationsAsynchronously);
-    }
 
     public FlashItemPreviewClient(IScriptInterface bot)
     {
@@ -54,71 +40,17 @@ public sealed class FlashItemPreviewClient : IDisposable
         foreach (TaskCompletionSource<string?> tcs in _pending.Values)
             tcs.TrySetCanceled();
         _pending.Clear();
-        foreach (AnimPendingState state in _animPending.Values)
-            state.Tcs.TrySetCanceled();
-        _animPending.Clear();
     }
 
     private void OnFlashCall(string function, params object[] args)
     {
-        if (string.Equals(function, "itemPreviewReady", StringComparison.Ordinal) && args.Length >= 2)
-        {
-            string? requestId = args[0]?.ToString();
-            string? b64 = args[1]?.ToString();
-            if (!string.IsNullOrEmpty(requestId) && _pending.TryRemove(requestId, out TaskCompletionSource<string?>? tcs))
-                tcs.TrySetResult(b64);
+        if (!string.Equals(function, "itemPreviewReady", StringComparison.Ordinal) || args.Length < 2)
             return;
-        }
 
-        if (string.Equals(function, "itemPreviewFrame", StringComparison.Ordinal) && args.Length >= 4)
-        {
-            string? requestId = args[0]?.ToString();
-            if (string.IsNullOrEmpty(requestId) || !_animPending.TryGetValue(requestId, out AnimPendingState? state))
-                return;
-
-            if (!int.TryParse(args[1]?.ToString(), out int index) ||
-                !int.TryParse(args[2]?.ToString(), out int total) ||
-                total <= 0)
-                return;
-
-            string? b64 = args[3]?.ToString();
-            Bitmap? bmp = string.IsNullOrEmpty(b64) ? null : DecodeArgbBase64ToBitmap(b64);
-
-            bool complete = false;
-            IReadOnlyList<Bitmap>? result = null;
-            lock (state.Gate)
-            {
-                if (state.Frames is null)
-                {
-                    state.ExpectedTotal = total;
-                    state.Frames = new Bitmap?[total];
-                }
-
-                if (index >= 0 && index < state.Frames.Length)
-                {
-                    state.Frames[index] = bmp;
-                    state.ReceivedCount++;
-                }
-
-                if (state.ReceivedCount >= state.ExpectedTotal)
-                {
-                    complete = true;
-                    List<Bitmap> list = new(state.ExpectedTotal);
-                    foreach (Bitmap? frame in state.Frames)
-                    {
-                        if (frame is not null)
-                            list.Add(frame);
-                    }
-                    result = list.Count > 0 ? list : null;
-                }
-            }
-
-            if (complete)
-            {
-                _animPending.TryRemove(requestId, out _);
-                state.Tcs.TrySetResult(result);
-            }
-        }
+        string? requestId = args[0]?.ToString();
+        string? b64 = args[1]?.ToString();
+        if (!string.IsNullOrEmpty(requestId) && _pending.TryRemove(requestId, out TaskCompletionSource<string?>? tcs))
+            tcs.TrySetResult(b64);
     }
 
     public Task<Bitmap?> GetPreviewAsync(
@@ -153,62 +85,6 @@ public sealed class FlashItemPreviewClient : IDisposable
             cacheKey,
             requestId => _bot.Flash.Call("requestSetPreview", requestId, specJson),
             ct);
-    }
-
-    public async Task<IReadOnlyList<Bitmap>?> GetSetAnimationFramesAsync(
-        string cacheKey,
-        object spec,
-        CancellationToken ct,
-        int frameCount = 12,
-        int frameStep = 2)
-    {
-        if (_disposed || !_bot.Player.LoggedIn)
-            return null;
-
-        if (_animCache.TryGetValue(cacheKey, out IReadOnlyList<Bitmap>? cached))
-            return cached;
-
-        string specJson = JsonSerializer.Serialize(spec);
-        string requestId = Interlocked.Increment(ref _nextId).ToString();
-        AnimPendingState state = new();
-        _animPending[requestId] = state;
-
-        using CancellationTokenSource timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        timeoutCts.CancelAfter(TimeSpan.FromSeconds(10));
-        using CancellationTokenRegistration reg = timeoutCts.Token.Register(() =>
-        {
-            if (_animPending.TryRemove(requestId, out AnimPendingState? pending))
-                pending.Tcs.TrySetCanceled();
-        });
-
-        try
-        {
-            _bot.Flash.Call("requestSetAnimationPreview", requestId, specJson, frameCount, frameStep);
-            IReadOnlyList<Bitmap>? frames = await state.Tcs.Task.ConfigureAwait(false);
-            if (frames is null || frames.Count == 0)
-                return null;
-
-            if (_animCache.TryAdd(cacheKey, frames))
-            {
-                _animOrder.Enqueue(cacheKey);
-                while (_animOrder.Count > MaxCachedAnimations && _animOrder.TryDequeue(out string? oldKey))
-                    _animCache.TryRemove(oldKey, out _);
-            }
-
-            return frames;
-        }
-        catch (OperationCanceledException)
-        {
-            return null;
-        }
-        catch
-        {
-            return null;
-        }
-        finally
-        {
-            _animPending.TryRemove(requestId, out _);
-        }
     }
 
     private async Task<Bitmap?> RequestAndCacheAsync(

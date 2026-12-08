@@ -1,4 +1,5 @@
 using System.Net;
+using Skua.Core.Models;
 using Skua.Plugin.Omniscope.Services;
 
 namespace Skua.Plugin.Omniscope;
@@ -30,9 +31,8 @@ internal static class AqwMapSwfDownloader
 
         (string relativePath, Uri sourceUri) = ResolveMapSource(mapFilePath);
         string cacheDirectory = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "BonxieMux",
-            "Omniscope",
+            ClientFileSources.SkuaPluginsDIR,
+            "omniscope",
             "MapSwf");
         string destinationPath = Path.GetFullPath(Path.Combine(
             cacheDirectory,

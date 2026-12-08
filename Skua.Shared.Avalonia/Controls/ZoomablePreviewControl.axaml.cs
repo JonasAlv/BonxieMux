@@ -43,15 +43,6 @@ public partial class ZoomablePreviewControl : UserControl
         set => SetValue(SourceProperty, value);
     }
 
-    /// <summary>
-    /// Updates the displayed image frame without resetting zoom or pan (used for animated loops).
-    /// </summary>
-    public void SetFrameWithoutReset(IImage? img)
-    {
-        PreviewImage.Source = img;
-        PlaceholderIcon.IsVisible = img is null;
-    }
-
     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
     {
         base.OnPropertyChanged(change);

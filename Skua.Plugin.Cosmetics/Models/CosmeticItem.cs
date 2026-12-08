@@ -40,7 +40,28 @@ public class CosmeticItem : IEquatable<CosmeticItem>
     public bool IsInBank { get; set; }
 
     [JsonIgnore]
+    public bool IsEquipped { get; set; }
+
+    [JsonIgnore]
+    public bool IsShown { get; set; }
+
+    [JsonIgnore]
+    public bool TierKnown { get; set; }
+
+    [JsonIgnore]
+    public bool IsCoins { get; set; }
+
+    [JsonIgnore]
+    public bool IsUpgrade { get; set; }
+
+    [JsonIgnore]
     public string OwnedBadge => IsInBank ? "BANK" : IsOwned ? "INVENTORY" : string.Empty;
+
+    [JsonIgnore]
+    public string TierTag => !TierKnown ? string.Empty : (IsCoins ? "AC" : (IsUpgrade ? "MEM" : "FREE"));
+
+    [JsonIgnore]
+    public bool HasTierTag => TierKnown;
 
     [JsonIgnore]
     public ItemCategory Category

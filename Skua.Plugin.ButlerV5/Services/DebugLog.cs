@@ -1,6 +1,8 @@
 using System.ComponentModel;
 using System.IO;
 
+using Skua.Core.Models;
+
 namespace ButlerV5;
 
 public enum LogLevel { Info, Success, Warning, Error }
@@ -34,9 +36,9 @@ public static class DebugLog
     private static readonly object _fileLock = new();
     private static readonly object _memLock = new();
     private static readonly string _dir = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-        "Skua",
-        "butlerv5_logs");
+        ClientFileSources.SkuaPluginsDIR,
+        "butlerv5",
+        "logs");
     private static readonly string _path = Path.Combine(_dir, $"debug_pid{Environment.ProcessId}.log");
 
     private const int MaxMem = 2000;

@@ -304,93 +304,6 @@ public class ItemPreview {
         }
     }
 
-    public static function requestSetAnimationPreview(requestId:String, specJson:String, frameCount:int = 12, frameStep:int = 2):void {
-        try {
-            var game:* = Main.instance.getGame();
-            if (game == null || game.world == null || game.world.myAvatar == null) {
-                replyFrame(requestId, 0, 1, "");
-                return;
-            }
-
-            if (frameCount < 2) frameCount = 2;
-            if (frameCount > 24) frameCount = 24;
-            if (frameStep < 1) frameStep = 1;
-            if (frameStep > 6) frameStep = 6;
-
-            var spec:Object = JSON.parse(specJson);
-            var ctx:Object = createSetPreviewMC(game, spec);
-            if (ctx == null) {
-                replyFrame(requestId, 0, 1, "");
-                return;
-            }
-            var previewMC:* = ctx.previewMC;
-            var hasHelm:Boolean = ctx.hasHelm;
-            try {
-                previewMC.x = -10000;
-                previewMC.y = -10000;
-                Main.instance.addChild(previewMC);
-            } catch (attachErr:Error) {
-            }
-
-            var settleFrames:int = 4;
-            var maxWaitFrames:int = 90;
-            var captured:int = 0;
-            var tick:int = 0;
-            var readyToCapture:Boolean = false;
-            var fixedBounds:Rectangle = null;
-
-            var onAnimFrame:Function = null;
-            onAnimFrame = function(ev:Event):void {
-                if (!readyToCapture) {
-                    maxWaitFrames--;
-                    if (!previewMC.artLoaded() && maxWaitFrames > 0) {
-                        return;
-                    }
-                    if (--settleFrames > 0 && maxWaitFrames > 0) {
-                        return;
-                    }
-                    readyToCapture = true;
-                    applyHelmVisibility(previewMC, hasHelm);
-                    try { previewMC.updateColor(); } catch (colorErr1:Error) {}
-                    var mc:DisplayObject = previewMC.mcChar as DisplayObject;
-                    if (mc != null) {
-                        fixedBounds = mc.getBounds(mc);
-                        if (fixedBounds != null && fixedBounds.width > 0 && fixedBounds.height > 0) {
-                            fixedBounds.inflate(fixedBounds.width * 0.05, fixedBounds.height * 0.05);
-                        }
-                    }
-                }
-
-                if (tick++ % frameStep != 0) {
-                    return;
-                }
-
-                applyHelmVisibility(previewMC, hasHelm);
-                try { previewMC.updateColor(); } catch (colorErr2:Error) {}
-                try {
-                    var b64:String = renderDisplayToBase64(previewMC.mcChar as DisplayObject, PREVIEW_SIZE, fixedBounds);
-                    replyFrame(requestId, captured, frameCount, b64);
-                } catch (drawErr:Error) {
-                    replyFrame(requestId, captured, frameCount, "");
-                }
-
-                captured++;
-                if (captured >= frameCount) {
-                    previewMC.removeEventListener(Event.ENTER_FRAME, onAnimFrame);
-                    try {
-                        if (previewMC.parent != null) {
-                            previewMC.parent.removeChild(previewMC);
-                        }
-                    } catch (detachErr:Error) {
-                    }
-                }
-            };
-            previewMC.addEventListener(Event.ENTER_FRAME, onAnimFrame);
-        } catch (err:Error) {
-            replyFrame(requestId, 0, 1, "");
-        }
-    }
-
     private static function cacheDomain(url:String, domain:ApplicationDomain):void {
         if (_domainCache[url] == null) {
             _domainOrder.push(url);
@@ -495,11 +408,11 @@ public class ItemPreview {
         }
     }
 
-    private static function renderDisplayToBase64(disp:DisplayObject, size:int = PREVIEW_SIZE, customBounds:Rectangle = null):String {
+    private static function renderDisplayToBase64(disp:DisplayObject, size:int = PREVIEW_SIZE):String {
         if (disp == null) {
             return "";
         }
-        var bounds:Rectangle = customBounds != null ? customBounds : disp.getBounds(disp);
+        var bounds:Rectangle = disp.getBounds(disp);
         if (bounds.width <= 0 || bounds.height <= 0) {
             return "";
         }
@@ -559,13 +472,6 @@ public class ItemPreview {
     private static function reply(requestId:String, b64:String):void {
         try {
             Main.instance.external.call("itemPreviewReady", requestId, b64);
-        } catch (err:Error) {
-        }
-    }
-
-    private static function replyFrame(requestId:String, index:int, total:int, b64:String):void {
-        try {
-            Main.instance.external.call("itemPreviewFrame", requestId, index, total, b64);
         } catch (err:Error) {
         }
     }

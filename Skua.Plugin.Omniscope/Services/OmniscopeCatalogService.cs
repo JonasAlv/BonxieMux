@@ -5,6 +5,8 @@ using System.Text.Json;
 using System.Threading.Tasks;
 using Skua.Core.Models.Items;
 
+using Skua.Core.Models;
+
 namespace Skua.Plugin.Omniscope.Services;
 
 /// <summary>
@@ -19,9 +21,8 @@ internal static class OmniscopeCatalogService
         IReadOnlyCollection<GameDataRecord> mapData)
     {
         string exportDirectory = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "BonxieMux",
-            "Omniscope",
+            ClientFileSources.SkuaPluginsDIR,
+            "omniscope",
             "Exports");
         Directory.CreateDirectory(exportDirectory);
         string exportPath = Path.Combine(exportDirectory, $"omniscope-data-{DateTime.Now:yyyyMMdd-HHmmss}.json");

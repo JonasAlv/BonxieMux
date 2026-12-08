@@ -86,6 +86,7 @@ public partial class CosmeticsWindow : Window
         _service.SetsUpdated += OnServiceSetsUpdated;
 
         Loaded += CosmeticsWindow_Loaded;
+        Activated += (_, _) => SyncAccountAndOwnedState();
         Closing += CosmeticsWindow_Closing;
     }
 
@@ -98,7 +99,12 @@ public partial class CosmeticsWindow : Window
         try
         {
             await Task.Run(() => _service.CaptureOriginalStateIfEmpty());
-            _service.EnsureAccountSetsLoaded(raiseEvent: false);
+            AccountIndicatorText.Text = _service.CurrentAccountDisplay;
+            if (_service.EnsureAccountSetsLoaded(raiseEvent: false))
+            {
+                _inspectedSet = null;
+                SetPreviewControl.Source = null;
+            }
             RefreshSetsList();
             RefreshCcTabFromAvatar();
 
@@ -137,7 +143,6 @@ public partial class CosmeticsWindow : Window
     private void CosmeticsWindow_Closing(object? sender, WindowClosingEventArgs e)
     {
         _isClosing = true;
-        StopSetAnimation();
         _setPreviewCts?.Cancel();
         _previewCts?.Cancel();
         CancellationTokenSource? searchCts = Interlocked.Exchange(ref _searchDebounceCts, null);
@@ -647,6 +652,25 @@ public partial class CosmeticsWindow : Window
         UpdatePagination();
     }
 
+    private void SyncAccountAndOwnedState()
+    {
+        if (_service == null || _isClosing)
+            return;
+
+        AccountIndicatorText.Text = _service.CurrentAccountDisplay;
+        if (_service.EnsureAccountSetsLoaded(raiseEvent: false))
+        {
+            _inspectedSet = null;
+            SetPreviewControl.Source = null;
+            RefreshSetsList();
+            if (_service.IsCatalogLoaded)
+            {
+                _service.RefreshOwnedStatus(_service.AllItems);
+                FilterCatalog();
+            }
+        }
+    }
+
     private void ShowOwnedCheckBox_Changed(object? sender, RoutedEventArgs e)
     {
         if (_service != null)
@@ -758,7 +782,6 @@ public partial class CosmeticsWindow : Window
         BtnInspectShowAll.IsEnabled = true;
         BtnInspectEquipAll.IsEnabled = true;
         BtnInspectDelete.IsEnabled = true;
-        BtnAnimateSetPreview.IsEnabled = true;
         BtnRefreshSetPreview.IsEnabled = true;
         BtnRenameSet.IsEnabled = true;
         RenameSetPanel.IsVisible = false;
@@ -817,40 +840,6 @@ public partial class CosmeticsWindow : Window
         InspectorSetNamePanel.IsVisible = true;
     }
 
-    private DispatcherTimer? _setAnimTimer;
-    private IReadOnlyList<Bitmap>? _setAnimFrames;
-    private int _setAnimIndex;
-
-    private void StopSetAnimation()
-    {
-        if (_setAnimTimer != null)
-        {
-            _setAnimTimer.Stop();
-            _setAnimTimer.Tick -= OnSetAnimTick;
-            _setAnimTimer = null;
-        }
-        _setAnimFrames = null;
-        _setAnimIndex = 0;
-    }
-
-    private void OnSetAnimTick(object? sender, EventArgs e)
-    {
-        if (_isClosing || _setAnimFrames == null || _setAnimFrames.Count == 0)
-        {
-            StopSetAnimation();
-            return;
-        }
-
-        _setAnimIndex = (_setAnimIndex + 1) % _setAnimFrames.Count;
-        SetPreviewControl.SetFrameWithoutReset(_setAnimFrames[_setAnimIndex]);
-    }
-
-    private void BtnAnimateSetPreview_Changed(object? sender, RoutedEventArgs e)
-    {
-        if (_inspectedSet != null)
-            _ = LoadSetPreviewAsync(_inspectedSet);
-    }
-
     private void BtnRefreshSetPreview_Click(object? sender, RoutedEventArgs e)
     {
         if (_inspectedSet == null)
@@ -865,7 +854,6 @@ public partial class CosmeticsWindow : Window
         if (_previewClient is null)
             return;
 
-        StopSetAnimation();
         _setPreviewCts?.Cancel();
         _setPreviewCts?.Dispose();
         CancellationTokenSource cts = new();
@@ -890,36 +878,8 @@ public partial class CosmeticsWindow : Window
             runeLink = set.Misc?.Link ?? string.Empty
         };
 
-        bool animate = BtnAnimateSetPreview?.IsChecked == true;
         try
         {
-            if (animate)
-            {
-                IReadOnlyList<Bitmap>? frames = await Task.Run(() => _service.TryLoadCachedSetAnimation(set.Id), cts.Token);
-                if (frames == null || frames.Count == 0)
-                {
-                    frames = await _previewClient.GetSetAnimationFramesAsync(key, spec, cts.Token);
-                    if (frames != null && frames.Count > 0)
-                        _ = Task.Run(() => _service.SaveCachedSetAnimation(set.Id, frames));
-                }
-
-                if (cts.IsCancellationRequested || _isClosing)
-                    return;
-
-                if (frames != null && frames.Count > 0)
-                {
-                    _setAnimFrames = frames;
-                    _setAnimIndex = 0;
-                    SetPreviewControl.Source = frames[0];
-                    if (frames.Count > 1)
-                    {
-                        _setAnimTimer = new DispatcherTimer(TimeSpan.FromMilliseconds(83), DispatcherPriority.Background, OnSetAnimTick);
-                        _setAnimTimer.Start();
-                    }
-                    return;
-                }
-            }
-
             Bitmap? bmp = await Task.Run(() => _service.TryLoadCachedSetPreview(set.Id), cts.Token);
             if (bmp == null)
             {

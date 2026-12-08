@@ -13,7 +13,6 @@ internal sealed class CosmeticsStorage
     public string StorageDir { get; }
     public string CatalogFile { get; }
     public string FavoritesFile { get; }
-    public string SetsFile { get; }
 
     public CosmeticsStorage(string? storageDir = null)
     {
@@ -21,47 +20,6 @@ internal sealed class CosmeticsStorage
         Directory.CreateDirectory(StorageDir);
         CatalogFile = Path.Combine(StorageDir, "CosmeticsCatalog.json");
         FavoritesFile = Path.Combine(StorageDir, "FavoritedItems.json");
-        SetsFile = Path.Combine(StorageDir, "SavedSets.json");
-
-        if (storageDir == null)
-            MigrateLegacyOptionsDir();
-    }
-
-    private void MigrateLegacyOptionsDir()
-    {
-        string legacyDir = Path.Combine(ClientFileSources.SkuaOptionsDIR, "Cosmetics");
-        if (!Directory.Exists(legacyDir))
-            return;
-
-        try
-        {
-            foreach (string fileName in new[] { "CosmeticsCatalog.json", "FavoritedItems.json", "SavedSets.json" })
-            {
-                string src = Path.Combine(legacyDir, fileName);
-                string dst = Path.Combine(StorageDir, fileName);
-                if (File.Exists(src) && !File.Exists(dst))
-                    File.Copy(src, dst);
-            }
-
-            string legacyAccounts = Path.Combine(legacyDir, "Accounts");
-            string newAccounts = Path.Combine(StorageDir, "Accounts");
-            if (Directory.Exists(legacyAccounts) && !Directory.Exists(newAccounts))
-                CopyDirectoryRecursive(legacyAccounts, newAccounts);
-        }
-        catch { }
-    }
-
-    private static void CopyDirectoryRecursive(string sourceDir, string targetDir)
-    {
-        Directory.CreateDirectory(targetDir);
-        foreach (string file in Directory.GetFiles(sourceDir))
-        {
-            string destFile = Path.Combine(targetDir, Path.GetFileName(file));
-            if (!File.Exists(destFile))
-                File.Copy(file, destFile);
-        }
-        foreach (string subDir in Directory.GetDirectories(sourceDir))
-            CopyDirectoryRecursive(subDir, Path.Combine(targetDir, Path.GetFileName(subDir)));
     }
 
     public List<CosmeticItem>? LoadFavorites()
@@ -97,19 +55,7 @@ internal sealed class CosmeticsStorage
     {
         string accountSetsFile = GetAccountSetsFile(accountKey);
         if (!File.Exists(accountSetsFile))
-        {
-            if (File.Exists(SetsFile))
-            {
-                List<CosmeticSet>? legacy = JsonConvert.DeserializeObject<List<CosmeticSet>>(File.ReadAllText(SetsFile));
-                if (legacy != null && legacy.Count > 0)
-                {
-                    EnsureSetIds(legacy);
-                    SaveSets(legacy, accountKey);
-                }
-                return legacy;
-            }
             return null;
-        }
 
         List<CosmeticSet>? sets = JsonConvert.DeserializeObject<List<CosmeticSet>>(File.ReadAllText(accountSetsFile));
         if (sets != null && EnsureSetIds(sets))
@@ -154,47 +100,11 @@ internal sealed class CosmeticsStorage
             return;
 
         string path = Path.Combine(GetAccountPreviewsDir(accountKey), $"{setId}.png");
-        WriteAtomically(path, tempPath => bitmap.Save(tempPath));
-    }
-
-    public IReadOnlyList<Bitmap>? LoadSetAnimationFrames(string? accountKey, string setId)
-    {
-        if (string.IsNullOrWhiteSpace(setId))
-            return null;
-
-        string dir = GetAccountPreviewsDir(accountKey);
-        if (!Directory.Exists(dir))
-            return null;
-
-        string[] files = Directory.GetFiles(dir, $"{setId}_anim_*.png");
-        if (files.Length == 0)
-            return null;
-
-        Array.Sort(files, StringComparer.Ordinal);
-        List<Bitmap> frames = new(files.Length);
-        foreach (string file in files)
+        WriteAtomically(path, tempPath =>
         {
-            Bitmap? bmp = TryLoadBitmap(file);
-            if (bmp != null)
-                frames.Add(bmp);
-        }
-
-        return frames.Count > 0 ? frames : null;
-    }
-
-    public void SaveSetAnimationFrames(string? accountKey, string setId, IReadOnlyList<Bitmap> frames)
-    {
-        if (string.IsNullOrWhiteSpace(setId) || frames.Count == 0)
-            return;
-
-        string dir = GetAccountPreviewsDir(accountKey);
-        Directory.CreateDirectory(dir);
-        for (int i = 0; i < frames.Count; i++)
-        {
-            string path = Path.Combine(dir, $"{setId}_anim_{i:D2}.png");
-            Bitmap frame = frames[i];
-            WriteAtomically(path, tempPath => frame.Save(tempPath));
-        }
+            using FileStream fs = File.Create(tempPath);
+            bitmap.Save(fs);
+        });
     }
 
     public void DeleteSetPreviews(string? accountKey, string setId)

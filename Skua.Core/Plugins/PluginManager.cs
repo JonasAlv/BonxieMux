@@ -66,8 +66,6 @@ public class PluginManager : IPluginManager
         if (Directory.Exists(localPluginsDir))
             SyncBuiltInPlugins(localPluginsDir, ClientFileSources.SkuaPluginsDIR);
 
-        MigrateLooseRootPlugins(ClientFileSources.SkuaPluginsDIR);
-
         Directory.EnumerateFiles(ClientFileSources.SkuaPluginsDIR, "*.dll", SearchOption.AllDirectories)
             .Where(f => !IsExcludedPluginSubdir(ClientFileSources.SkuaPluginsDIR, f))
             .ForEach(f =>
@@ -81,30 +79,7 @@ public class PluginManager : IPluginManager
     private static bool IsExcludedPluginSubdir(string pluginsRoot, string filePath)
     {
         string relative = Path.GetRelativePath(pluginsRoot, filePath);
-        return relative.StartsWith($"options{Path.DirectorySeparatorChar}", StringComparison.OrdinalIgnoreCase) ||
-               relative.StartsWith($"WatchDog{Path.DirectorySeparatorChar}", StringComparison.OrdinalIgnoreCase);
-    }
-
-    private static void MigrateLooseRootPlugins(string pluginsRoot)
-    {
-        foreach (string rootDll in Directory.GetFiles(pluginsRoot, "*.dll", SearchOption.TopDirectoryOnly))
-        {
-            string fileName = Path.GetFileName(rootDll);
-            string targetDir = Path.Combine(pluginsRoot, GetPluginFolderName(fileName));
-            string targetPath = Path.Combine(targetDir, fileName);
-            try
-            {
-                Directory.CreateDirectory(targetDir);
-                if (!File.Exists(targetPath))
-                    File.Move(rootDll, targetPath);
-                else
-                    File.Delete(rootDll);
-            }
-            catch (Exception ex)
-            {
-                Trace.WriteLine($"Error migrating plugin '{rootDll}' to '{targetPath}': {ex.Message}");
-            }
-        }
+        return relative.StartsWith($"WatchDog{Path.DirectorySeparatorChar}", StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>
@@ -139,10 +114,6 @@ public class PluginManager : IPluginManager
             {
                 if (!File.Exists(destFile) || !FilesHaveSameSha256(srcFile, destFile))
                     CopyAtomically(srcFile, destFile);
-
-                string legacyRootCopy = Path.Combine(userPluginsDir, fileName);
-                if (File.Exists(legacyRootCopy))
-                    File.Delete(legacyRootCopy);
             }
             catch (Exception ex)
             {

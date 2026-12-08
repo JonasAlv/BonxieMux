@@ -25,7 +25,7 @@ public static class ClientFileSources
     public static string SkuaScriptDatesFile { get; } = Path.Combine(SkuaDIR, "ScriptDates.json");
     public static string SkuaScriptsCacheFile { get; } = Path.Combine(SkuaDIR, "scripts_cache.json");
     public static string SkuaJunkItemsFile { get; } = Path.Combine(SkuaScriptsDIR, "JunkItems.json");
-    public static string CharacterLocationsDIR { get; } = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Skua", "character_locations");
+    public static string CharacterLocationsDIR { get; } = Path.Combine(SkuaPluginsDIR, "butlerv5", "character_locations");
 
     public static void RestrictDirectoryPermissions(string path)
     {

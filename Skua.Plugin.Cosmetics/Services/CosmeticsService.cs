@@ -108,16 +108,22 @@ public class CosmeticsService : IDisposable
 
     private string _loadedAccountKey = string.Empty;
 
+    public string CurrentAccountDisplay =>
+        _bot.Player.LoggedIn && !string.IsNullOrWhiteSpace(_bot.Player.Username)
+            ? _bot.Player.Username
+            : "Not Logged In";
+
     private string CurrentAccountKey =>
         CosmeticsStorage.GetAccountKey(_bot.Player.LoggedIn ? _bot.Player.Username : null);
 
-    public void EnsureAccountSetsLoaded(bool raiseEvent = true)
+    public bool EnsureAccountSetsLoaded(bool raiseEvent = true)
     {
         string accountKey = CurrentAccountKey;
         if (string.Equals(_loadedAccountKey, accountKey, StringComparison.Ordinal))
-            return;
+            return false;
 
         _loadedAccountKey = accountKey;
+        CurrentVisualSet.Clear();
         SavedSets.Clear();
         List<CosmeticSet>? sets = _storage.LoadSets(accountKey);
         if (sets != null)
@@ -128,6 +134,8 @@ public class CosmeticsService : IDisposable
 
         if (raiseEvent)
             SetsUpdated?.Invoke();
+
+        return true;
     }
 
     public void CaptureOriginalStateIfEmpty()
@@ -489,18 +497,6 @@ public class CosmeticsService : IDisposable
         catch { }
     }
 
-    public IReadOnlyList<Bitmap>? TryLoadCachedSetAnimation(string setId)
-    {
-        try { return _storage.LoadSetAnimationFrames(CurrentAccountKey, setId); }
-        catch { return null; }
-    }
-
-    public void SaveCachedSetAnimation(string setId, IReadOnlyList<Bitmap> frames)
-    {
-        try { _storage.SaveSetAnimationFrames(CurrentAccountKey, setId, frames); }
-        catch { }
-    }
-
     public void DeleteCachedSetPreviews(string setId)
     {
         try { _storage.DeleteSetPreviews(CurrentAccountKey, setId); }
@@ -567,19 +563,61 @@ public class CosmeticsService : IDisposable
             {
                 item.IsOwned = false;
                 item.IsInBank = false;
+                item.IsEquipped = false;
+                item.IsShown = false;
+                item.TierKnown = false;
+                item.IsCoins = false;
+                item.IsUpgrade = false;
             }
             return;
         }
 
-        HashSet<int> invIds = _bot.Inventory.Items.Select(i => i.ID).ToHashSet();
-        HashSet<int> bankIds = _bot.Bank.Items.Select(i => i.ID).ToHashSet();
+        Dictionary<int, InventoryItem> invById = new();
+        foreach (InventoryItem inv in _bot.Inventory.Items)
+            invById.TryAdd(inv.ID, inv);
+
+        Dictionary<int, InventoryItem> bankById = new();
+        foreach (InventoryItem bank in _bot.Bank.Items)
+            bankById.TryAdd(bank.ID, bank);
+
+        HashSet<int> shownIds = new();
+        foreach (CosmeticItem active in CosmeticsMappingHelpers.EnumerateNonNullSlots(CurrentVisualSet))
+        {
+            if (active.ID > 0)
+                shownIds.Add(active.ID);
+        }
 
         foreach (CosmeticItem item in items)
         {
-            bool inInv = invIds.Contains(item.ID);
-            bool inBank = !inInv && bankIds.Contains(item.ID);
-            item.IsOwned = inInv || inBank;
-            item.IsInBank = inBank;
+            item.IsEquipped = false;
+            item.TierKnown = false;
+            item.IsCoins = false;
+            item.IsUpgrade = false;
+
+            if (invById.TryGetValue(item.ID, out InventoryItem? invItem))
+            {
+                item.IsOwned = true;
+                item.IsInBank = false;
+                item.IsEquipped = invItem.Equipped;
+                item.TierKnown = true;
+                item.IsCoins = invItem.Coins;
+                item.IsUpgrade = invItem.Upgrade;
+            }
+            else if (bankById.TryGetValue(item.ID, out InventoryItem? bankItem))
+            {
+                item.IsOwned = true;
+                item.IsInBank = true;
+                item.TierKnown = true;
+                item.IsCoins = bankItem.Coins;
+                item.IsUpgrade = bankItem.Upgrade;
+            }
+            else
+            {
+                item.IsOwned = false;
+                item.IsInBank = false;
+            }
+
+            item.IsShown = item.ID > 0 && shownIds.Contains(item.ID);
         }
     }
 

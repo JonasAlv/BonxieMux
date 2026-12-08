@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Text.RegularExpressions;
+using Skua.Core.Models;
 
 namespace Skua.Plugin.Omniscope;
 
@@ -138,9 +139,8 @@ internal static class SwfSourceIndexer
         FileInfo swfInfo = new(swfPath);
         string versionKey = $"{swfInfo.Length}_{swfInfo.LastWriteTimeUtc.Ticks}";
         string exportDirectory = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "BonxieMux",
-            "Omniscope",
+            ClientFileSources.SkuaPluginsDIR,
+            "omniscope",
             "DecompiledClient",
             versionKey);
         string markerPath = Path.Combine(exportDirectory, ".omniscope-export-complete");

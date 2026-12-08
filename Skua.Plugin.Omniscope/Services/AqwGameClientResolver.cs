@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Net;
 using System.Text;
 using System.Text.Json;
+using Skua.Core.Models;
 using Skua.Plugin.Omniscope.Services;
 
 namespace Skua.Plugin.Omniscope;
@@ -337,7 +338,7 @@ internal static class AqwGameClientResolver
     }
 
     private static string GetDestinationDirectory() =>
-        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "BonxieMux", "Omniscope", "GameClient");
+        Path.Combine(ClientFileSources.SkuaPluginsDIR, "omniscope", "GameClient");
 
     private static int? LoadLastVersion(string destinationDirectory)
     {

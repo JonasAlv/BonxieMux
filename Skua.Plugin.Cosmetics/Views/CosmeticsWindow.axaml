@@ -135,12 +135,31 @@
   <TextBlock Text="Reset to Real Gear" VerticalAlignment="Center" FontSize="{DynamicResource UiFontSmall}" FontWeight="SemiBold" />
 </Button>
 
-                    <!-- Status Notification Text -->
+                    <!-- Status Notification Text & Account Indicator -->
                     <StackPanel Grid.Column="3"
                                 Orientation="Horizontal"
                                 Spacing="{DynamicResource UiGapSm}"
                                 HorizontalAlignment="Center"
                                 VerticalAlignment="Center">
+                        <Border Background="{DynamicResource SkuaSurfaceBrush}"
+                                BorderBrush="{DynamicResource SkuaBorderBrush}"
+                                BorderThickness="{DynamicResource UiBorderThin}"
+                                CornerRadius="{DynamicResource UiRadiusControl}"
+                                Padding="{DynamicResource UiPaddingXs}"
+                                ToolTip.Tip="Active account for saved outfits and owned item checks">
+                            <StackPanel Orientation="Horizontal" Spacing="{DynamicResource UiGap2xs}">
+                                <icons:Codicon Kind="Account"
+                                               Width="{DynamicResource UiIconXs}"
+                                               Height="{DynamicResource UiIconXs}"
+                                               Foreground="{DynamicResource SkuaAccentBrush}" />
+                                <TextBlock x:Name="AccountIndicatorText"
+                                           Text="Not Logged In"
+                                           VerticalAlignment="Center"
+                                           FontSize="{DynamicResource UiFontMicro}"
+                                           FontWeight="SemiBold"
+                                           Foreground="{DynamicResource SkuaTextBrush}" />
+                            </StackPanel>
+                        </Border>
                         <CheckBox x:Name="ShowOwnedCheckBox"
                                   Content="Apply Owned Looks to Everyone"
                                   IsChecked="True"
@@ -334,6 +353,39 @@
                                                                            FontSize="{DynamicResource UiFontMicro}"
                                                                            FontWeight="SemiBold"
                                                                            Foreground="{DynamicResource SkuaSuccessBrush}" />
+                                                            </Border>
+                                                            <Border Background="{DynamicResource SkuaSurfaceAltBrush}"
+                                                                    BorderBrush="{DynamicResource SkuaAccentBrush}"
+                                                                    BorderThickness="{DynamicResource UiBorderThin}"
+                                                                    CornerRadius="{DynamicResource UiRadiusControl}"
+                                                                    Padding="5,1"
+                                                                    IsVisible="{Binding HasTierTag}">
+                                                                <TextBlock Text="{Binding TierTag}"
+                                                                           FontSize="{DynamicResource UiFontMicro}"
+                                                                           FontWeight="SemiBold"
+                                                                           Foreground="{DynamicResource SkuaAccentBrush}" />
+                                                            </Border>
+                                                            <Border Background="{DynamicResource SkuaSurfaceAltBrush}"
+                                                                    BorderBrush="{DynamicResource SkuaAccentBrush}"
+                                                                    BorderThickness="{DynamicResource UiBorderThin}"
+                                                                    CornerRadius="{DynamicResource UiRadiusControl}"
+                                                                    Padding="5,1"
+                                                                    IsVisible="{Binding IsEquipped}">
+                                                                <TextBlock Text="EQ"
+                                                                           FontSize="{DynamicResource UiFontMicro}"
+                                                                           FontWeight="SemiBold"
+                                                                           Foreground="{DynamicResource SkuaAccentBrush}" />
+                                                            </Border>
+                                                            <Border Background="{DynamicResource SkuaSurfaceAltBrush}"
+                                                                    BorderBrush="{DynamicResource SkuaWarningBrush}"
+                                                                    BorderThickness="{DynamicResource UiBorderThin}"
+                                                                    CornerRadius="{DynamicResource UiRadiusControl}"
+                                                                    Padding="5,1"
+                                                                    IsVisible="{Binding IsShown}">
+                                                                <TextBlock Text="SHOW"
+                                                                           FontSize="{DynamicResource UiFontMicro}"
+                                                                           FontWeight="SemiBold"
+                                                                           Foreground="{DynamicResource SkuaWarningBrush}" />
                                                             </Border>
                                                         </StackPanel>
                                                         <TextBlock Text="{Binding Path}"
@@ -651,22 +703,6 @@
                                                                Width="{DynamicResource UiIconXs}"
                                                                Height="{DynamicResource UiIconXs}" />
                                             </Button>
-                                            <ToggleButton x:Name="BtnAnimateSetPreview"
-                                                          Classes="skua-button small"
-                                                          Height="{DynamicResource UiSmallControlHeight}"
-                                                          Padding="{DynamicResource UiButtonPadding}"
-                                                          IsEnabled="False"
-                                                          ToolTip.Tip="Capture a short animated loop for this outfit preview (paused when off)"
-                                                          IsCheckedChanged="BtnAnimateSetPreview_Changed">
-                                                <StackPanel Orientation="Horizontal" Spacing="{DynamicResource UiGap2xs}">
-                                                    <icons:Codicon Kind="Play"
-                                                                   Width="{DynamicResource UiIconXs}"
-                                                                   Height="{DynamicResource UiIconXs}" />
-                                                    <TextBlock Text="Animate"
-                                                               FontSize="{DynamicResource UiFontMicro}"
-                                                               VerticalAlignment="Center" />
-                                                </StackPanel>
-                                            </ToggleButton>
                                         </StackPanel>
                                     </DockPanel>
 
