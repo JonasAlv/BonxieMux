@@ -129,7 +129,7 @@
                         Height="{DynamicResource UiControlHeight}" />
             </StackPanel>
 
-            <TextBlock Text="Weapon uses Forge if unlocked, otherwise Awe. Locked Forge/Awe specials fall back to the base enhancement."
+            <TextBlock Text="Weapon uses Forge if unlocked, otherwise Awe. If Base is selected or you haven't unlocked the selected enhancement, it will apply the configured Base enhancement."
                        FontSize="{DynamicResource UiFontMicro}"
                        Foreground="{DynamicResource SkuaMutedTextBrush}"
                        TextWrapping="Wrap" />

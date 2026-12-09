@@ -129,16 +129,16 @@ public partial class CBOClassEnhanceViewModel : ObservableObject, IManageCBOptio
     private string _selectedBase = "Lucky";
 
     [ObservableProperty]
-    private string _selectedWeaponForge = "None";
+    private string _selectedWeaponForge = "Base";
 
     [ObservableProperty]
-    private string _selectedWeaponAwe = "None";
+    private string _selectedWeaponAwe = "Base";
 
     [ObservableProperty]
-    private string _selectedCape = "None";
+    private string _selectedCape = "Base";
 
     [ObservableProperty]
-    private string _selectedHelm = "None";
+    private string _selectedHelm = "Base";
 
     [ObservableProperty]
     private string _statusMessage = string.Empty;
@@ -269,10 +269,10 @@ public partial class CBOClassEnhanceViewModel : ObservableObject, IManageCBOptio
     private ClassEnhanceProfile BuildProfileFromSlots() =>
         new(
             string.IsNullOrWhiteSpace(SelectedBase) ? "Lucky" : SelectedBase,
-            string.IsNullOrWhiteSpace(SelectedWeaponForge) ? "None" : SelectedWeaponForge,
-            string.IsNullOrWhiteSpace(SelectedWeaponAwe) ? "None" : SelectedWeaponAwe,
-            string.IsNullOrWhiteSpace(SelectedCape) ? "None" : SelectedCape,
-            string.IsNullOrWhiteSpace(SelectedHelm) ? "None" : SelectedHelm);
+            string.IsNullOrWhiteSpace(SelectedWeaponForge) ? "Base" : SelectedWeaponForge,
+            string.IsNullOrWhiteSpace(SelectedWeaponAwe) ? "Base" : SelectedWeaponAwe,
+            string.IsNullOrWhiteSpace(SelectedCape) ? "Base" : SelectedCape,
+            string.IsNullOrWhiteSpace(SelectedHelm) ? "Base" : SelectedHelm);
 
     private void ActivateEntry(ClassEnhanceEntryViewModel target, ClassEnhanceProfile profile)
     {
@@ -311,10 +311,10 @@ public partial class CBOClassEnhanceViewModel : ObservableObject, IManageCBOptio
             {
                 UseCustomProfile = false;
                 SelectedBase = "Lucky";
-                SelectedWeaponForge = "None";
-                SelectedWeaponAwe = "None";
-                SelectedCape = "None";
-                SelectedHelm = "None";
+                SelectedWeaponForge = "Base";
+                SelectedWeaponAwe = "Base";
+                SelectedCape = "Base";
+                SelectedHelm = "Base";
                 return;
             }
 
@@ -512,10 +512,10 @@ public partial class CBOClassEnhanceViewModel : ObservableObject, IManageCBOptio
 
             ClassEnhanceProfile profile = new(
                 dto.Base.Trim(),
-                string.IsNullOrWhiteSpace(dto.WeaponForge) ? "None" : dto.WeaponForge.Trim(),
-                string.IsNullOrWhiteSpace(dto.WeaponAwe) ? "None" : dto.WeaponAwe.Trim(),
-                string.IsNullOrWhiteSpace(dto.Cape) ? "None" : dto.Cape.Trim(),
-                string.IsNullOrWhiteSpace(dto.Helm) ? "None" : dto.Helm.Trim());
+                string.IsNullOrWhiteSpace(dto.WeaponForge) ? "Base" : dto.WeaponForge.Trim(),
+                string.IsNullOrWhiteSpace(dto.WeaponAwe) ? "Base" : dto.WeaponAwe.Trim(),
+                string.IsNullOrWhiteSpace(dto.Cape) ? "Base" : dto.Cape.Trim(),
+                string.IsNullOrWhiteSpace(dto.Helm) ? "Base" : dto.Helm.Trim());
 
             ActivateEntry(entry, profile);
             SelectedEntry = entry;
