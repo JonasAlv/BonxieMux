@@ -777,7 +777,7 @@ public partial class ScriptManager : ObservableObject, IScriptManager, IDisposab
 
             try
             {
-                string fileContent = File.ReadAllText(currentFile);
+                string fileContent = ClassEnhanceInjector.InjectIfCoreAdvanced(currentFile, File.ReadAllText(currentFile));
                 sourceCache[currentFile] = fileContent;
 
                 List<string> newIncludes = ExtractIncludeDirectivesFromSource(fileContent, currentFile, references);

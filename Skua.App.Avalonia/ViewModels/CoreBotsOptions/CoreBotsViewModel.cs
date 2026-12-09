@@ -20,12 +20,23 @@ public partial class CoreBotsViewModel : BotControlViewModelBase
         _selectedTab = CoreBotsTabs[0];
         _player = player;
         _dialogService = dialogService;
+
+        foreach (TabItemViewModel tab in CoreBotsTabs)
+        {
+            if (tab.Content is CBOClassEnhanceViewModel classEnhance)
+                classEnhance.RequestSave += () => SaveInternal(showDialog: false);
+        }
     }
 
     protected override void OnActivated()
     {
         SetAccountPolling(true);
         LoadInternal(showDialog: false);
+        foreach (TabItemViewModel tab in CoreBotsTabs)
+        {
+            if (tab.Content is CBOClassEnhanceViewModel classEnhance)
+                classEnhance.RefreshOwnedClasses();
+        }
     }
 
     protected override void OnDeactivated()
@@ -147,6 +158,8 @@ public partial class CoreBotsViewModel : BotControlViewModelBase
                 classSelect.ReloadClassesCommand.Execute(null);
             else if (tab.Content is CBOClassEquipmentViewModel equipment)
                 equipment.RefreshInventoryCommand.Execute(null);
+            else if (tab.Content is CBOClassEnhanceViewModel classEnhance)
+                classEnhance.RefreshOwnedClasses();
         }
 
         SetValues(selections);

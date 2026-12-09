@@ -372,6 +372,25 @@ def main() -> int:
                 ioc_leaks.append(f"{r}:{i}: Ioc.Default in Service/ViewModel (use constructor injection)")
     results.append(("No Ioc.Default in Shared/Manager Services or ViewModels", ioc_leaks))
 
+    # 22. Status bar items (Classes="status-item") must have ToolTip.Tip and stay monochrome by default
+    status_tip_issues: list[str] = []
+    status_color_issues: list[str] = []
+    disallowed_status_brushes = ("SkuaAccentBrush", "SkuaSuccessBrush", "SkuaWarningBrush", "SkuaDangerBrush")
+    for p, text in axaml_cache.items():
+        r = rel(p)
+        for m in re.finditer(r"<Button\b([^>]*)>(.*?)</Button>", text, re.DOTALL):
+            attrs, body = m.group(1), m.group(2)
+            if "status-item" not in attrs:
+                continue
+            line_no = text[: m.start()].count("\n") + 1
+            if "ToolTip.Tip=" not in attrs:
+                status_tip_issues.append(f"{r}:{line_no}: status-item button missing ToolTip.Tip")
+            for brush in disallowed_status_brushes:
+                if brush in attrs or brush in body:
+                    status_color_issues.append(f"{r}:{line_no}: status-item uses static '{brush}' (must be monochrome by default)")
+    results.append(("Status bar items (status-item) have ToolTip.Tip", status_tip_issues))
+    results.append(("Status bar items (status-item) stay monochrome by default", status_color_issues))
+
     total_violations = 0
     for name, issues in results:
         status = "PASS" if not issues else f"FAIL ({len(issues)})"

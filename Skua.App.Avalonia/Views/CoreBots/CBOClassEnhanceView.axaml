@@ -1,0 +1,183 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:icons="clr-namespace:Skua.Shared.Avalonia.Controls.Icons;assembly=Skua.Shared.Avalonia"
+             xmlns:primitives="clr-namespace:Skua.Shared.Avalonia.Controls.Primitives;assembly=Skua.Shared.Avalonia"
+             xmlns:vms="clr-namespace:Skua.App.Avalonia.ViewModels.CoreBotsOptions"
+             x:DataType="vms:CBOClassEnhanceViewModel"
+             x:Class="Skua.App.Avalonia.Views.CBOClassEnhanceView">
+  <Grid ColumnDefinitions="Auto,*" ColumnSpacing="{DynamicResource UiGapBase}">
+    <!-- Left panel: Class catalog + search + owned filter -->
+    <Border Grid.Column="0"
+            Classes="card"
+            Width="{DynamicResource UiSidebarWidth}"
+            Padding="{DynamicResource UiCardCompactPadding}">
+      <Grid RowDefinitions="Auto,Auto,*" RowSpacing="{DynamicResource UiGapSm}">
+        <primitives:SearchFilterBar Grid.Row="0"
+                                    PlaceholderText="Search class"
+                                    SearchText="{Binding SearchText, Mode=TwoWay}" />
+
+        <CheckBox Grid.Row="1"
+                  Content="Only owned classes"
+                  IsChecked="{Binding OnlyOwnedClasses}"
+                  FontSize="{DynamicResource UiFontSmall}" />
+
+        <ListBox Grid.Row="2"
+                 ItemsSource="{Binding FilteredEntries}"
+                 SelectedItem="{Binding SelectedEntry}">
+          <ListBox.ItemTemplate>
+            <DataTemplate x:DataType="vms:ClassEnhanceEntryViewModel">
+              <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="{DynamicResource UiGapXs}">
+                <TextBlock Grid.Column="0"
+                           Text="{Binding DisplayName}"
+                           FontSize="{DynamicResource UiFontSmall}"
+                           VerticalAlignment="Center"
+                           TextTrimming="CharacterEllipsis" />
+                <icons:Codicon Grid.Column="1"
+                               Kind="Briefcase"
+                               Width="{DynamicResource UiIconXs}"
+                               Height="{DynamicResource UiIconXs}"
+                               Foreground="{DynamicResource SkuaMutedTextBrush}"
+                               IsVisible="{Binding IsOwned}"
+                               ToolTip.Tip="Owned in inventory" />
+                <icons:Codicon Grid.Column="2"
+                               Kind="Check"
+                               Width="{DynamicResource UiIconXs}"
+                               Height="{DynamicResource UiIconXs}"
+                               Foreground="{DynamicResource SkuaSuccessBrush}"
+                               IsVisible="{Binding IsActiveProfile}"
+                               ToolTip.Tip="Active custom profile" />
+              </Grid>
+            </DataTemplate>
+          </ListBox.ItemTemplate>
+        </ListBox>
+      </Grid>
+    </Border>
+
+    <!-- Right panel: Selected class enhancement slots + actions -->
+    <Border Grid.Column="1"
+            Classes="card"
+            Padding="{DynamicResource UiCardCompactPadding}">
+      <Grid RowDefinitions="Auto,*,Auto,Auto" RowSpacing="{DynamicResource UiGapMd}">
+        <Grid Grid.Row="0" ColumnDefinitions="*,Auto" ColumnSpacing="{DynamicResource UiGapMd}">
+          <StackPanel Grid.Column="0" Spacing="{DynamicResource UiGap2xs}">
+            <TextBlock Text="{Binding SelectedEntry.DisplayName}"
+                       FontWeight="Bold"
+                       FontSize="{DynamicResource UiFontHeading}"
+                       Foreground="{DynamicResource SkuaTextBrush}" />
+            <TextBlock Text="Current tracks your currently equipped class and loads its recommended setup. Only one custom profile is active at a time."
+                       FontSize="{DynamicResource UiFontMicro}"
+                       Foreground="{DynamicResource SkuaMutedTextBrush}"
+                       TextWrapping="Wrap" />
+          </StackPanel>
+
+          <CheckBox Grid.Column="1"
+                    Content="Use custom profile"
+                    IsChecked="{Binding UseCustomProfile}"
+                    FontSize="{DynamicResource UiFontSmall}"
+                    VerticalAlignment="Center" />
+        </Grid>
+
+        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
+          <StackPanel Spacing="{DynamicResource UiGapMd}">
+            <StackPanel Spacing="{DynamicResource UiGapXs}">
+              <TextBlock Text="Base Enhancement"
+                         FontSize="{DynamicResource UiFontMicro}"
+                         Foreground="{DynamicResource SkuaMutedTextBrush}" />
+              <ComboBox ItemsSource="{Binding BaseOptions}"
+                        SelectedItem="{Binding SelectedBase}"
+                        HorizontalAlignment="Stretch"
+                        Height="{DynamicResource UiControlHeight}" />
+            </StackPanel>
+
+            <StackPanel Spacing="{DynamicResource UiGapXs}">
+              <TextBlock Text="Weapon (Forge)"
+                         FontSize="{DynamicResource UiFontMicro}"
+                         Foreground="{DynamicResource SkuaMutedTextBrush}" />
+              <ComboBox ItemsSource="{Binding WeaponForgeOptions}"
+                        SelectedItem="{Binding SelectedWeaponForge}"
+                        HorizontalAlignment="Stretch"
+                        Height="{DynamicResource UiControlHeight}" />
+            </StackPanel>
+
+            <StackPanel Spacing="{DynamicResource UiGapXs}">
+              <TextBlock Text="Weapon (Awe)"
+                         FontSize="{DynamicResource UiFontMicro}"
+                         Foreground="{DynamicResource SkuaMutedTextBrush}" />
+              <ComboBox ItemsSource="{Binding WeaponAweOptions}"
+                        SelectedItem="{Binding SelectedWeaponAwe}"
+                        HorizontalAlignment="Stretch"
+                        Height="{DynamicResource UiControlHeight}" />
+            </StackPanel>
+
+            <StackPanel Spacing="{DynamicResource UiGapXs}">
+              <TextBlock Text="Cape"
+                         FontSize="{DynamicResource UiFontMicro}"
+                         Foreground="{DynamicResource SkuaMutedTextBrush}" />
+              <ComboBox ItemsSource="{Binding CapeOptions}"
+                        SelectedItem="{Binding SelectedCape}"
+                        HorizontalAlignment="Stretch"
+                        Height="{DynamicResource UiControlHeight}" />
+            </StackPanel>
+
+            <StackPanel Spacing="{DynamicResource UiGapXs}">
+              <TextBlock Text="Helm"
+                         FontSize="{DynamicResource UiFontMicro}"
+                         Foreground="{DynamicResource SkuaMutedTextBrush}" />
+              <ComboBox ItemsSource="{Binding HelmOptions}"
+                        SelectedItem="{Binding SelectedHelm}"
+                        HorizontalAlignment="Stretch"
+                        Height="{DynamicResource UiControlHeight}" />
+            </StackPanel>
+
+            <TextBlock Text="Weapon uses Forge if unlocked, otherwise Awe. Locked Forge/Awe specials fall back to the base enhancement."
+                       FontSize="{DynamicResource UiFontMicro}"
+                       Foreground="{DynamicResource SkuaMutedTextBrush}"
+                       TextWrapping="Wrap" />
+          </StackPanel>
+        </ScrollViewer>
+
+        <TextBlock Grid.Row="2"
+                   Text="{Binding StatusMessage}"
+                   FontSize="{DynamicResource UiFontSmall}"
+                   Foreground="{DynamicResource SkuaMutedTextBrush}"
+                   TextTrimming="CharacterEllipsis" />
+
+        <StackPanel Grid.Row="3"
+                    Orientation="Horizontal"
+                    Spacing="{DynamicResource UiGapSm}">
+          <Button Classes="skua-button skua-primary"
+                  Height="{DynamicResource UiControlHeight}"
+                  Padding="{DynamicResource UiButtonPadding}"
+                  Command="{Binding EnhanceCommand}"
+                  ToolTip.Tip="Enhance currently equipped gear using the active class profile">
+            <TextBlock Text="Enhance" VerticalAlignment="Center" />
+          </Button>
+
+          <Button Classes="skua-button"
+                  Height="{DynamicResource UiControlHeight}"
+                  Padding="{DynamicResource UiButtonPadding}"
+                  Command="{Binding ImportProfileCommand}"
+                  ToolTip.Tip="Import a Class Enhance profile from JSON">
+            <TextBlock Text="Import" VerticalAlignment="Center" />
+          </Button>
+
+          <Button Classes="skua-button"
+                  Height="{DynamicResource UiControlHeight}"
+                  Padding="{DynamicResource UiButtonPadding}"
+                  Command="{Binding ExportProfileCommand}"
+                  ToolTip.Tip="Export the active or selected Class Enhance profile to JSON">
+            <TextBlock Text="Export" VerticalAlignment="Center" />
+          </Button>
+
+          <Button Classes="skua-button"
+                  Height="{DynamicResource UiControlHeight}"
+                  Padding="{DynamicResource UiButtonPadding}"
+                  Command="{Binding ResetToRecommendedCommand}"
+                  ToolTip.Tip="Reset selected class to its recommended Auto Enhance setup">
+            <TextBlock Text="Reset" VerticalAlignment="Center" />
+          </Button>
+        </StackPanel>
+      </Grid>
+    </Border>
+  </Grid>
+</UserControl>

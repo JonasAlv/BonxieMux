@@ -46,8 +46,14 @@ Based on `code.visualstudio.com/api/ux-guidelines`:
 - Single-input filterable list with clear icon metaphors, short labels, subtle descriptions (`SkuaMutedTextBrush`), and full keyboard navigation (`Up`/`Down`/`Enter`/`Esc`).
 
 ### Notifications & Dialogs
-- Prefer non-intrusive status bar updates for routine background activity.
+- Prefer non-intrusive status bar or inline status updates for routine background activity.
 - Reserve modal dialogs (`DialogService`) for confirmations, destructive actions, or required user input.
+
+### Buttons, Forms & Views (Contextual VS Code UX Rules)
+- **Buttons:** Use concise 1–2 word sentence-case labels; use at most one `skua-primary` button per view/dialog for the primary action and `skua-button` for secondary actions. Keep form and dialog action buttons **text-only** (reserve `Codicon` + text for status bar items and compact toolbar/popup actions where an icon aids scanning).
+- **Inputs & Validation:** Pair inputs with clear `field-label` headers or placeholders and validate inline before resorting to modal error boxes.
+- **Views & Scrolling:** Keep one primary scroll axis per panel (avoid nested `ScrollViewer` traps) and avoid duplicating controls across adjacent panels.
+- **Empty & Disabled States:** Disable unavailable actions (or explain why in `ToolTip.Tip` / inline text) instead of failing silently.
 
 ### Icons & Typography (Mandatory: VS Code Codicons)
 - **Icon pack:** Use **exclusively** official Microsoft VS Code **Codicons** (`Skua.Shared.Avalonia.Controls.Icons.Codicon` / `<icons:Codicon Kind="..." />`, backed by `Skua.Shared.Avalonia/Assets/codicon.ttf` and `CodiconKind.cs`).
@@ -135,4 +141,4 @@ Run after every batch:
 python3 scripts/lint-ui.py
 ```
 
-All 22 checks must pass with **0 violations** (broken/unused tokens, unused CSS classes, no `<PathIcon>`, no hardcoded colors/fonts/radii/heights/spacing/padding/Codicon sizes in AXAML or C# UI, no WPF `{Binding .}`, tooltips on icon-only buttons, no code-only plugin Windows, no raw resource string literals, 1:1 `UiTokens.cs` parity, no `Application.Current` in ViewModels, no `Assembly.GetEntryAssembly()` heuristics in UI projects, and no `Ioc.Default` in Shared/Manager Services or ViewModels).
+All 24 checks must pass with **0 violations** (broken/unused tokens, unused CSS classes, no `<PathIcon>`, no hardcoded colors/fonts/radii/heights/spacing/padding/Codicon sizes in AXAML or C# UI, no WPF `{Binding .}`, tooltips on icon-only and `status-item` buttons, monochrome `status-item` defaults, no code-only plugin Windows, no raw resource string literals, 1:1 `UiTokens.cs` parity, no `Application.Current` in ViewModels, no `Assembly.GetEntryAssembly()` heuristics in UI projects, and no `Ioc.Default` in Shared/Manager Services or ViewModels).
