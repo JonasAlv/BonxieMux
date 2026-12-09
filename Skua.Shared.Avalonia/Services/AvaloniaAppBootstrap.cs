@@ -55,7 +55,8 @@ public static class AvaloniaAppBootstrap
             if (args.Name.Contains(".resources"))
                 return null;
 
-            Assembly? existing = AppDomain.CurrentDomain.GetAssemblies().FirstOrDefault(a => a.FullName == args.Name);
+            Assembly? existing = AppDomain.CurrentDomain.GetAssemblies()
+                .FirstOrDefault(a => !a.IsCollectible && a.FullName == args.Name);
             if (existing != null)
                 return existing;
 

@@ -66,20 +66,14 @@ public class PluginManager : IPluginManager
         if (Directory.Exists(localPluginsDir))
             SyncBuiltInPlugins(localPluginsDir, ClientFileSources.SkuaPluginsDIR);
 
-        Directory.EnumerateFiles(ClientFileSources.SkuaPluginsDIR, "*.dll", SearchOption.AllDirectories)
-            .Where(f => !IsExcludedPluginSubdir(ClientFileSources.SkuaPluginsDIR, f))
+        Directory.EnumerateDirectories(ClientFileSources.SkuaPluginsDIR)
+            .SelectMany(d => Directory.GetFiles(d, "*.dll"))
             .ForEach(f =>
             {
                 Exception? e = Load(f);
                 if (e is not null)
                     Trace.WriteLine($"Error while loading plugin '{f}': {e.Message}");
             });
-    }
-
-    private static bool IsExcludedPluginSubdir(string pluginsRoot, string filePath)
-    {
-        string relative = Path.GetRelativePath(pluginsRoot, filePath);
-        return relative.StartsWith($"WatchDog{Path.DirectorySeparatorChar}", StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>
@@ -114,6 +108,10 @@ public class PluginManager : IPluginManager
             {
                 if (!File.Exists(destFile) || !FilesHaveSameSha256(srcFile, destFile))
                     CopyAtomically(srcFile, destFile);
+
+                string legacyRootCopy = Path.Combine(userPluginsDir, fileName);
+                if (File.Exists(legacyRootCopy))
+                    File.Delete(legacyRootCopy);
             }
             catch (Exception ex)
             {

@@ -29,17 +29,6 @@ public class ScriptLoadContext : AssemblyLoadContext
         if (_isUnloading)
             return null;
 
-        try
-        {
-            return Default.LoadFromAssemblyName(assemblyName);
-        }
-        catch
-        {
-        }
-
-        if (_isUnloading)
-            return null;
-
         if (_knownAssemblyPaths.TryGetValue(assemblyName.Name, out string? knownPath) && File.Exists(knownPath))
         {
             try
@@ -52,6 +41,17 @@ public class ScriptLoadContext : AssemblyLoadContext
                 Trace.WriteLine($"ScriptLoadContext.Load({assemblyName.Name}) from {knownPath}: {ex.Message}");
             }
         }
+
+        try
+        {
+            return Default.LoadFromAssemblyName(assemblyName);
+        }
+        catch
+        {
+        }
+
+        if (_isUnloading)
+            return null;
 
         if (!Directory.Exists(_cacheDirectory))
             return null;

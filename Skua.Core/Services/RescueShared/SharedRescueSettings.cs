@@ -15,7 +15,7 @@ internal sealed class SharedRescueSettings : IDisposable
     internal static SharedRescueSettings Instance => Default.Value;
     internal static string DefaultPath => Path.Combine(
         Environment.GetEnvironmentVariable("WATCHDOG_SHARED_RESCUE_ROOT") ??
-        Path.Combine(ClientFileSources.SkuaPluginsDIR, "WatchDog"),
+        Path.Combine(ClientFileSources.SkuaDIR, "WatchDog"),
         "rescue-settings.json");
     private readonly string _path;
     private readonly Mutex _writer;
