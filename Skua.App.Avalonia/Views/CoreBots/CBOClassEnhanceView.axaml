@@ -129,7 +129,7 @@
                         Height="{DynamicResource UiControlHeight}" />
             </StackPanel>
 
-            <TextBlock Text="Weapon uses Forge if unlocked, otherwise Awe. If Base is selected or you haven't unlocked the selected enhancement, it will apply the configured Base enhancement."
+            <TextBlock Text="Weapon uses Forge if unlocked, otherwise Awe, and falls back to Base only if both Weapon (Forge) and Weapon (Awe) are set to Base or neither is unlocked. Cape and Helm fall back to Base when set to Base or not unlocked."
                        FontSize="{DynamicResource UiFontMicro}"
                        Foreground="{DynamicResource SkuaMutedTextBrush}"
                        TextWrapping="Wrap" />
