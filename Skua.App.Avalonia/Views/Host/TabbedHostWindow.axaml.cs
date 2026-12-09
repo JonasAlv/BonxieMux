@@ -268,7 +268,7 @@ public partial class TabbedHostWindow : Window
         _titleSyncTimer.Start();
 
         _gridLayout = Skua.App.Avalonia.Services.Host.ViewportSizingCalculator.NormalizeGridLayout(Ioc.Default.GetService<ISettingsService>()?.Get("BonxieMuxGridLayout", "auto"));
-        LoadGameSizeSetting(Ioc.Default.GetService<ISettingsService>()?.Get("BonxieMuxGameSize", "stretch"));
+        LoadGameSizeSetting(Ioc.Default.GetService<ISettingsService>()?.Get("BonxieMuxGameSize", "fit"));
         _sleepInhibitor.SetEnabled(Ioc.Default.GetService<ISettingsService>()?.Get("PreventSystemSleep", true) ?? true);
         WireHostStatusBar();
         UpdateStatusBar();

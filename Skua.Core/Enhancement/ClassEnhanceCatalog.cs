@@ -24,20 +24,18 @@ public sealed record ClassEnhanceProfile(
         if (parts.Length != 5)
             return false;
 
+        static string NormalizeSlot(string value) =>
+            string.IsNullOrWhiteSpace(value) ? "Base" : value.Trim();
+
         string b = parts[0].Trim();
-        string wf = parts[1].Trim();
-        string wa = parts[2].Trim();
-        string c = parts[3].Trim();
-        string h = parts[4].Trim();
+        string wf = NormalizeSlot(parts[1]);
+        string wa = NormalizeSlot(parts[2]);
+        string c = NormalizeSlot(parts[3]);
+        string h = NormalizeSlot(parts[4]);
         if (string.IsNullOrEmpty(b))
             return false;
 
-        profile = new ClassEnhanceProfile(
-            b,
-            string.IsNullOrEmpty(wf) ? "Base" : wf,
-            string.IsNullOrEmpty(wa) ? "Base" : wa,
-            string.IsNullOrEmpty(c) ? "Base" : c,
-            string.IsNullOrEmpty(h) ? "Base" : h);
+        profile = new ClassEnhanceProfile(b, wf, wa, c, h);
         return true;
     }
 }

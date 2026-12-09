@@ -117,12 +117,11 @@ public partial class TabbedHostWindow
 
     private string _gridLayout = "auto";
 
-    private bool _stretchGame = true;
+    private bool _stretchGame;
 
     private void LoadGameSizeSetting(string? value)
     {
-        _stretchGame = !string.Equals(value, "fit", StringComparison.OrdinalIgnoreCase)
-            && !string.Equals(value, "auto", StringComparison.OrdinalIgnoreCase);
+        _stretchGame = string.Equals(value, "stretch", StringComparison.OrdinalIgnoreCase);
     }
 
     private void CycleGameSize()

@@ -8,9 +8,13 @@ public class Skills {
         super();
     }
 
+    private static function isGenuineAutoAttack(skill:*):Boolean {
+        return skill != null && (skill.auto == true || (skill.typ != null && String(skill.typ).toLowerCase() == "aa"));
+    }
+
     /**
      * Milliseconds until the game's own time check (World.actionTimeCheck) lets the skill through: the global
-     * cooldown and the skill's own cooldown with haste, whichever ends later. Reading it changes nothing.
+     * cooldown and the skill's own cooldown with haste, whichever ends later. Genuine auto-attacks skip GCD.
      */
     private static function timeLeft(skill:*):Number {
         var world:* = Main.instance.game.world;
@@ -20,7 +24,7 @@ public class Skills {
         var hasteMultiplier:Number = 1 - Math.min(Math.max(isNaN(haste) ? 0 : haste, -1), 0.5);
         var cooldown:Number = skill.OldCD != null ? skill.OldCD : skill.cd;
         var own:Number = Math.round(cooldown * hasteMultiplier) - (currentTime - skill.ts);
-        var global:Number = world.GCD - (currentTime - world.GCDTS);
+        var global:Number = isGenuineAutoAttack(skill) ? 0 : (world.GCD - (currentTime - world.GCDTS));
         var left:Number = Math.max(0, own, global);
         return isNaN(left) ? 0 : left;
     }
@@ -48,6 +52,9 @@ public class Skills {
             if (target == null || target.dataLeaf == null || target.dataLeaf.intHP <= 0) {
                 return false;
             }
+        }
+        if (skill.sp != null && Number(skill.sp) > 0 && world.checkSP != null && !world.checkSP(skill)) {
+            return false;
         }
         if (skill.mp != null && Math.round(skill.mp * leaf.sta["$cmc"]) > leaf.intMP) {
             return false;

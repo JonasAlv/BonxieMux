@@ -208,9 +208,20 @@ public partial class CBOClassEnhanceViewModel : ObservableObject, IManageCBOptio
                 entry.IsOwned = owned.Contains(entry.DisplayName);
         }
 
+        // Keep Current synced if its equipped class is the active custom profile.
+        if (currentEntry is not null && !string.IsNullOrEmpty(currentClassName))
+        {
+            ClassEnhanceEntryViewModel? activeCatalog = _allEntries.FirstOrDefault(e =>
+                !e.IsCurrent && e.IsActiveProfile && string.Equals(e.Key, currentEntry.Key, StringComparison.OrdinalIgnoreCase));
+            if (activeCatalog is not null)
+            {
+                currentEntry.IsActiveProfile = true;
+                currentEntry.Profile = activeCatalog.Profile;
+            }
+        }
+
         ApplyFilter();
-        if (SelectedEntry is not null && SelectedEntry.IsCurrent)
-            SyncSlotsFromEntry(SelectedEntry);
+        SyncSlotsFromEntry(SelectedEntry);
     }
 
     private static void AddOwnedClassesFrom(IEnumerable<InventoryItem>? items, HashSet<string> owned)
@@ -245,8 +256,7 @@ public partial class CBOClassEnhanceViewModel : ObservableObject, IManageCBOptio
         }
         else
         {
-            SelectedEntry.IsActiveProfile = false;
-            SelectedEntry.Profile = SelectedEntry.Recommended;
+            DeactivateKey(SelectedEntry.Key);
             SyncSlotsFromEntry(SelectedEntry);
             StatusMessage = $"Reset {SelectedEntry.DisplayName} to recommended setup.";
         }
@@ -276,18 +286,23 @@ public partial class CBOClassEnhanceViewModel : ObservableObject, IManageCBOptio
 
     private void ActivateEntry(ClassEnhanceEntryViewModel target, ClassEnhanceProfile profile)
     {
-        // Only one custom profile can be active at a time
+        // Only one custom profile can be active at a time (keep Current and its matching catalog entry in sync).
         foreach (ClassEnhanceEntryViewModel entry in _allEntries)
         {
-            if (!ReferenceEquals(entry, target) && entry.IsActiveProfile)
+            bool isSameClass = ReferenceEquals(entry, target)
+                || string.Equals(entry.Key, target.Key, StringComparison.OrdinalIgnoreCase);
+
+            if (isSameClass)
+            {
+                entry.Profile = profile;
+                entry.IsActiveProfile = true;
+            }
+            else if (entry.IsActiveProfile)
             {
                 entry.IsActiveProfile = false;
                 entry.Profile = entry.Recommended;
             }
         }
-
-        target.Profile = profile;
-        target.IsActiveProfile = true;
 
         _suppressSlotUpdate = true;
         try
@@ -336,25 +351,47 @@ public partial class CBOClassEnhanceViewModel : ObservableObject, IManageCBOptio
         string query = SearchText?.Trim() ?? string.Empty;
         ClassEnhanceEntryViewModel? previous = SelectedEntry;
 
-        FilteredEntries.Clear();
-        foreach (ClassEnhanceEntryViewModel entry in _allEntries)
+        _suppressSlotUpdate = true;
+        try
         {
-            if (OnlyOwnedClasses && !entry.IsCurrent && !entry.IsOwned)
-                continue;
-
-            if (!string.IsNullOrEmpty(query)
-                && !entry.DisplayName.Contains(query, StringComparison.OrdinalIgnoreCase))
+            FilteredEntries.Clear();
+            foreach (ClassEnhanceEntryViewModel entry in _allEntries)
             {
-                continue;
+                if (OnlyOwnedClasses && !entry.IsCurrent && !entry.IsOwned)
+                    continue;
+
+                if (!string.IsNullOrEmpty(query)
+                    && !entry.DisplayName.Contains(query, StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                FilteredEntries.Add(entry);
             }
 
-            FilteredEntries.Add(entry);
+            if (previous is not null && FilteredEntries.Contains(previous))
+                SelectedEntry = previous;
+            else if (FilteredEntries.Count > 0)
+                SelectedEntry = FilteredEntries[0];
+        }
+        finally
+        {
+            _suppressSlotUpdate = false;
         }
 
-        if (previous is not null && FilteredEntries.Contains(previous))
-            SelectedEntry = previous;
-        else if (FilteredEntries.Count > 0)
-            SelectedEntry = FilteredEntries[0];
+        SyncSlotsFromEntry(SelectedEntry);
+    }
+
+    private void DeactivateKey(string key)
+    {
+        foreach (ClassEnhanceEntryViewModel entry in _allEntries)
+        {
+            if (string.Equals(entry.Key, key, StringComparison.OrdinalIgnoreCase))
+            {
+                entry.IsActiveProfile = false;
+                entry.Profile = entry.Recommended;
+            }
+        }
     }
 
     [RelayCommand]
@@ -363,8 +400,7 @@ public partial class CBOClassEnhanceViewModel : ObservableObject, IManageCBOptio
         if (SelectedEntry is null)
             return;
 
-        SelectedEntry.IsActiveProfile = false;
-        SelectedEntry.Profile = SelectedEntry.Recommended;
+        DeactivateKey(SelectedEntry.Key);
         SyncSlotsFromEntry(SelectedEntry);
         StatusMessage = $"Reset {SelectedEntry.DisplayName} to recommended setup.";
     }

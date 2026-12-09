@@ -26,7 +26,7 @@ internal sealed class DetachedTabWindow
     public required TabbedHostWindow.QuickBarControls QuickBar { get; init; }
 
     public HostStatusBarControl? StatusBar { get; set; }
-    public bool StretchGame { get; set; } = true;
+    public bool StretchGame { get; set; }
 
     private readonly FullscreenStateMachine _fullscreen = new();
 
