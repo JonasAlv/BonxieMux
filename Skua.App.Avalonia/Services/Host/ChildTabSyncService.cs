@@ -62,6 +62,8 @@ public sealed class ChildTabSyncService : IDisposable
     private async Task RunBackgroundTabSyncLoopAsync(CancellationToken ct)
     {
         string lastWrittenUsername = string.Empty;
+        string lastLocationKey = string.Empty;
+        DateTime lastLocationWriteUtc = DateTime.MinValue;
         int tick = 0;
 
         try
@@ -72,6 +74,7 @@ public sealed class ChildTabSyncService : IDisposable
             while (!ct.IsCancellationRequested)
             {
                 await Task.Delay(1000, ct).ConfigureAwait(false);
+                tick++;
 
                 try
                 {
@@ -91,29 +94,41 @@ public sealed class ChildTabSyncService : IDisposable
                         if (_map.Loaded && !string.IsNullOrWhiteSpace(_map.Name) && !string.IsNullOrWhiteSpace(_player.Cell))
                         {
                             string room = _map.RoomNumber > 0 ? _map.RoomNumber.ToString() : string.Empty;
-                            string locationFile = Path.Combine(dir, $"{_processId}.location.json");
-                            string temporaryFile = locationFile + ".tmp";
-                            string locationJson = JsonSerializer.Serialize(new
+                            string pad = string.IsNullOrWhiteSpace(_player.Pad) ? "Spawn" : _player.Pad;
+                            string locationKey = $"{username}\n{_map.Name}\n{room}\n{_player.Cell}\n{pad}";
+                            DateTime nowUtc = DateTime.UtcNow;
+
+                            // Readers enforce a 5s staleness window on UpdatedUtc; write immediately on change
+                            // or every 3s as a lightweight heartbeat while stationary.
+                            if (locationKey != lastLocationKey || (nowUtc - lastLocationWriteUtc) >= TimeSpan.FromSeconds(3))
                             {
-                                Map = _map.Name,
-                                Room = room,
-                                Cell = _player.Cell,
-                                Pad = string.IsNullOrWhiteSpace(_player.Pad) ? "Spawn" : _player.Pad,
-                                Username = username,
-                                UpdatedUtc = DateTime.UtcNow
-                            });
-                            File.WriteAllText(temporaryFile, locationJson);
-                            File.Move(temporaryFile, locationFile, true);
+                                lastLocationKey = locationKey;
+                                lastLocationWriteUtc = nowUtc;
+                                string locationFile = Path.Combine(dir, $"{_processId}.location.json");
+                                string temporaryFile = locationFile + ".tmp";
+                                string locationJson = JsonSerializer.Serialize(new
+                                {
+                                    Map = _map.Name,
+                                    Room = room,
+                                    Cell = _player.Cell,
+                                    Pad = pad,
+                                    Username = username,
+                                    UpdatedUtc = nowUtc
+                                });
+                                File.WriteAllText(temporaryFile, locationJson);
+                                File.Move(temporaryFile, locationFile, true);
+                            }
                         }
                     }
                 }
                 catch { }
 
-                if ((++tick & 1) == 0)
-                {
+                if ((tick & 1) == 0)
                     WriteTabState();
+
+                // OptionSharing TTL is 15s; refreshing every 6s keeps it well within the window with 3x fewer writes.
+                if (tick % 6 == 0)
                     PublishSharedOptions();
-                }
             }
         }
         catch (OperationCanceledException) { }
@@ -125,7 +140,7 @@ public sealed class ChildTabSyncService : IDisposable
         {
             while (!ct.IsCancellationRequested)
             {
-                await Task.Delay(200, ct).ConfigureAwait(false);
+                await Task.Delay(500, ct).ConfigureAwait(false);
                 ApplySharedOptionCommands();
             }
         }
