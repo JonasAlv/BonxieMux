@@ -14,15 +14,16 @@
       </primitives:SearchFilterBar.RightContent>
     </primitives:SearchFilterBar>
 
-    <Grid Grid.Row="1" ColumnDefinitions="Auto,Auto,*,Auto" ColumnSpacing="{DynamicResource UiGapSm}">
-      <TextBlock Grid.Column="0" Classes="section-label" Text="LOADED" />
-      <Border Grid.Column="1" Classes="count">
-        <TextBlock Text="{Binding Plugins.Count}" />
-      </Border>
-      <Button Grid.Column="3" Classes="skua-button small skua-danger-soft w112" Command="{Binding UnloadAllPluginsCommand}">
-  <TextBlock Text="Unload all" VerticalAlignment="Center" />
-</Button>
-    </Grid>
+    <primitives:SectionHeader Grid.Row="1"
+                              Title="LOADED"
+                              Count="{Binding Plugins.Count}"
+                              Compact="True">
+      <primitives:SectionHeader.ActionContent>
+        <Button Classes="skua-button small skua-danger-soft w112" Command="{Binding UnloadAllPluginsCommand}">
+          <TextBlock Text="Unload all" VerticalAlignment="Center" />
+        </Button>
+      </primitives:SectionHeader.ActionContent>
+    </primitives:SectionHeader>
 
     <ListBox Grid.Row="2" ItemsSource="{Binding Plugins}" Padding="{DynamicResource UiPaddingXs}">
       <ListBox.ItemTemplate>

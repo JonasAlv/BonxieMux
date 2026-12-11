@@ -7,41 +7,27 @@
              x:Class="Skua.App.Avalonia.Views.CoreBotsView">
   <Grid Margin="12" RowDefinitions="Auto,Auto,*" RowSpacing="{DynamicResource UiGapBase}">
     <Grid Grid.Row="0" ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="{DynamicResource UiGapMd}">
-      <StackPanel Grid.Column="0" VerticalAlignment="Center">
-        <TextBlock Text="Account" FontSize="{DynamicResource UiFontSmall}" Foreground="{DynamicResource SkuaMutedTextBrush}" />
-        <ComboBox HorizontalAlignment="Stretch" MinWidth="180" ItemsSource="{Binding Accounts}" SelectedItem="{Binding SelectedAccount, Mode=TwoWay}"
-                  ToolTip.Tip="Pick another open account: Load and Save use that account's CoreBots file. An account with no file yet starts from the values shown." />
-      </StackPanel>
-      <Button Grid.Column="1" Classes="skua-button w84" Command="{Binding LoadCommand}" ToolTip.Tip="Load saved CoreBots settings">
+      <primitives:AccountSelectorBar Grid.Column="0"
+                                     Accounts="{Binding Accounts}"
+                                     SelectedAccount="{Binding SelectedAccount, Mode=TwoWay}"
+                                     SelectorToolTip="Pick another open account: Load and Save use that account's CoreBots file. An account with no file yet starts from the values shown." />
+      <Button Grid.Column="1" Classes="skua-button w84" Command="{Binding LoadCommand}" VerticalAlignment="Bottom" ToolTip.Tip="Load saved CoreBots settings">
   <TextBlock Text="Load" VerticalAlignment="Center" />
 </Button>
-      <Button Grid.Column="2" Classes="skua-button w140" Command="{Binding LoadCharacterCommand}"
+      <Button Grid.Column="2" Classes="skua-button w140" Command="{Binding LoadCharacterCommand}" VerticalAlignment="Bottom"
               ToolTip.Tip="Load in-game character equipment and classes">
   <TextBlock Text="Load character" VerticalAlignment="Center" />
 </Button>
-      <Button Grid.Column="3" Classes="skua-button skua-primary w84" Command="{Binding SaveCommand}" ToolTip.Tip="Save current CoreBots options">
+      <Button Grid.Column="3" Classes="skua-button skua-primary w84" Command="{Binding SaveCommand}" VerticalAlignment="Bottom" ToolTip.Tip="Save current CoreBots options">
   <TextBlock Text="Save" VerticalAlignment="Center" />
 </Button>
     </Grid>
 
     <Grid Grid.Row="1" ColumnDefinitions="*,Auto" ColumnSpacing="{DynamicResource UiGapMd}">
-      <ListBox Grid.Column="0"
-               Classes="top-tabs"
-               ItemsSource="{Binding CoreBotsTabs}"
-               SelectedItem="{Binding SelectedTab}"
-               ScrollViewer.HorizontalScrollBarVisibility="Auto"
-               ScrollViewer.VerticalScrollBarVisibility="Disabled">
-        <ListBox.ItemsPanel>
-          <ItemsPanelTemplate>
-            <StackPanel Orientation="Horizontal" />
-          </ItemsPanelTemplate>
-        </ListBox.ItemsPanel>
-        <ListBox.ItemTemplate>
-          <DataTemplate>
-            <TextBlock Text="{Binding Header}" Classes="top-tabs-label" />
-          </DataTemplate>
-        </ListBox.ItemTemplate>
-      </ListBox>
+      <primitives:TopTabsBar Grid.Column="0"
+                             ItemsSource="{Binding CoreBotsTabs}"
+                             SelectedItem="{Binding SelectedTab, Mode=TwoWay}"
+                             DisplayMemberBinding="{Binding Header}" />
       <primitives:SearchFilterBar Grid.Column="1" Width="220" PlaceholderText="Search options"
                                   IsVisible="{Binding IsOptionsTabSelected}"
                                   SearchText="{Binding OptionsTab.SearchText, Mode=TwoWay}" />

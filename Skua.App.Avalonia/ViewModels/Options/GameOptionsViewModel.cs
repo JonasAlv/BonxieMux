@@ -400,8 +400,3 @@ public class GameOptionsViewModel : BotControlViewModelBase
             recipient.SelectedServer = message.NewValue;
     }
 }
-
-public sealed record AccountChoice(int ProcessId, string Name, bool IsSelf)
-{
-    public override string ToString() => IsSelf ? $"{Name} (this window)" : Name;
-}

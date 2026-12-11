@@ -116,12 +116,6 @@ public partial class CoreBotsViewModel : BotControlViewModelBase
         }
 
         CurrentPlayer = TargetName;
-        if (_readValues.TryGetValue(TargetName, out Dictionary<string, string>? cached))
-        {
-            SetValues(cached);
-            return;
-        }
-
         Dictionary<string, string>? optionsDict = CboProfileStore.TryLoad(TargetName);
         if (optionsDict is null)
             return;

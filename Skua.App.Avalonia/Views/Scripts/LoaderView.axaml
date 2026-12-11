@@ -27,15 +27,16 @@
 </Button>
     </Grid>
 
-    <Grid Grid.Row="1" ColumnDefinitions="Auto,Auto,*,240" ColumnSpacing="{DynamicResource UiGapSm}">
-      <TextBlock Grid.Column="0" Classes="section-label" Text="QUEST CACHE" />
-      <Border Grid.Column="1" Classes="count">
-        <TextBlock Text="{Binding FilteredQuestIDs.Count}" />
-      </Border>
-      <primitives:SearchFilterBar Grid.Column="3"
-                                  PlaceholderText="Search by name"
-                                  SearchText="{Binding SearchText, Mode=TwoWay}" />
-    </Grid>
+    <primitives:SectionHeader Grid.Row="1"
+                              Title="QUEST CACHE"
+                              Count="{Binding FilteredQuestIDs.Count}"
+                              Compact="True">
+      <primitives:SectionHeader.ActionContent>
+        <primitives:SearchFilterBar Width="240"
+                                    PlaceholderText="Search by name"
+                                    SearchText="{Binding SearchText, Mode=TwoWay}" />
+      </primitives:SectionHeader.ActionContent>
+    </primitives:SectionHeader>
 
     <ListBox Grid.Row="2"
              x:Name="QuestList"

@@ -1,5 +1,6 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:primitives="clr-namespace:Skua.Shared.Avalonia.Controls.Primitives;assembly=Skua.Shared.Avalonia"
              xmlns:vms="clr-namespace:Skua.App.Avalonia.ViewModels.CoreBotsOptions"
              x:DataType="vms:CBOClassSelectViewModel"
              x:Class="Skua.App.Avalonia.Views.CBOClassSelectView">
@@ -46,21 +47,19 @@
             </Border>
           </Grid>
 
-          <StackPanel Spacing="{DynamicResource UiGapXs}">
-            <TextBlock Text="Selected Class" FontSize="{DynamicResource UiFontMicro}" Foreground="{DynamicResource SkuaMutedTextBrush}" />
+          <primitives:LabeledField Label="Selected Class">
             <ComboBox ItemsSource="{Binding PlayerClasses}"
                       SelectedItem="{Binding Solo.SelectedClass}"
                       HorizontalAlignment="Stretch"
                       Height="{DynamicResource UiControlHeight}" />
-          </StackPanel>
+          </primitives:LabeledField>
 
-          <StackPanel Spacing="{DynamicResource UiGapXs}">
-            <TextBlock Text="Skill Rule / Preset" FontSize="{DynamicResource UiFontMicro}" Foreground="{DynamicResource SkuaMutedTextBrush}" />
+          <primitives:LabeledField Label="Skill Rule / Preset">
             <ComboBox ItemsSource="{Binding Solo.ModeStrings}"
                       SelectedItem="{Binding Solo.SelectedModeString}"
                       HorizontalAlignment="Stretch"
                       Height="{DynamicResource UiControlHeight}" />
-          </StackPanel>
+          </primitives:LabeledField>
 
           <CheckBox Content="Use Dedicated Equipment Loadout"
                     IsChecked="{Binding Solo.UseEquipment}"
@@ -82,21 +81,19 @@
             </Border>
           </Grid>
 
-          <StackPanel Spacing="{DynamicResource UiGapXs}">
-            <TextBlock Text="Selected Class" FontSize="{DynamicResource UiFontMicro}" Foreground="{DynamicResource SkuaMutedTextBrush}" />
+          <primitives:LabeledField Label="Selected Class">
             <ComboBox ItemsSource="{Binding PlayerClasses}"
                       SelectedItem="{Binding Farm.SelectedClass}"
                       HorizontalAlignment="Stretch"
                       Height="{DynamicResource UiControlHeight}" />
-          </StackPanel>
+          </primitives:LabeledField>
 
-          <StackPanel Spacing="{DynamicResource UiGapXs}">
-            <TextBlock Text="Skill Rule / Preset" FontSize="{DynamicResource UiFontMicro}" Foreground="{DynamicResource SkuaMutedTextBrush}" />
+          <primitives:LabeledField Label="Skill Rule / Preset">
             <ComboBox ItemsSource="{Binding Farm.ModeStrings}"
                       SelectedItem="{Binding Farm.SelectedModeString}"
                       HorizontalAlignment="Stretch"
                       Height="{DynamicResource UiControlHeight}" />
-          </StackPanel>
+          </primitives:LabeledField>
 
           <CheckBox Content="Use Dedicated Equipment Loadout"
                     IsChecked="{Binding Farm.UseEquipment}"
@@ -118,21 +115,19 @@
             </Border>
           </Grid>
 
-          <StackPanel Spacing="{DynamicResource UiGapXs}">
-            <TextBlock Text="Selected Class" FontSize="{DynamicResource UiFontMicro}" Foreground="{DynamicResource SkuaMutedTextBrush}" />
+          <primitives:LabeledField Label="Selected Class">
             <ComboBox ItemsSource="{Binding PlayerClasses}"
                       SelectedItem="{Binding Dodge.SelectedClass}"
                       HorizontalAlignment="Stretch"
                       Height="{DynamicResource UiControlHeight}" />
-          </StackPanel>
+          </primitives:LabeledField>
 
-          <StackPanel Spacing="{DynamicResource UiGapXs}">
-            <TextBlock Text="Skill Rule / Preset" FontSize="{DynamicResource UiFontMicro}" Foreground="{DynamicResource SkuaMutedTextBrush}" />
+          <primitives:LabeledField Label="Skill Rule / Preset">
             <ComboBox ItemsSource="{Binding Dodge.ModeStrings}"
                       SelectedItem="{Binding Dodge.SelectedModeString}"
                       HorizontalAlignment="Stretch"
                       Height="{DynamicResource UiControlHeight}" />
-          </StackPanel>
+          </primitives:LabeledField>
 
           <CheckBox Content="Use Dedicated Equipment Loadout"
                     IsChecked="{Binding Dodge.UseEquipment}"
@@ -154,21 +149,19 @@
             </Border>
           </Grid>
 
-          <StackPanel Spacing="{DynamicResource UiGapXs}">
-            <TextBlock Text="Selected Class" FontSize="{DynamicResource UiFontMicro}" Foreground="{DynamicResource SkuaMutedTextBrush}" />
+          <primitives:LabeledField Label="Selected Class">
             <ComboBox ItemsSource="{Binding PlayerClasses}"
                       SelectedItem="{Binding Boss.SelectedClass}"
                       HorizontalAlignment="Stretch"
                       Height="{DynamicResource UiControlHeight}" />
-          </StackPanel>
+          </primitives:LabeledField>
 
-          <StackPanel Spacing="{DynamicResource UiGapXs}">
-            <TextBlock Text="Skill Rule / Preset" FontSize="{DynamicResource UiFontMicro}" Foreground="{DynamicResource SkuaMutedTextBrush}" />
+          <primitives:LabeledField Label="Skill Rule / Preset">
             <ComboBox ItemsSource="{Binding Boss.ModeStrings}"
                       SelectedItem="{Binding Boss.SelectedModeString}"
                       HorizontalAlignment="Stretch"
                       Height="{DynamicResource UiControlHeight}" />
-          </StackPanel>
+          </primitives:LabeledField>
 
           <CheckBox Content="Use Dedicated Equipment Loadout"
                     IsChecked="{Binding Boss.UseEquipment}"

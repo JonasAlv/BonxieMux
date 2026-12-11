@@ -1,6 +1,7 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:icons="clr-namespace:Skua.Shared.Avalonia.Controls.Icons;assembly=Skua.Shared.Avalonia"
+             xmlns:primitives="clr-namespace:Skua.Shared.Avalonia.Controls.Primitives;assembly=Skua.Shared.Avalonia"
              xmlns:vms="clr-namespace:Skua.App.Avalonia.ViewModels.Runtime"
              x:Class="Skua.App.Avalonia.Views.NotifyDropView"
              x:DataType="vms:NotifyDropViewModel">
@@ -28,13 +29,14 @@
 </Button>
     </Grid>
 
-    <Grid Grid.Row="1" ColumnDefinitions="Auto,Auto,*,Auto" ColumnSpacing="{DynamicResource UiGapSm}">
-      <TextBlock Grid.Column="0" Classes="section-label" Text="WATCHING" />
-      <Border Grid.Column="1" Classes="count">
-        <TextBlock Text="{Binding NotifyDropList.Count}" />
-      </Border>
-      <Button Grid.Column="3" Classes="skua-button small skua-danger-soft w84" Content="Clear all" Command="{Binding RemoveAllDropsCommand}" />
-    </Grid>
+    <primitives:SectionHeader Grid.Row="1"
+                              Title="WATCHING"
+                              Count="{Binding NotifyDropList.Count}"
+                              Compact="True">
+      <primitives:SectionHeader.ActionContent>
+        <Button Classes="skua-button small skua-danger-soft w84" Content="Clear all" Command="{Binding RemoveAllDropsCommand}" />
+      </primitives:SectionHeader.ActionContent>
+    </primitives:SectionHeader>
 
     <ListBox Grid.Row="2"
              x:Name="NotifyDropListBox"

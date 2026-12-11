@@ -1,0 +1,12 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:local="clr-namespace:Skua.Shared.Avalonia.Controls.Primitives"
+             x:Class="Skua.Shared.Avalonia.Controls.Primitives.LabeledField">
+    <StackPanel Spacing="{DynamicResource UiGapXs}">
+        <TextBlock Text="{Binding Label, RelativeSource={RelativeSource AncestorType=local:LabeledField}}"
+                   FontSize="{DynamicResource UiFontMicro}"
+                   Foreground="{DynamicResource SkuaMutedTextBrush}"
+                   IsVisible="{Binding Label, RelativeSource={RelativeSource AncestorType=local:LabeledField}, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+        <ContentPresenter Content="{Binding FieldContent, RelativeSource={RelativeSource AncestorType=local:LabeledField}}" />
+    </StackPanel>
+</UserControl>

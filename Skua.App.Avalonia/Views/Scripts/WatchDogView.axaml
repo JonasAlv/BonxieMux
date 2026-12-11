@@ -1,6 +1,7 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vms="clr-namespace:Skua.App.Avalonia.ViewModels.Options"
+             xmlns:primitives="clr-namespace:Skua.Shared.Avalonia.Controls.Primitives;assembly=Skua.Shared.Avalonia"
              x:Class="Skua.App.Avalonia.Views.WatchDogView" x:DataType="vms:WatchDogViewModel">
   <Grid Margin="14" RowDefinitions="Auto,*" RowSpacing="{DynamicResource UiGapLg}">
     <StackPanel Spacing="{DynamicResource UiGapXs}">
@@ -60,7 +61,10 @@
         <Grid Margin="14" RowDefinitions="Auto,*,Auto" RowSpacing="{DynamicResource UiGapBase}">
           <TextBlock Text="Accounts running Watch Dog on this PC. Request help asks that account to call for helpers in its current map; helpers stay until it leaves the map." TextWrapping="Wrap" />
           <Grid Grid.Row="1">
-            <TextBlock Text="No account has reported yet." IsVisible="{Binding HasNoAccounts}" Foreground="{DynamicResource SkuaMutedTextBrush}" />
+            <primitives:EmptyStateView IconKind="Shield"
+                                       Title="No accounts reporting yet"
+                                       Description="Open another account with Watch Dog enabled to see its status here."
+                                       IsVisible="{Binding HasNoAccounts}" />
             <ScrollViewer VerticalScrollBarVisibility="Auto">
               <ItemsControl ItemsSource="{Binding Accounts}">
                 <ItemsControl.ItemTemplate>

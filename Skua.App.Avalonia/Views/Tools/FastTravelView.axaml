@@ -63,18 +63,21 @@
       </primitives:SearchFilterBar.RightContent>
     </primitives:SearchFilterBar>
 
-    <Grid Grid.Row="1" ColumnDefinitions="Auto,Auto,*,Auto,Auto" ColumnSpacing="{DynamicResource UiGapSm}">
-      <TextBlock Grid.Column="0" Classes="section-label" Text="DESTINATIONS" />
-      <Border Grid.Column="1" Classes="count">
-        <TextBlock Text="{Binding FilteredFastTravelItems.Count}" />
-      </Border>
-      <Button Grid.Column="3" Classes="skua-button small skua-danger-soft w84" Command="{Binding ClearFastTravelsCommand}" ToolTip.Tip="Remove every destination">
-  <TextBlock Text="Clear" VerticalAlignment="Center" />
-</Button>
-      <Button Grid.Column="4" Classes="skua-button small w84" Command="{Binding SaveFastTravelsCommand}" ToolTip.Tip="Save the list">
-  <TextBlock Text="Save" VerticalAlignment="Center" />
-</Button>
-    </Grid>
+    <primitives:SectionHeader Grid.Row="1"
+                              Title="DESTINATIONS"
+                              Count="{Binding FilteredFastTravelItems.Count}"
+                              Compact="True">
+      <primitives:SectionHeader.ActionContent>
+        <StackPanel Orientation="Horizontal" Spacing="{DynamicResource UiGapSm}">
+          <Button Classes="skua-button small skua-danger-soft w84" Command="{Binding ClearFastTravelsCommand}" ToolTip.Tip="Remove every destination">
+            <TextBlock Text="Clear" VerticalAlignment="Center" />
+          </Button>
+          <Button Classes="skua-button small w84" Command="{Binding SaveFastTravelsCommand}" ToolTip.Tip="Save the list">
+            <TextBlock Text="Save" VerticalAlignment="Center" />
+          </Button>
+        </StackPanel>
+      </primitives:SectionHeader.ActionContent>
+    </primitives:SectionHeader>
 
     <ScrollViewer Grid.Row="2" Margin="-3" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
       <ItemsControl ItemsSource="{Binding FilteredFastTravelItems}">

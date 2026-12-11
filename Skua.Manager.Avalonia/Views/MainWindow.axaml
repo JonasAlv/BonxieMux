@@ -3,6 +3,7 @@
         xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
         xmlns:icons="clr-namespace:Skua.Shared.Avalonia.Controls.Icons;assembly=Skua.Shared.Avalonia"
+        xmlns:primitives="clr-namespace:Skua.Shared.Avalonia.Controls.Primitives;assembly=Skua.Shared.Avalonia"
         xmlns:sharedShell="clr-namespace:Skua.Shared.Avalonia.Controls.Shell;assembly=Skua.Shared.Avalonia"
         x:Class="Skua.Manager.Avalonia.Views.MainWindow"
         Classes="skua"
@@ -35,27 +36,10 @@
 
             <DockPanel Grid.Row="1"
                        Margin="8,4,8,4">
-                <ListBox Classes="top-tabs"
-                         ItemsSource="{Binding Tabs}"
-                         SelectedItem="{Binding SelectedTab}"
-                         ScrollViewer.HorizontalScrollBarVisibility="Auto"
-                         ScrollViewer.VerticalScrollBarVisibility="Disabled"
-                         HorizontalAlignment="Stretch">
-                    <ListBox.ItemsPanel>
-                        <ItemsPanelTemplate>
-                            <StackPanel Orientation="Horizontal" Spacing="{DynamicResource UiGapXs}" />
-                        </ItemsPanelTemplate>
-                    </ListBox.ItemsPanel>
-                    <ListBox.ItemTemplate>
-                        <DataTemplate>
-                            <TextBlock Text="{Binding Header}"
-                                       VerticalAlignment="Center"
-                                       TextAlignment="Center"
-                                       Margin="14,0"
-                                       Padding="0" />
-                        </DataTemplate>
-                    </ListBox.ItemTemplate>
-                </ListBox>
+                <primitives:TopTabsBar ItemsSource="{Binding Tabs}"
+                                       SelectedItem="{Binding SelectedTab, Mode=TwoWay}"
+                                       DisplayMemberBinding="{Binding Header}"
+                                       HorizontalAlignment="Stretch" />
             </DockPanel>
 
             <ContentControl Grid.Row="2"

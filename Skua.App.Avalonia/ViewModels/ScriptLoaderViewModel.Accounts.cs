@@ -1,8 +1,8 @@
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
-using Skua.App.Avalonia.ViewModels.Options;
 using Skua.Core.Services;
+using Skua.Shared.Avalonia.ViewModels.Options;
 using System;
 using System.Collections.ObjectModel;
 using System.IO;

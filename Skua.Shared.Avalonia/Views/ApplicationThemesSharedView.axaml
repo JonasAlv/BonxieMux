@@ -1,6 +1,7 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:sharedTheming="clr-namespace:Skua.Shared.Avalonia.Controls.Theming"
+             xmlns:primitives="clr-namespace:Skua.Shared.Avalonia.Controls.Primitives"
              xmlns:sharedViews="clr-namespace:Skua.Shared.Avalonia.ViewModels"
              x:Class="Skua.Shared.Avalonia.Views.ApplicationThemesSharedView"
              x:DataType="sharedViews:ApplicationThemesViewModel"
@@ -8,23 +9,9 @@
              Background="{DynamicResource SkuaPageBrush}">
 
   <Grid Margin="12" RowDefinitions="Auto,*" RowSpacing="{DynamicResource UiGapBase}">
-    <ListBox Grid.Row="0"
-             Classes="top-tabs"
-             ItemsSource="{Binding ThemeSections}"
-             SelectedItem="{Binding SelectedThemeSection, Mode=TwoWay}"
-             ScrollViewer.HorizontalScrollBarVisibility="Auto"
-             ScrollViewer.VerticalScrollBarVisibility="Disabled">
-      <ListBox.ItemsPanel>
-        <ItemsPanelTemplate>
-          <StackPanel Orientation="Horizontal" />
-        </ItemsPanelTemplate>
-      </ListBox.ItemsPanel>
-      <ListBox.ItemTemplate>
-        <DataTemplate>
-          <TextBlock Text="{Binding}" VerticalAlignment="Center" Margin="12,0" />
-        </DataTemplate>
-      </ListBox.ItemTemplate>
-    </ListBox>
+    <primitives:TopTabsBar Grid.Row="0"
+                           ItemsSource="{Binding ThemeSections}"
+                           SelectedItem="{Binding SelectedThemeSection, Mode=TwoWay}" />
 
     <ScrollViewer Grid.Row="1"
                   HorizontalScrollBarVisibility="Disabled"

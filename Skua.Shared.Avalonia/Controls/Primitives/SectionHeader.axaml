@@ -2,25 +2,41 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:local="clr-namespace:Skua.Shared.Avalonia.Controls.Primitives"
              x:Class="Skua.Shared.Avalonia.Controls.Primitives.SectionHeader">
-    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="{DynamicResource UiGapMd}">
-        <StackPanel Grid.Column="0" Spacing="{DynamicResource UiGap2xs}">
-            <TextBlock Text="{Binding Category, RelativeSource={RelativeSource AncestorType=local:SectionHeader}}"
-                       FontSize="{DynamicResource UiFontMicro}"
-                       FontWeight="Bold"
-                       Foreground="{DynamicResource SkuaMutedTextBrush}"
-                       IsVisible="{Binding Category, RelativeSource={RelativeSource AncestorType=local:SectionHeader}, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
-            <TextBlock Text="{Binding Title, RelativeSource={RelativeSource AncestorType=local:SectionHeader}}"
-                       FontSize="{DynamicResource UiFontHeading}"
-                       FontWeight="Bold"
-                       Foreground="{DynamicResource SkuaTextBrush}" />
-            <TextBlock Text="{Binding Description, RelativeSource={RelativeSource AncestorType=local:SectionHeader}}"
-                       FontSize="{DynamicResource UiFontBody}"
-                       Foreground="{DynamicResource SkuaMutedTextBrush}"
-                       TextWrapping="Wrap"
-                       IsVisible="{Binding Description, RelativeSource={RelativeSource AncestorType=local:SectionHeader}, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
-        </StackPanel>
-        <ContentPresenter Grid.Column="1"
-                          VerticalAlignment="Center"
-                          Content="{Binding ActionContent, RelativeSource={RelativeSource AncestorType=local:SectionHeader}}" />
-    </Grid>
+    <StackPanel Spacing="{DynamicResource UiGapMd}">
+        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="{DynamicResource UiGapMd}">
+            <StackPanel Grid.Column="0" Spacing="{DynamicResource UiGap2xs}">
+                <TextBlock Text="{Binding Category, RelativeSource={RelativeSource AncestorType=local:SectionHeader}}"
+                           FontSize="{DynamicResource UiFontMicro}"
+                           FontWeight="Bold"
+                           Foreground="{DynamicResource SkuaMutedTextBrush}"
+                           IsVisible="{Binding Category, RelativeSource={RelativeSource AncestorType=local:SectionHeader}, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                <StackPanel Orientation="Horizontal" Spacing="{DynamicResource UiGapMd}">
+                    <TextBlock Text="{Binding Title, RelativeSource={RelativeSource AncestorType=local:SectionHeader}}"
+                               Classes="section-label"
+                               IsVisible="{Binding Compact, RelativeSource={RelativeSource AncestorType=local:SectionHeader}}" />
+                    <TextBlock Text="{Binding Title, RelativeSource={RelativeSource AncestorType=local:SectionHeader}}"
+                               FontSize="{DynamicResource UiFontHeading}"
+                               FontWeight="Bold"
+                               Foreground="{DynamicResource SkuaTextBrush}"
+                               IsVisible="{Binding !Compact, RelativeSource={RelativeSource AncestorType=local:SectionHeader}}" />
+                    <Border Classes="count"
+                            VerticalAlignment="Center"
+                            IsVisible="{Binding Count, RelativeSource={RelativeSource AncestorType=local:SectionHeader}, Converter={x:Static ObjectConverters.IsNotNull}}">
+                        <TextBlock Text="{Binding Count, RelativeSource={RelativeSource AncestorType=local:SectionHeader}}" />
+                    </Border>
+                </StackPanel>
+                <TextBlock Text="{Binding Description, RelativeSource={RelativeSource AncestorType=local:SectionHeader}}"
+                           FontSize="{DynamicResource UiFontBody}"
+                           Foreground="{DynamicResource SkuaMutedTextBrush}"
+                           TextWrapping="Wrap"
+                           IsVisible="{Binding Description, RelativeSource={RelativeSource AncestorType=local:SectionHeader}, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+            </StackPanel>
+            <ContentPresenter Grid.Column="1"
+                              VerticalAlignment="Center"
+                              Content="{Binding ActionContent, RelativeSource={RelativeSource AncestorType=local:SectionHeader}}" />
+        </Grid>
+        <Border Height="1"
+                Background="{DynamicResource SkuaBorderBrush}"
+                IsVisible="{Binding ShowDivider, RelativeSource={RelativeSource AncestorType=local:SectionHeader}}" />
+    </StackPanel>
 </UserControl>

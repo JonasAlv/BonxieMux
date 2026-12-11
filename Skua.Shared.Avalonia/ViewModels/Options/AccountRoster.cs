@@ -5,9 +5,14 @@ using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Linq;
 
-namespace Skua.App.Avalonia.ViewModels.Options;
+namespace Skua.Shared.Avalonia.ViewModels.Options;
 
-internal sealed class AccountRoster
+public sealed record AccountChoice(int ProcessId, string Name, bool IsSelf)
+{
+    public override string ToString() => IsSelf ? $"{Name} (this window)" : Name;
+}
+
+public sealed class AccountRoster
 {
     private readonly Func<string> _getSelfName;
     private readonly bool _keepStaleSelected;

@@ -64,7 +64,7 @@
                        FontWeight="Bold"
                        FontSize="{DynamicResource UiFontHeading}"
                        Foreground="{DynamicResource SkuaTextBrush}" />
-            <TextBlock Text="Current tracks your currently equipped class and loads its recommended setup. Only one custom profile is active at a time."
+            <TextBlock Text="Current tracks your currently equipped class and loads its recommended setup. Each class keeps its own custom profile when checked."
                        FontSize="{DynamicResource UiFontMicro}"
                        Foreground="{DynamicResource SkuaMutedTextBrush}"
                        TextWrapping="Wrap" />
@@ -79,55 +79,40 @@
 
         <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
           <StackPanel Spacing="{DynamicResource UiGapMd}">
-            <StackPanel Spacing="{DynamicResource UiGapXs}">
-              <TextBlock Text="Base Enhancement"
-                         FontSize="{DynamicResource UiFontMicro}"
-                         Foreground="{DynamicResource SkuaMutedTextBrush}" />
+            <primitives:LabeledField Label="Base Enhancement">
               <ComboBox ItemsSource="{Binding BaseOptions}"
                         SelectedItem="{Binding SelectedBase}"
                         HorizontalAlignment="Stretch"
                         Height="{DynamicResource UiControlHeight}" />
-            </StackPanel>
+            </primitives:LabeledField>
 
-            <StackPanel Spacing="{DynamicResource UiGapXs}">
-              <TextBlock Text="Weapon (Forge)"
-                         FontSize="{DynamicResource UiFontMicro}"
-                         Foreground="{DynamicResource SkuaMutedTextBrush}" />
+            <primitives:LabeledField Label="Weapon (Forge)">
               <ComboBox ItemsSource="{Binding WeaponForgeOptions}"
                         SelectedItem="{Binding SelectedWeaponForge}"
                         HorizontalAlignment="Stretch"
                         Height="{DynamicResource UiControlHeight}" />
-            </StackPanel>
+            </primitives:LabeledField>
 
-            <StackPanel Spacing="{DynamicResource UiGapXs}">
-              <TextBlock Text="Weapon (Awe)"
-                         FontSize="{DynamicResource UiFontMicro}"
-                         Foreground="{DynamicResource SkuaMutedTextBrush}" />
+            <primitives:LabeledField Label="Weapon (Awe)">
               <ComboBox ItemsSource="{Binding WeaponAweOptions}"
                         SelectedItem="{Binding SelectedWeaponAwe}"
                         HorizontalAlignment="Stretch"
                         Height="{DynamicResource UiControlHeight}" />
-            </StackPanel>
+            </primitives:LabeledField>
 
-            <StackPanel Spacing="{DynamicResource UiGapXs}">
-              <TextBlock Text="Cape"
-                         FontSize="{DynamicResource UiFontMicro}"
-                         Foreground="{DynamicResource SkuaMutedTextBrush}" />
+            <primitives:LabeledField Label="Cape">
               <ComboBox ItemsSource="{Binding CapeOptions}"
                         SelectedItem="{Binding SelectedCape}"
                         HorizontalAlignment="Stretch"
                         Height="{DynamicResource UiControlHeight}" />
-            </StackPanel>
+            </primitives:LabeledField>
 
-            <StackPanel Spacing="{DynamicResource UiGapXs}">
-              <TextBlock Text="Helm"
-                         FontSize="{DynamicResource UiFontMicro}"
-                         Foreground="{DynamicResource SkuaMutedTextBrush}" />
+            <primitives:LabeledField Label="Helm">
               <ComboBox ItemsSource="{Binding HelmOptions}"
                         SelectedItem="{Binding SelectedHelm}"
                         HorizontalAlignment="Stretch"
                         Height="{DynamicResource UiControlHeight}" />
-            </StackPanel>
+            </primitives:LabeledField>
 
             <TextBlock Text="Weapon uses Forge if unlocked, otherwise Awe, and falls back to Base only if both Weapon (Forge) and Weapon (Awe) are set to Base or neither is unlocked. Cape and Helm fall back to Base when set to Base or not unlocked."
                        FontSize="{DynamicResource UiFontMicro}"

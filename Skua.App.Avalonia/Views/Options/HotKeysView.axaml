@@ -71,16 +71,17 @@
 </Button>
     </Grid>
 
-    <Grid Grid.Row="1" ColumnDefinitions="Auto,Auto,*,200" ColumnSpacing="{DynamicResource UiGapSm}">
-      <TextBlock Grid.Column="0" Classes="section-label" Text="ASSIGNED" />
-      <Border Grid.Column="1" Classes="count">
-        <TextBlock Text="{Binding HotKeys.Count}" />
-      </Border>
-      <primitives:SearchFilterBar Grid.Column="3"
-                                  SearchText="{Binding FilterHotKeysText, Mode=TwoWay}"
-                                  PlaceholderText="Filter"
-                                  ClearCommand="{Binding ClearFilterCommand}" />
-    </Grid>
+    <primitives:SectionHeader Grid.Row="1"
+                              Title="ASSIGNED"
+                              Count="{Binding HotKeys.Count}"
+                              Compact="True">
+      <primitives:SectionHeader.ActionContent>
+        <primitives:SearchFilterBar Width="200"
+                                    SearchText="{Binding FilterHotKeysText, Mode=TwoWay}"
+                                    PlaceholderText="Filter"
+                                    ClearCommand="{Binding ClearFilterCommand}" />
+      </primitives:SectionHeader.ActionContent>
+    </primitives:SectionHeader>
 
     <Border Classes="card" Grid.Row="2"
             Padding="{DynamicResource UiPaddingXs}">

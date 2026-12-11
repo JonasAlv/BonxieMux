@@ -39,20 +39,22 @@
     </Grid>
 
     <Grid Grid.Row="1" ColumnDefinitions="*,10,232" RowDefinitions="Auto,*" RowSpacing="{DynamicResource UiGapMd}">
-      <Grid Grid.Row="0" Grid.Column="0" ColumnDefinitions="Auto,Auto,*,Auto" ColumnSpacing="{DynamicResource UiGapSm}" MinHeight="26">
-        <TextBlock Grid.Column="0" Classes="section-label" Text="ITEMS" />
-        <Border Grid.Column="1" Classes="count">
-          <TextBlock Text="{Binding GrabbedItems.Count}" />
-        </Border>
-        <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="{DynamicResource UiGapMd}" VerticalAlignment="Center">
-          <TextBlock Text="{Binding ProgressReportMessage}"
-                     FontSize="{DynamicResource UiFontSmall}"
-                     FontWeight="SemiBold"
-                     Foreground="{DynamicResource SkuaMutedTextBrush}"
-                     VerticalAlignment="Center"
-                     IsVisible="{Binding ShowMessage}" />
-          <Button Classes="skua-button small skua-danger-soft w64"
-                  Content="Cancel"
+      <primitives:SectionHeader Grid.Row="0"
+                                Grid.Column="0"
+                                Title="ITEMS"
+                                Count="{Binding GrabbedItems.Count}"
+                                Compact="True"
+                                MinHeight="26">
+        <primitives:SectionHeader.ActionContent>
+          <StackPanel Orientation="Horizontal" Spacing="{DynamicResource UiGapMd}" VerticalAlignment="Center">
+            <TextBlock Text="{Binding ProgressReportMessage}"
+                       FontSize="{DynamicResource UiFontSmall}"
+                       FontWeight="SemiBold"
+                       Foreground="{DynamicResource SkuaMutedTextBrush}"
+                       VerticalAlignment="Center"
+                       IsVisible="{Binding ShowMessage}" />
+            <Button Classes="skua-button small skua-danger-soft w64"
+                    Content="Cancel"
                   Command="{Binding CancelTaskCommand}"
                   IsVisible="{Binding IsBusy}" />
           <TextBlock x:Name="SelectedCountText"
@@ -72,7 +74,8 @@
             </Button>
           </StackPanel>
         </StackPanel>
-      </Grid>
+        </primitives:SectionHeader.ActionContent>
+      </primitives:SectionHeader>
 
       <ListBox Grid.Row="1" Grid.Column="0"
                x:Name="GrabbedItemsList"

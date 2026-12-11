@@ -1,0 +1,21 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:local="clr-namespace:Skua.Shared.Avalonia.Controls.Primitives"
+             x:Class="Skua.Shared.Avalonia.Controls.Primitives.AccountSelectorBar">
+    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="{DynamicResource UiGapMd}">
+        <StackPanel Grid.Column="0" VerticalAlignment="Center" Spacing="{DynamicResource UiGap2xs}">
+            <TextBlock Text="{Binding Label, RelativeSource={RelativeSource AncestorType=local:AccountSelectorBar}}"
+                       FontSize="{DynamicResource UiFontSmall}"
+                       Foreground="{DynamicResource SkuaMutedTextBrush}"
+                       IsVisible="{Binding ShowLabel, RelativeSource={RelativeSource AncestorType=local:AccountSelectorBar}}" />
+            <ComboBox HorizontalAlignment="Stretch"
+                      Height="{DynamicResource UiControlHeight}"
+                      ItemsSource="{Binding Accounts, RelativeSource={RelativeSource AncestorType=local:AccountSelectorBar}}"
+                      SelectedItem="{Binding SelectedAccount, RelativeSource={RelativeSource AncestorType=local:AccountSelectorBar}, Mode=TwoWay}"
+                      ToolTip.Tip="{Binding SelectorToolTip, RelativeSource={RelativeSource AncestorType=local:AccountSelectorBar}}" />
+        </StackPanel>
+        <ContentPresenter Grid.Column="1"
+                          VerticalAlignment="Bottom"
+                          Content="{Binding RightContent, RelativeSource={RelativeSource AncestorType=local:AccountSelectorBar}}" />
+    </Grid>
+</UserControl>

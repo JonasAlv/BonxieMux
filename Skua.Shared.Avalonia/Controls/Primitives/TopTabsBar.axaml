@@ -1,0 +1,31 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:local="clr-namespace:Skua.Shared.Avalonia.Controls.Primitives"
+             x:Class="Skua.Shared.Avalonia.Controls.Primitives.TopTabsBar">
+    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="{DynamicResource UiGapMd}">
+        <ListBox x:Name="TabsList"
+                 Grid.Column="0"
+                 Classes="top-tabs"
+                 ItemsSource="{Binding ItemsSource, RelativeSource={RelativeSource AncestorType=local:TopTabsBar}}"
+                 SelectedItem="{Binding SelectedItem, RelativeSource={RelativeSource AncestorType=local:TopTabsBar}, Mode=TwoWay}"
+                 ScrollViewer.HorizontalScrollBarVisibility="Auto"
+                 ScrollViewer.VerticalScrollBarVisibility="Disabled">
+            <ListBox.ItemsPanel>
+                <ItemsPanelTemplate>
+                    <StackPanel Orientation="Horizontal" />
+                </ItemsPanelTemplate>
+            </ListBox.ItemsPanel>
+            <ListBox.Styles>
+                <Style Selector="ListBox.top-tabs ListBoxItem TextBlock">
+                    <Setter Property="HorizontalAlignment" Value="Center" />
+                    <Setter Property="VerticalAlignment" Value="Center" />
+                    <Setter Property="Padding" Value="14,0" />
+                </Style>
+            </ListBox.Styles>
+        </ListBox>
+        <ContentPresenter Grid.Column="1"
+                          VerticalAlignment="Center"
+                          Content="{Binding RightContent, RelativeSource={RelativeSource AncestorType=local:TopTabsBar}}"
+                          IsVisible="{Binding RightContent, RelativeSource={RelativeSource AncestorType=local:TopTabsBar}, Converter={x:Static ObjectConverters.IsNotNull}}" />
+    </Grid>
+</UserControl>

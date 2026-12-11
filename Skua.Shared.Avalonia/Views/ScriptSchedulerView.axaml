@@ -4,6 +4,7 @@
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
              xmlns:vms="clr-namespace:Skua.Shared.Avalonia.ViewModels;assembly=Skua.Shared.Avalonia"
+             xmlns:primitives="clr-namespace:Skua.Shared.Avalonia.Controls.Primitives;assembly=Skua.Shared.Avalonia"
              xmlns:icons="clr-namespace:Skua.Shared.Avalonia.Controls.Icons"
              x:DataType="vms:ScriptSchedulerViewModel"
              x:Name="Root"
@@ -11,14 +12,11 @@
              x:Class="Skua.Shared.Avalonia.Views.ScriptSchedulerView">
 
     <Grid Margin="12" RowDefinitions="Auto,Auto,*,Auto" RowSpacing="{DynamicResource UiGapBase}">
-        <Grid Grid.Row="0" ColumnDefinitions="Auto,*" ColumnSpacing="{DynamicResource UiGapMd}"
-              IsVisible="{Binding ShowAccountSwitcher}">
-            <TextBlock Grid.Column="0" Text="Account" VerticalAlignment="Center" />
-            <ComboBox Grid.Column="1" HorizontalAlignment="Stretch"
-                      ItemsSource="{Binding Accounts}"
-                      SelectedItem="{Binding SelectedAccount, Mode=TwoWay}"
-                      ToolTip.Tip="Pick another open account: Start queue sends this playlist to that account" />
-        </Grid>
+        <primitives:AccountSelectorBar Grid.Row="0"
+                                       IsVisible="{Binding ShowAccountSwitcher}"
+                                       Accounts="{Binding Accounts}"
+                                       SelectedAccount="{Binding SelectedAccount, Mode=TwoWay}"
+                                       SelectorToolTip="Pick another open account: Start queue sends this playlist to that account" />
 
         <Grid Grid.Row="1" ColumnDefinitions="Auto,*,Auto,Auto,Auto" ColumnSpacing="{DynamicResource UiGapMd}">
             <Button Grid.Column="0"

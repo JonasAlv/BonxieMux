@@ -208,7 +208,7 @@ public partial class CBOClassEnhanceViewModel : ObservableObject, IManageCBOptio
                 entry.IsOwned = owned.Contains(entry.DisplayName);
         }
 
-        // Keep Current synced if its equipped class is the active custom profile.
+        // Keep Current synced with its equipped class's active custom profile (if any).
         if (currentEntry is not null && !string.IsNullOrEmpty(currentClassName))
         {
             ClassEnhanceEntryViewModel? activeCatalog = _allEntries.FirstOrDefault(e =>
@@ -217,6 +217,11 @@ public partial class CBOClassEnhanceViewModel : ObservableObject, IManageCBOptio
             {
                 currentEntry.IsActiveProfile = true;
                 currentEntry.Profile = activeCatalog.Profile;
+            }
+            else
+            {
+                currentEntry.IsActiveProfile = false;
+                currentEntry.Profile = currentEntry.Recommended;
             }
         }
 
@@ -286,21 +291,14 @@ public partial class CBOClassEnhanceViewModel : ObservableObject, IManageCBOptio
 
     private void ActivateEntry(ClassEnhanceEntryViewModel target, ClassEnhanceProfile profile)
     {
-        // Only one custom profile can be active at a time (keep Current and its matching catalog entry in sync).
+        // Keep Current and its matching catalog entry in sync without disturbing other classes' profiles.
         foreach (ClassEnhanceEntryViewModel entry in _allEntries)
         {
-            bool isSameClass = ReferenceEquals(entry, target)
-                || string.Equals(entry.Key, target.Key, StringComparison.OrdinalIgnoreCase);
-
-            if (isSameClass)
+            if (ReferenceEquals(entry, target)
+                || string.Equals(entry.Key, target.Key, StringComparison.OrdinalIgnoreCase))
             {
                 entry.Profile = profile;
                 entry.IsActiveProfile = true;
-            }
-            else if (entry.IsActiveProfile)
-            {
-                entry.IsActiveProfile = false;
-                entry.Profile = entry.Recommended;
             }
         }
 
@@ -314,7 +312,7 @@ public partial class CBOClassEnhanceViewModel : ObservableObject, IManageCBOptio
             _suppressSlotUpdate = false;
         }
 
-        StatusMessage = $"Active custom profile: {target.DisplayName}.";
+        StatusMessage = $"Custom profile active for {target.DisplayName}.";
     }
 
     private void SyncSlotsFromEntry(ClassEnhanceEntryViewModel? entry)
@@ -566,9 +564,12 @@ public partial class CBOClassEnhanceViewModel : ObservableObject, IManageCBOptio
 
     public StringBuilder Save(StringBuilder builder)
     {
-        ClassEnhanceEntryViewModel? active = _allEntries.FirstOrDefault(e => e.IsActiveProfile);
-        if (active is not null)
-            builder.AppendLine($"{Prefix}{active.Key}{Suffix}: {active.Profile.Serialize()}");
+        HashSet<string> savedKeys = new(StringComparer.OrdinalIgnoreCase);
+        foreach (ClassEnhanceEntryViewModel active in _allEntries)
+        {
+            if (active.IsActiveProfile && savedKeys.Add(active.Key))
+                builder.AppendLine($"{Prefix}{active.Key}{Suffix}: {active.Profile.Serialize()}");
+        }
 
         return builder;
     }
@@ -581,6 +582,7 @@ public partial class CBOClassEnhanceViewModel : ObservableObject, IManageCBOptio
             entry.Profile = entry.Recommended;
         }
 
+        ClassEnhanceEntryViewModel? firstLoaded = null;
         foreach (KeyValuePair<string, string> kvp in values)
         {
             if (!kvp.Key.StartsWith(Prefix, StringComparison.OrdinalIgnoreCase)
@@ -604,9 +606,11 @@ public partial class CBOClassEnhanceViewModel : ObservableObject, IManageCBOptio
             }
 
             ActivateEntry(entry, parsed);
-            SelectedEntry = entry;
-            break;
+            firstLoaded ??= entry;
         }
+
+        if (firstLoaded is not null)
+            SelectedEntry = firstLoaded;
 
         SyncSlotsFromEntry(SelectedEntry);
     }

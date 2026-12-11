@@ -1,6 +1,7 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:icons="clr-namespace:Skua.Shared.Avalonia.Controls.Icons;assembly=Skua.Shared.Avalonia"
+             xmlns:primitives="clr-namespace:Skua.Shared.Avalonia.Controls.Primitives;assembly=Skua.Shared.Avalonia"
              xmlns:vms="clr-namespace:Skua.App.Avalonia.ViewModels"
              xmlns:uc="clr-namespace:Skua.App.Avalonia.UserControls"
              x:DataType="vms:ScriptLoaderViewModel"
@@ -8,13 +9,11 @@
   
     <DockPanel Margin="12" LastChildFill="True">
 
-    <Grid DockPanel.Dock="Top" ColumnDefinitions="Auto,*" ColumnSpacing="{DynamicResource UiGapMd}" Margin="0,0,0,10">
-      <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="{DynamicResource UiGapSm}" VerticalAlignment="Center">
-  <TextBlock Text="Account" VerticalAlignment="Center" />
-</StackPanel>
-      <ComboBox Grid.Column="1" HorizontalAlignment="Stretch" ItemsSource="{Binding Accounts}" SelectedItem="{Binding SelectedAccount, Mode=TwoWay}"
-                ToolTip.Tip="Pick another open account: the script you load or start here goes to that account" />
-    </Grid>
+    <primitives:AccountSelectorBar DockPanel.Dock="Top"
+                                   Margin="0,0,0,10"
+                                   Accounts="{Binding Accounts}"
+                                   SelectedAccount="{Binding SelectedAccount, Mode=TwoWay}"
+                                   SelectorToolTip="Pick another open account: the script you load or start here goes to that account" />
 
     <Grid RowDefinitions="Auto,Auto,*" RowSpacing="{DynamicResource UiGapBase}">
         
@@ -159,28 +158,30 @@
         </Grid>
         
         <Grid Grid.Row="2" RowDefinitions="Auto,*" RowSpacing="{DynamicResource UiGapSm}">
-            <Grid ColumnDefinitions="Auto,Auto,*,Auto,Auto,Auto,Auto" ColumnSpacing="{DynamicResource UiGapSm}">
-                <TextBlock Grid.Column="0" Classes="section-label" Text="SCRIPT LOG" />
-                <Border Grid.Column="1" Classes="count">
-                    <TextBlock Text="{Binding ScriptLogs.Logs.Count}" />
-                </Border>
-                <Button Grid.Column="3" Classes="skua-button small" Width="26" Padding="0" HorizontalContentAlignment="Center"
-                        ToolTip.Tip="Copy the selected lines, or the whole log" Click="CopyLog_Click">
-                    <icons:Codicon Kind="Copy" Width="{DynamicResource UiIconSm}" Height="{DynamicResource UiIconSm}" />
-                </Button>
-                <Button Grid.Column="4" Classes="skua-button small" Width="26" Padding="0" HorizontalContentAlignment="Center"
-                        ToolTip.Tip="Clear the selected lines" Click="DeselectLog_Click">
-                    <icons:Codicon Kind="ClearAll" Width="{DynamicResource UiIconSm}" Height="{DynamicResource UiIconSm}" />
-                </Button>
-                <Button Grid.Column="5" Classes="skua-button small" Width="26" Padding="0" HorizontalContentAlignment="Center"
-                        ToolTip.Tip="Save the log to a file" Command="{Binding ScriptLogs.SaveLogCommand}">
-                    <icons:Codicon Kind="Save" Width="{DynamicResource UiIconSm}" Height="{DynamicResource UiIconSm}" />
-                </Button>
-                <Button Grid.Column="6" Classes="skua-button small skua-danger-soft" Width="26" Padding="0" HorizontalContentAlignment="Center"
-                        ToolTip.Tip="Clear the log" Command="{Binding ScriptLogs.ClearLogCommand}">
-                    <icons:Codicon Kind="Trash" Width="{DynamicResource UiIconSm}" Height="{DynamicResource UiIconSm}" />
-                </Button>
-            </Grid>
+            <primitives:SectionHeader Title="SCRIPT LOG"
+                                      Count="{Binding ScriptLogs.Logs.Count}"
+                                      Compact="True">
+                <primitives:SectionHeader.ActionContent>
+                    <StackPanel Orientation="Horizontal" Spacing="{DynamicResource UiGapSm}">
+                        <Button Classes="skua-button small" Width="26" Padding="0" HorizontalContentAlignment="Center"
+                                ToolTip.Tip="Copy the selected lines, or the whole log" Click="CopyLog_Click">
+                            <icons:Codicon Kind="Copy" Width="{DynamicResource UiIconSm}" Height="{DynamicResource UiIconSm}" />
+                        </Button>
+                        <Button Classes="skua-button small" Width="26" Padding="0" HorizontalContentAlignment="Center"
+                                ToolTip.Tip="Clear the selected lines" Click="DeselectLog_Click">
+                            <icons:Codicon Kind="ClearAll" Width="{DynamicResource UiIconSm}" Height="{DynamicResource UiIconSm}" />
+                        </Button>
+                        <Button Classes="skua-button small" Width="26" Padding="0" HorizontalContentAlignment="Center"
+                                ToolTip.Tip="Save the log to a file" Command="{Binding ScriptLogs.SaveLogCommand}">
+                            <icons:Codicon Kind="Save" Width="{DynamicResource UiIconSm}" Height="{DynamicResource UiIconSm}" />
+                        </Button>
+                        <Button Classes="skua-button small skua-danger-soft" Width="26" Padding="0" HorizontalContentAlignment="Center"
+                                ToolTip.Tip="Clear the log" Command="{Binding ScriptLogs.ClearLogCommand}">
+                            <icons:Codicon Kind="Trash" Width="{DynamicResource UiIconSm}" Height="{DynamicResource UiIconSm}" />
+                        </Button>
+                    </StackPanel>
+                </primitives:SectionHeader.ActionContent>
+            </primitives:SectionHeader>
             <uc:LogTabUserControl Grid.Row="1" x:Name="ScriptLog" DataContext="{Binding ScriptLogs}" WrapLines="True" ShowCopyHint="False" />
         </Grid>
     </Grid>
