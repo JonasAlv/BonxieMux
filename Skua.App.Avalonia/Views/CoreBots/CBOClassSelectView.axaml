@@ -42,7 +42,7 @@
             <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="{DynamicResource UiGapSm}" VerticalAlignment="Center">
   <TextBlock Text="Solo Class" FontWeight="Bold" FontSize="{DynamicResource UiFontHeading}" Foreground="{DynamicResource SkuaTextBrush}" VerticalAlignment="Center" />
 </StackPanel>
-            <Border Grid.Column="2" Classes="chip success">
+            <Border Grid.Column="2" Classes="chip accent">
               <TextBlock Text="SINGLE TARGET" FontSize="{DynamicResource UiFontMicro}" FontWeight="Bold" />
             </Border>
           </Grid>
@@ -76,7 +76,7 @@
             <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="{DynamicResource UiGapSm}" VerticalAlignment="Center">
   <TextBlock Text="Farm Class" FontWeight="Bold" FontSize="{DynamicResource UiFontHeading}" Foreground="{DynamicResource SkuaTextBrush}" VerticalAlignment="Center" />
 </StackPanel>
-            <Border Grid.Column="2" Classes="chip warning">
+            <Border Grid.Column="2" Classes="chip accent">
               <TextBlock Text="AOE FARMING" FontSize="{DynamicResource UiFontMicro}" FontWeight="Bold" />
             </Border>
           </Grid>
@@ -144,7 +144,7 @@
             <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="{DynamicResource UiGapSm}" VerticalAlignment="Center">
   <TextBlock Text="Boss Class" FontWeight="Bold" FontSize="{DynamicResource UiFontHeading}" Foreground="{DynamicResource SkuaTextBrush}" VerticalAlignment="Center" />
 </StackPanel>
-            <Border Grid.Column="2" Classes="chip warning">
+            <Border Grid.Column="2" Classes="chip accent">
               <TextBlock Text="HEAVY BOSS" FontSize="{DynamicResource UiFontMicro}" FontWeight="Bold" />
             </Border>
           </Grid>
