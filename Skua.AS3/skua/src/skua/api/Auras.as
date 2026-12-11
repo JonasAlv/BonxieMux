@@ -342,36 +342,39 @@ public class Auras {
         if (!world) {
             return;
         }
-        
-        var cleanedCount:int = 0;
-        
+
         // Clean player auras in uoTree
         for (var playerName:String in world.uoTree) {
             var userObj:* = world.uoTree[playerName];
-            if (userObj && userObj.auras is Array) {
-                cleanedCount += cleanExpiredAuras(userObj.auras);
+            if (userObj && userObj.auras is Array && userObj.auras.length > 0) {
+                cleanExpiredAuras(userObj.auras);
             }
         }
-        
+
         // Clean monster auras in monTree
         for (var monID:String in world.monTree) {
             var monObj:* = world.monTree[monID];
-            if (monObj && monObj.auras is Array) {
-                cleanedCount += cleanExpiredAuras(monObj.auras);
+            if (monObj && monObj.auras is Array && monObj.auras.length > 0) {
+                cleanExpiredAuras(monObj.auras);
             }
         }
     }
 
-    private static function cleanExpiredAuras(auras:Array):int {
-        var removedCount:int = 0;
-        for (var i:int = auras.length - 1; i >= 0; i--) {
-            var aura:Object = auras[i];
-            if (!aura || !aura.hasOwnProperty("nam") || !aura.nam || aura.e == 1) {
-                auras.splice(i, 1);
-                removedCount++;
+    private static function cleanExpiredAuras(auras:Array):void {
+        var len:int = auras.length;
+        var writeIdx:int = 0;
+        for (var i:int = 0; i < len; i++) {
+            var aura:* = auras[i];
+            if (aura && aura.nam && aura.e != 1) {
+                if (writeIdx != i) {
+                    auras[writeIdx] = aura;
+                }
+                writeIdx++;
             }
         }
-        return removedCount;
+        if (writeIdx != len) {
+            auras.length = writeIdx;
+        }
     }
 }
 }
