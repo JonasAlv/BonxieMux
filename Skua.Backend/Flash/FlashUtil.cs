@@ -104,6 +104,9 @@ public class FlashUtil : IFlashUtil, IRestartableGamePlayer
 
     public string? WaylandDisplay { get; set; }
     public bool IsPlayerRunning => _player is { HasExited: false };
+    public bool IsBridgeClosed => _bridgeClosed;
+
+    private volatile bool _bridgeClosed;
 
     public static void PreloadSwf()
     {
@@ -196,6 +199,7 @@ public class FlashUtil : IFlashUtil, IRestartableGamePlayer
         }
 
         StopPlayer();
+        _bridgeClosed = false;
         ProcessStartInfo start = new(PlayerPath)
         {
             WorkingDirectory = AppContext.BaseDirectory,
@@ -411,7 +415,10 @@ public class FlashUtil : IFlashUtil, IRestartableGamePlayer
         finally
         {
             if (Interlocked.CompareExchange(ref _bridgeStream, null, stream) == stream)
+            {
+                _bridgeClosed = true;
                 FailPending();
+            }
         }
     }
 
@@ -920,6 +927,7 @@ public class FlashUtil : IFlashUtil, IRestartableGamePlayer
     public void Dispose()
     {
         StopPlayer();
+        _bridgeClosed = false;
         try { _unixListener?.Dispose(); } catch { }
         _unixListener = null;
         if (!string.IsNullOrEmpty(_unixSocketPath))

@@ -23,6 +23,7 @@ import flash.utils.getQualifiedClassName;
 
 import skua.api.Auras;
 import skua.api.Server;
+import skua.api.Skills;
 import skua.module.ModalMC;
 import skua.module.Modules;
 import skua.util.SFSEvent;
@@ -168,6 +169,7 @@ public class Main extends MovieClip {
 
         this.game.addEventListener(MouseEvent.CLICK,this.onGameClick);
         this.game.addEventListener(Event.REMOVED_FROM_STAGE, this.onGameRemoved);
+        this.game.sfc.addEventListener(SFSEvent.onExtensionResponse, this.onExtensionResponsePre, false, 1000, true);
         this.game.sfc.addEventListener(SFSEvent.onExtensionResponse, this.onExtensionResponse);
         this.game.sfc.addEventListener(SFSEvent.onConnectionLost, this.onConnectionLost);
         this.gameDomain = LoaderInfo(event.target).applicationDomain;
@@ -178,6 +180,8 @@ public class Main extends MovieClip {
         this.stg.addEventListener(Event.ENTER_FRAME, this.monitorServerList);
 
         this.game.stage.addEventListener(KeyboardEvent.KEY_DOWN, this.key_StageGame);
+        this.game.stage.addEventListener(MouseEvent.CLICK, this.onSkillBarClickCapture, true, 1000, true);
+        this.game.stage.addEventListener(KeyboardEvent.KEY_DOWN, this.onSkillKeyCapture, true, 1000, true);
         
         Auras.initialize();
         
@@ -188,8 +192,61 @@ public class Main extends MovieClip {
         this.external.call('pext', JSON.stringify(packet));
     }
 
+    private function onExtensionResponsePre(packet:*):void {
+        try {
+            if (packet == null || packet.params == null || packet.params.type != "json") {
+                return;
+            }
+            var d:* = packet.params.dataObj;
+            if (d == null || d.cmd != "ct" || !(d.anims is Array)) {
+                return;
+            }
+            if (this.game == null || this.game.world == null || this.game.world.myAvatar == null) {
+                return;
+            }
+            var anims:Array = d.anims as Array;
+            for (var i:int = 0; i < anims.length; i++) {
+                var a:* = anims[i];
+                if (a != null && a.cInf != null) {
+                    Skills.clearSpFXQueueForTag(String(a.cInf));
+                }
+            }
+        } catch (err:Error) {}
+    }
+
     public function onConnectionLost(event:*):void {
         this.external.call('connectionLost');
+    }
+
+    private function onSkillBarClickCapture(event:MouseEvent):void {
+        if (event == null || event.target == null || this.game == null || this.game.ui == null || this.game.ui.mcInterface == null) {
+            return;
+        }
+        var actBar:* = this.game.ui.mcInterface.actBar;
+        if (actBar == null) {
+            return;
+        }
+        var cur:* = event.target;
+        while (cur != null && cur != this.game && cur != this.stg) {
+            if (cur == actBar) {
+                Skills.clearSelfSpFXQueue();
+                return;
+            }
+            cur = cur.parent;
+        }
+    }
+
+    private function onSkillKeyCapture(event:KeyboardEvent):void {
+        if (event == null || this.game == null || this.game.stage == null) {
+            return;
+        }
+        if (this.game.stage.focus is TextField) {
+            return;
+        }
+        var k:uint = event.keyCode;
+        if ((k >= 49 && k <= 54) || (k >= 97 && k <= 102)) {
+            Skills.clearSelfSpFXQueue();
+        }
     }
 
     private function onGameClick(event:MouseEvent) : void

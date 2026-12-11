@@ -6,6 +6,12 @@ namespace Skua.Core.Interfaces;
 /// </summary>
 public interface IRestartableGamePlayer
 {
+    /// <summary>True when the underlying game player process is currently alive.</summary>
+    bool IsPlayerRunning { get; }
+
+    /// <summary>True when the active player bridge disconnected unexpectedly.</summary>
+    bool IsBridgeClosed { get; }
+
     /// <summary>Closes the player and starts a new one; the game loads again and raises "loaded".</summary>
     void RestartGamePlayer();
 

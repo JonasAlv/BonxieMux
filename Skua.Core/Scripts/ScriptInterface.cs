@@ -408,7 +408,8 @@ public partial class ScriptInterface : IScriptInterface, IScriptInterfaceManager
                 else
                 {
                     catching = false;
-                    if ((wasPlaying || Manager.ScriptRunning) && !_waitForLogin && !Servers.IsIntentionalLogout && Options.AutoRelogin && WatchdogEnabled)
+                    bool playerAlive = Flash is not IRestartableGamePlayer rp || (rp.IsPlayerRunning && !rp.IsBridgeClosed);
+                    if (playerAlive && (wasPlaying || Manager.ScriptRunning) && !_waitForLogin && !Servers.IsIntentionalLogout && Options.AutoRelogin && WatchdogEnabled)
                     {
                         // A busy Flash makes reads fail and return false; only act if the disconnect persists.
                         if (disconnectedSince == 0)

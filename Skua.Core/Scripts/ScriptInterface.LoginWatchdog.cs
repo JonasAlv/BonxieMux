@@ -206,6 +206,21 @@ public partial class ScriptInterface
         if (Servers.UserLoggedOut)
             _wdRestartScript = false;
 
+        // If Mugetsu exited or its Unix bridge disconnected, restart the game player immediately instead of
+        // waiting 10 minutes for WatchdogOutOfGameMs while Auto-Relogin fails against a dead player.
+        if (Flash is IRestartableGamePlayer restartable
+            && (!restartable.IsPlayerRunning || restartable.IsBridgeClosed)
+            && !_wdBusy
+            && !Servers.UserLoggedOut
+            && BackoffAllows())
+        {
+            _wdWaitSince = 0;
+            _wdOutSince = 0;
+            _wdLostSince = 0;
+            StartRecovery(" game player crashed or bridge disconnected", minLevel: 2);
+            return;
+        }
+
         string text = Flash.IsNull("mcConnDetail.stage") ? string.Empty : Flash.GetGameObject("mcConnDetail.txtDetail.text", string.Empty) ?? string.Empty;
         text = text.Trim();
 

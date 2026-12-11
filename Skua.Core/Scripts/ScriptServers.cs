@@ -634,6 +634,7 @@ public partial class ScriptServers : ObservableRecipient, IScriptServers
     public async Task<bool> EnsureRelogin(CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
+        await WaitForPlayerBridgeAsync(token).ConfigureAwait(false);
         IsIntentionalLogout = false;
         await GetServers(true);
         token.ThrowIfCancellationRequested();
@@ -663,6 +664,7 @@ public partial class ScriptServers : ObservableRecipient, IScriptServers
     public async Task<bool> EnsureRelogin(string serverName, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
+        await WaitForPlayerBridgeAsync(token).ConfigureAwait(false);
         IsIntentionalLogout = false;
         await GetServers(true);
         token.ThrowIfCancellationRequested();
@@ -681,6 +683,16 @@ public partial class ScriptServers : ObservableRecipient, IScriptServers
             ReloginLog($"Auto relogin started for target {serverName}. Preferred server: {server.Name}.");
 
         return await EnsureLogin(preferredName, token);
+    }
+
+    private async Task WaitForPlayerBridgeAsync(CancellationToken token)
+    {
+        if (Flash is not IRestartableGamePlayer rp || (rp.IsPlayerRunning && !rp.IsBridgeClosed))
+            return;
+
+        ReloginLog("Waiting for game player bridge to be restored before relogin...");
+        for (int i = 0; i < 120 && (!rp.IsPlayerRunning || rp.IsBridgeClosed); i++)
+            await Task.Delay(500, token).ConfigureAwait(false);
     }
 
     private async Task WaitReloginDelay(CancellationToken token)

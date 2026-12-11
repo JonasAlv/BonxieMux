@@ -93,10 +93,60 @@ public class Skills {
         return (isNaN(left) ? 0 : left).toString();
     }
 
+    private static function clearActorSpFXQueue(mc:*):void {
+        if (mc == null) {
+            return;
+        }
+        if (mc.clearSpFXQueue != null) {
+            mc.clearSpFXQueue();
+        }
+        if (mc.spFX != null) {
+            mc.spFX.strl = "";
+        }
+    }
+
+    public static function clearSelfSpFXQueue():void {
+        var world:* = Main.instance != null && Main.instance.game != null ? Main.instance.game.world : null;
+        if (world != null && world.myAvatar != null) {
+            clearActorSpFXQueue(world.myAvatar.pMC);
+        }
+    }
+
+    public static function clearSpFXQueueForTag(cInf:String):void {
+        if (cInf == null || cInf == "") {
+            return;
+        }
+        var world:* = Main.instance != null && Main.instance.game != null ? Main.instance.game.world : null;
+        if (world == null) {
+            return;
+        }
+        if (cInf.indexOf("p:") == 0) {
+            var uid:String = cInf.substr(2);
+            var avt:* = (world.avatars != null) ? (world.avatars[uid] != null ? world.avatars[uid] : world.avatars[int(uid)]) : null;
+            if (avt != null) {
+                clearActorSpFXQueue(avt.pMC);
+            }
+        } else if (cInf.indexOf("m:") == 0) {
+            var monId:String = cInf.substr(2);
+            var mon:* = null;
+            if ("getMonster" in world && world.getMonster is Function) {
+                mon = world.getMonster(int(monId));
+            }
+            if (mon == null && world.monsters != null) {
+                mon = world.monsters[int(monId)] != null ? world.monsters[int(monId)] : world.monsters[monId];
+            }
+            if (mon != null) {
+                clearActorSpFXQueue(mon.pMC);
+            }
+        }
+    }
+
     public static function useSkill(index:int):String {
-        var skill:* = Main.instance.game.world.actions.active[index];
+        var world:* = Main.instance.game.world;
+        var skill:* = world.actions.active[index];
         if (skill != null && actionTimeCheck(skill)) {
-            Main.instance.game.world.testAction(skill);
+            clearSelfSpFXQueue();
+            world.testAction(skill);
             return true.toString();
         }
 
