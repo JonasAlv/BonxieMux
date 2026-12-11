@@ -1,12 +1,17 @@
-<UserControl xmlns="https://github.com/avaloniaui"
-             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-             xmlns:local="clr-namespace:Skua.Shared.Avalonia.Controls.Primitives"
-             x:Class="Skua.Shared.Avalonia.Controls.Primitives.LabeledField">
-    <StackPanel Spacing="{DynamicResource UiGapXs}">
-        <TextBlock Text="{Binding Label, RelativeSource={RelativeSource AncestorType=local:LabeledField}}"
-                   FontSize="{DynamicResource UiFontMicro}"
-                   Foreground="{DynamicResource SkuaMutedTextBrush}"
-                   IsVisible="{Binding Label, RelativeSource={RelativeSource AncestorType=local:LabeledField}, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
-        <ContentPresenter Content="{Binding FieldContent, RelativeSource={RelativeSource AncestorType=local:LabeledField}}" />
-    </StackPanel>
-</UserControl>
+<ContentControl xmlns="https://github.com/avaloniaui"
+                xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                xmlns:local="clr-namespace:Skua.Shared.Avalonia.Controls.Primitives"
+                x:Class="Skua.Shared.Avalonia.Controls.Primitives.LabeledField">
+    <ContentControl.Template>
+        <ControlTemplate TargetType="local:LabeledField">
+            <StackPanel Spacing="{DynamicResource UiGapXs}">
+                <TextBlock Text="{TemplateBinding Label}"
+                           FontSize="{DynamicResource UiFontMicro}"
+                           Foreground="{DynamicResource SkuaMutedTextBrush}"
+                           IsVisible="{Binding Label, RelativeSource={RelativeSource TemplatedParent}, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                <ContentPresenter Content="{TemplateBinding Content}"
+                                  ContentTemplate="{TemplateBinding ContentTemplate}" />
+            </StackPanel>
+        </ControlTemplate>
+    </ContentControl.Template>
+</ContentControl>
