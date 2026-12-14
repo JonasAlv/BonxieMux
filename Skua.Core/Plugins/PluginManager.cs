@@ -66,6 +66,8 @@ public class PluginManager : IPluginManager
         if (Directory.Exists(localPluginsDir))
             SyncBuiltInPlugins(localPluginsDir, ClientFileSources.SkuaPluginsDIR);
 
+        RouteStrayPlugins(ClientFileSources.SkuaPluginsDIR);
+
         Directory.EnumerateDirectories(ClientFileSources.SkuaPluginsDIR)
             .SelectMany(d => Directory.GetFiles(d, "*.dll"))
             .ForEach(f =>
@@ -74,6 +76,38 @@ public class PluginManager : IPluginManager
                 if (e is not null)
                     Trace.WriteLine($"Error while loading plugin '{f}': {e.Message}");
             });
+    }
+
+    /// <summary>
+    /// Moves any loose user <c>.dll</c> files placed directly in <paramref name="userPluginsDir"/>
+    /// into <paramref name="userPluginsDir"/>/<c>&lt;lowercase-name&gt;/</c> under the cross-process sync lock.
+    /// </summary>
+    public static void RouteStrayPlugins(string userPluginsDir)
+    {
+        if (!Directory.Exists(userPluginsDir))
+            return;
+
+        string[] strayDlls = Directory.GetFiles(userPluginsDir, "*.dll", SearchOption.TopDirectoryOnly);
+        if (strayDlls.Length == 0)
+            return;
+
+        using FileStream syncLock = AcquireSyncLock(Path.Combine(userPluginsDir, SyncLockFile), TimeSpan.FromSeconds(15));
+        foreach (string srcFile in Directory.EnumerateFiles(userPluginsDir, "*.dll", SearchOption.TopDirectoryOnly))
+        {
+            string fileName = Path.GetFileName(srcFile);
+            string destDir = Path.Combine(userPluginsDir, GetPluginFolderName(fileName));
+            string destFile = Path.Combine(destDir, fileName);
+
+            try
+            {
+                Directory.CreateDirectory(destDir);
+                File.Move(srcFile, destFile, overwrite: true);
+            }
+            catch (Exception ex)
+            {
+                Trace.WriteLine($"Error while routing stray plugin '{srcFile}' to '{destFile}': {ex.Message}");
+            }
+        }
     }
 
     /// <summary>

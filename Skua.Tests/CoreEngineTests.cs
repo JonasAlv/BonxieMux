@@ -332,4 +332,28 @@ public sealed class CoreEngineTests
         Assert.True(helper.HasAll(Array.Empty<string>()));
         Assert.True(helper.HasAny(Array.Empty<int>()));
     }
+
+    [Fact]
+    public void RouteStrayPluginsMovesLooseDllIntoLowercaseSubfolder()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), $"bonxie-plugin-route-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            string stray = Path.Combine(tempDir, "SkuaSim.Collector.dll");
+            File.WriteAllText(stray, "new");
+
+            Skua.Core.Plugins.PluginManager.RouteStrayPlugins(tempDir);
+
+            string expected = Path.Combine(tempDir, "skuasim.collector", "SkuaSim.Collector.dll");
+            Assert.False(File.Exists(stray));
+            Assert.True(File.Exists(expected));
+            Assert.Equal("new", File.ReadAllText(expected));
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+                Directory.Delete(tempDir, recursive: true);
+        }
+    }
 }
