@@ -71,5 +71,5 @@ For quick local testing, you can also copy your `Mugetsu` binary into `Skua.App.
 
 ## Contributing & AI Assistants
 
-The markdown files under [`.agent/rules/`](.agent/rules/) ([`project-rules.md`](.agent/rules/project-rules.md) and [`ui-ux.md`](.agent/rules/ui-ux.md)) define the project's replicability, architecture, and VS Code UI/UX guidelines for contributors and AI coding assistants to follow.
+The markdown files under [`.agent/rules/`](.agent/rules/) ([`project-rules.md`](.agent/rules/project-rules.md) and [`ui-ux.md`](.agent/rules/ui-ux.md)) define the project's replicability, architecture, and UI/UX guidelines for contributors and AI coding assistants to follow.
 
