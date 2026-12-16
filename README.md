@@ -2,8 +2,6 @@
 
 **BonxieMux** is a Wayland-native Linux AdventureQuest Worlds (AQW) bot and multi-account tabbed client built with .NET 10 and Avalonia. It embeds the Wayland [skua-mugetsu](https://github.com/JonasAlv/skua-mugetsu) Flash runner (forked from [retr0gr4d3/skua-mugetsu](https://github.com/retr0gr4d3/skua-mugetsu)) via a zero-copy Rust Wayland DMA-BUF/EGL host (`Skua.WaylandHost`) and includes **BonxieMux Manager** for managing accounts, army queues, scheduled tasks, scripts, themes, and updates.
 
-> For legacy X11/XWayland support, see the `x11` branch.
-
 Based on [VibeSkua](https://github.com/NinjaXz/VibeSkua) and [Skua](https://github.com/auqw/skua).
 
 ---
