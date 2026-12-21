@@ -39,6 +39,6 @@ if [[ -f "$MANAGER_ICON" ]]; then
 fi
 
 echo "Compressing binary release archives..."
-compress_release_dir "BonxieMux-${APP_VERSION}-x86_64"
+compress_release_dir "BonxieMux-${APP_VERSION}-x86_64" "${ARCHIVE_NAME:-BonxieMux-${APP_VERSION}-x86_64}"
 
 echo "=== Binary Packaging Complete! ==="

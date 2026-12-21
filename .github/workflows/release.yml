@@ -107,8 +107,14 @@ jobs:
           APPIMAGE_EXTRACT_AND_RUN: '1'
           Version: ${{ steps.get_version.outputs.version }}
         run: |
-          chmod +x ./build-appimages.sh ./build-config.sh
+          chmod +x ./build-appimages.sh ./build-binaries.sh ./build-config.sh
           ./build-appimages.sh
+
+      - name: Package Portable Linux Binaries
+        env:
+          Version: ${{ steps.get_version.outputs.version }}
+          ARCHIVE_NAME: BonxieMux-Portable-${{ steps.get_version.outputs.version }}-x86_64
+        run: ./build-binaries.sh --reuse-payload
 
       - name: Generate SHA256 Checksums
         env:
@@ -121,6 +127,7 @@ jobs:
               "BonxieMux-Manager-${VERSION}-x86_64.AppImage" \
               "BonxieMux-${VERSION}-x86_64.tar.gz" \
               "BonxieMux-${VERSION}-x86_64.zip" \
+              "BonxieMux-Portable-${VERSION}-x86_64.tar.gz" \
               > SHA256SUMS.txt
           )
           cat Build/SHA256SUMS.txt
@@ -136,6 +143,7 @@ jobs:
             "Build/BonxieMux-Manager-${VERSION}-x86_64.AppImage"
             "Build/BonxieMux-${VERSION}-x86_64.tar.gz"
             "Build/BonxieMux-${VERSION}-x86_64.zip"
+            "Build/BonxieMux-Portable-${VERSION}-x86_64.tar.gz"
             "Build/SHA256SUMS.txt"
           )
           for asset in "${ASSETS[@]}"; do
