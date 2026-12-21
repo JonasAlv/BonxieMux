@@ -42,7 +42,8 @@ use super::dmabuf_caps::{cached_dmabuf_caps, send_dmabuf_feedback};
 use super::keymap::send_keymap;
 use super::{
     DataSourceData, DmabufBufferKind, DmabufFrame, DmabufParamsData, DmabufPlane, DmabufState,
-    PublishedDmabuf, SurfaceData, NEXT_BUFFER_ID,
+    PublishedDmabuf, PublishedShmFrame, ShmBufferData, ShmFrame, ShmPoolData, SurfaceData,
+    NEXT_BUFFER_ID,
 };
 
 impl GlobalDispatch<WlCompositor, ()> for DmabufState {
@@ -134,8 +135,14 @@ impl Dispatch<WlSurface, Mutex<SurfaceData>> for DmabufState {
                 let has_buf = buf_opt.is_some();
                 if let Some(buf) = buf_opt {
                     if is_main && state.visible {
-                        if let Some(DmabufBufferKind::Dmabuf(dframe)) = buf.data::<DmabufBufferKind>() {
-                            publish_dmabuf_frame(state, dframe);
+                        match buf.data::<DmabufBufferKind>() {
+                            Some(DmabufBufferKind::Dmabuf(dframe)) => {
+                                publish_dmabuf_frame(state, dframe);
+                            }
+                            Some(DmabufBufferKind::Shm(sbuf)) => {
+                                publish_shm_frame(state, sbuf);
+                            }
+                            _ => {}
                         }
                         if let Some((_, old_staged)) =
                             state.staged_buffer.replace((state.frame_serial, buf))
@@ -188,6 +195,83 @@ fn publish_dmabuf_frame(state: &mut DmabufState, dframe: &Arc<DmabufFrame>) {
     }
 }
 
+pub(super) fn read_shm_pixels(sbuf: &ShmBufferData) -> Option<ShmFrame> {
+    if sbuf.width <= 0 || sbuf.height <= 0 || sbuf.offset < 0 {
+        return None;
+    }
+    let width = sbuf.width as u32;
+    let height = sbuf.height as u32;
+    let row_bytes = width.checked_mul(4)? as usize;
+    let stride = sbuf.stride.max(0) as usize;
+    if stride < row_bytes {
+        return None;
+    }
+    let (fd, pool_size) = {
+        let guard = sbuf.pool.lock().ok()?;
+        (Arc::clone(&guard.fd), guard.size)
+    };
+    let offset = sbuf.offset as usize;
+    let needed = offset
+        .checked_add((height as usize - 1).checked_mul(stride)?)?
+        .checked_add(row_bytes)?;
+    if needed > pool_size {
+        return None;
+    }
+
+    let mut pixels = vec![0u8; row_bytes.checked_mul(height as usize)?];
+    let raw_fd = std::os::fd::AsRawFd::as_raw_fd(fd.as_ref());
+    for y in 0..height as usize {
+        let src_off = (offset + y * stride) as libc::off_t;
+        let dst = &mut pixels[y * row_bytes..(y + 1) * row_bytes];
+        let mut read_so_far = 0usize;
+        while read_so_far < row_bytes {
+            // SAFETY: dst[read_so_far..] is valid for (row_bytes - read_so_far) bytes and raw_fd is an open shm fd.
+            let n = unsafe {
+                libc::pread(
+                    raw_fd,
+                    dst[read_so_far..].as_mut_ptr().cast(),
+                    row_bytes - read_so_far,
+                    src_off + read_so_far as libc::off_t,
+                )
+            };
+            if n <= 0 {
+                if n < 0 && std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted {
+                    continue;
+                }
+                return None;
+            }
+            read_so_far += n as usize;
+        }
+    }
+
+    Some(ShmFrame {
+        width,
+        height,
+        stride: row_bytes as u32,
+        is_opaque: sbuf.is_opaque,
+        pixels,
+    })
+}
+
+fn publish_shm_frame(state: &mut DmabufState, sbuf: &Arc<ShmBufferData>) {
+    let Some(frame) = read_shm_pixels(sbuf) else {
+        return;
+    };
+    state.frame_serial += 1;
+    if let Ok(mut guard) = state.shm_frame.lock() {
+        *guard = Some(PublishedShmFrame {
+            serial: state.frame_serial,
+            frame: Arc::new(frame),
+        });
+    }
+    state.frame_seq.store(state.frame_serial, Ordering::Release);
+    if let Ok(guard) = state.on_frame.lock() {
+        if let Some((f, user_data)) = *guard {
+            f(user_data);
+        }
+    }
+}
+
 impl GlobalDispatch<WlShm, ()> for DmabufState {
     fn bind(
         _state: &mut Self,
@@ -213,24 +297,68 @@ impl Dispatch<WlShm, ()> for DmabufState {
         _dh: &DisplayHandle,
         data_init: &mut DataInit<'_, Self>,
     ) {
-        if let wl_shm::Request::CreatePool { id, .. } = request {
-            data_init.init(id, ());
+        if let wl_shm::Request::CreatePool { id, fd, size } = request {
+            data_init.init(
+                id,
+                Arc::new(Mutex::new(ShmPoolData {
+                    fd: Arc::new(fd),
+                    size: size.max(0) as usize,
+                })),
+            );
         }
     }
 }
 
-impl Dispatch<WlShmPool, ()> for DmabufState {
+impl Dispatch<WlShmPool, Arc<Mutex<ShmPoolData>>> for DmabufState {
     fn request(
         _state: &mut Self,
         _client: &Client,
         _resource: &WlShmPool,
         request: wl_shm_pool::Request,
-        _data: &(),
+        data: &Arc<Mutex<ShmPoolData>>,
         _dh: &DisplayHandle,
         data_init: &mut DataInit<'_, Self>,
     ) {
-        if let wl_shm_pool::Request::CreateBuffer { id, .. } = request {
-            data_init.init(id, DmabufBufferKind::CursorOnly);
+        match request {
+            wl_shm_pool::Request::CreateBuffer {
+                id,
+                offset,
+                width,
+                height,
+                stride,
+                format,
+            } => {
+                let kind = match format {
+                    wayland_server::WEnum::Value(Format::Argb8888) => {
+                        DmabufBufferKind::Shm(Arc::new(ShmBufferData {
+                            pool: Arc::clone(data),
+                            offset,
+                            width,
+                            height,
+                            stride,
+                            is_opaque: false,
+                        }))
+                    }
+                    wayland_server::WEnum::Value(Format::Xrgb8888) => {
+                        DmabufBufferKind::Shm(Arc::new(ShmBufferData {
+                            pool: Arc::clone(data),
+                            offset,
+                            width,
+                            height,
+                            stride,
+                            is_opaque: true,
+                        }))
+                    }
+                    _ => DmabufBufferKind::CursorOnly,
+                };
+                data_init.init(id, kind);
+            }
+            wl_shm_pool::Request::Resize { size } => {
+                if let Ok(mut guard) = data.lock() {
+                    guard.size = size.max(0) as usize;
+                }
+            }
+            _ => {}
         }
     }
 }

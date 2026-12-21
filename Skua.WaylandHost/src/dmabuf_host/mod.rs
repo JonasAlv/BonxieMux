@@ -66,6 +66,37 @@ pub struct PublishedDmabuf {
 }
 
 #[derive(Debug, Clone)]
+pub struct ShmPoolData {
+    pub fd: Arc<OwnedFd>,
+    pub size: usize,
+}
+
+#[derive(Debug, Clone)]
+pub struct ShmBufferData {
+    pub pool: Arc<Mutex<ShmPoolData>>,
+    pub offset: i32,
+    pub width: i32,
+    pub height: i32,
+    pub stride: i32,
+    pub is_opaque: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct ShmFrame {
+    pub width: u32,
+    pub height: u32,
+    pub stride: u32,
+    pub is_opaque: bool,
+    pub pixels: Vec<u8>,
+}
+
+#[derive(Debug, Clone)]
+pub struct PublishedShmFrame {
+    pub serial: u64,
+    pub frame: Arc<ShmFrame>,
+}
+
+#[derive(Debug, Clone)]
 pub enum DmabufInput {
     PointerMotion { x: f64, y: f64 },
     PointerButton { button: u32, pressed: bool },
@@ -87,6 +118,7 @@ pub struct DmabufHost {
     pub socket_name: String,
     pub socket_path: PathBuf,
     pub frame: Arc<Mutex<Option<PublishedDmabuf>>>,
+    pub shm_frame: Arc<Mutex<Option<PublishedShmFrame>>>,
     pub frame_seq: Arc<AtomicU64>,
     on_frame: Arc<Mutex<Option<(DmabufNotifyFn, usize)>>>,
     on_clipboard: Arc<Mutex<Option<(ClipboardCopyFn, usize)>>>,
@@ -113,6 +145,8 @@ impl DmabufHost {
         let listener = ListeningSocket::bind(&socket_name)?;
         let frame = Arc::new(Mutex::new(None));
         let frame_clone = Arc::clone(&frame);
+        let shm_frame = Arc::new(Mutex::new(None));
+        let shm_frame_clone = Arc::clone(&shm_frame);
         let frame_seq = Arc::new(AtomicU64::new(0));
         let frame_seq_clone = Arc::clone(&frame_seq);
         let on_frame = Arc::new(Mutex::new(None));
@@ -137,6 +171,7 @@ impl DmabufHost {
                 run_dmabuf_loop(
                     listener,
                     frame_clone,
+                    shm_frame_clone,
                     frame_seq_clone,
                     on_frame_clone,
                     on_clipboard_clone,
@@ -155,6 +190,7 @@ impl DmabufHost {
             socket_name,
             socket_path,
             frame,
+            shm_frame,
             frame_seq,
             on_frame,
             on_clipboard,
@@ -230,6 +266,10 @@ impl DmabufHost {
     pub fn latest_frame(&self) -> Option<PublishedDmabuf> {
         self.frame.lock().ok().and_then(|g| g.clone())
     }
+
+    pub fn latest_shm_frame(&self) -> Option<PublishedShmFrame> {
+        self.shm_frame.lock().ok().and_then(|g| g.clone())
+    }
 }
 
 impl Drop for DmabufHost {
@@ -268,6 +308,7 @@ impl ClientData for ClientState {
 enum DmabufBufferKind {
     CursorOnly,
     Dmabuf(Arc<DmabufFrame>),
+    Shm(Arc<ShmBufferData>),
 }
 
 #[derive(Default)]
@@ -287,6 +328,7 @@ struct DataSourceData {
 
 struct DmabufState {
     frame: Arc<Mutex<Option<PublishedDmabuf>>>,
+    shm_frame: Arc<Mutex<Option<PublishedShmFrame>>>,
     frame_seq: Arc<AtomicU64>,
     frame_serial: u64,
     on_frame: Arc<Mutex<Option<(DmabufNotifyFn, usize)>>>,
@@ -465,6 +507,7 @@ impl DmabufState {
 fn run_dmabuf_loop(
     listener: ListeningSocket,
     frame: Arc<Mutex<Option<PublishedDmabuf>>>,
+    shm_frame: Arc<Mutex<Option<PublishedShmFrame>>>,
     frame_seq: Arc<AtomicU64>,
     on_frame: Arc<Mutex<Option<(DmabufNotifyFn, usize)>>>,
     on_clipboard: Arc<Mutex<Option<(ClipboardCopyFn, usize)>>>,
@@ -507,6 +550,7 @@ fn run_dmabuf_loop(
 
     let mut state = DmabufState {
         frame,
+        shm_frame,
         frame_seq,
         frame_serial: 0,
         on_frame,

@@ -153,7 +153,30 @@ pub unsafe extern "C" fn bonxie_wl_peek_frame(
         return -1;
     }
     let h = &(&*host).inner;
-    let Some(published) = h.latest_frame() else {
+    let dmabuf = h.latest_frame();
+    let shm = h.latest_shm_frame();
+    let dmabuf_seq = dmabuf.as_ref().map(|p| p.serial).unwrap_or(0);
+    let shm_seq = shm.as_ref().map(|p| p.serial).unwrap_or(0);
+
+    if shm_seq > dmabuf_seq {
+        if let Some(published) = shm {
+            if !out_seq.is_null() {
+                *out_seq = published.serial;
+            }
+            if !out_buffer_id.is_null() {
+                *out_buffer_id = 0;
+            }
+            if !out_width.is_null() {
+                *out_width = published.frame.width;
+            }
+            if !out_height.is_null() {
+                *out_height = published.frame.height;
+            }
+            return 2;
+        }
+    }
+
+    let Some(published) = dmabuf else {
         return 0;
     };
     if !out_seq.is_null() {
@@ -168,6 +191,47 @@ pub unsafe extern "C" fn bonxie_wl_peek_frame(
     if !out_height.is_null() {
         *out_height = published.frame.height;
     }
+    1
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn bonxie_wl_copy_shm_frame(
+    host: *mut BonxieWlHost,
+    last_seq: u64,
+    out_seq: *mut u64,
+    out_width: *mut u32,
+    out_height: *mut u32,
+    out_stride: *mut u32,
+    out_is_opaque: *mut u8,
+    dst_ptr: *mut u8,
+    dst_capacity: usize,
+) -> i32 {
+    if host.is_null()
+        || out_seq.is_null()
+        || out_width.is_null()
+        || out_height.is_null()
+        || out_stride.is_null()
+        || out_is_opaque.is_null()
+    {
+        return -1;
+    }
+    let h = &(&*host).inner;
+    let Some(published) = h.latest_shm_frame() else {
+        return 0;
+    };
+    if published.serial <= last_seq {
+        return 0;
+    }
+    let frame = &published.frame;
+    *out_seq = published.serial;
+    *out_width = frame.width;
+    *out_height = frame.height;
+    *out_stride = frame.stride;
+    *out_is_opaque = if frame.is_opaque { 1 } else { 0 };
+    if dst_ptr.is_null() || dst_capacity < frame.pixels.len() {
+        return 2;
+    }
+    std::ptr::copy_nonoverlapping(frame.pixels.as_ptr(), dst_ptr, frame.pixels.len());
     1
 }
 

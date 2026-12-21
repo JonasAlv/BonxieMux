@@ -87,6 +87,18 @@ internal static unsafe partial class BonxieWaylandNative
     [LibraryImport(Lib, EntryPoint = "bonxie_wl_peek_frame")]
     public static partial int PeekFrame(IntPtr host, out ulong outSeq, out ulong outBufferId, out uint outWidth, out uint outHeight);
 
+    [LibraryImport(Lib, EntryPoint = "bonxie_wl_copy_shm_frame")]
+    public static partial int CopyShmFrame(
+        IntPtr host,
+        ulong lastSeq,
+        out ulong outSeq,
+        out uint outWidth,
+        out uint outHeight,
+        out uint outStride,
+        out byte outIsOpaque,
+        byte* dstPtr,
+        nuint dstCapacity);
+
     [LibraryImport(Lib, EntryPoint = "bonxie_wl_ack_frame")]
     public static partial void AckFrame(IntPtr host, ulong seq);
 
@@ -191,6 +203,10 @@ internal sealed class DmabufSkiaRenderer
 
     private CachedDmabufImage? _activeEntry;
     private CachedDmabufImage? _fallbackEntry;
+    private SKImage? _shmImage;
+    private uint _shmWidth;
+    private uint _shmHeight;
+    private byte[] _shmScratch = Array.Empty<byte>();
     private IntPtr _lastGrContextHandle;
     private long _lastSeq;
     private ulong _lastNotifiedPresentedSeq;
@@ -281,8 +297,13 @@ internal sealed class DmabufSkiaRenderer
             ulong acquiredSeq = 0;
             if (BonxieWaylandNative.FrameSeq(_waylandHost) != lastSeq)
             {
-                if (BonxieWaylandNative.PeekFrame(_waylandHost, out ulong seq, out ulong bufferId, out uint fw, out uint fh) == 1
-                    && seq != lastSeq)
+                int peekKind = BonxieWaylandNative.PeekFrame(_waylandHost, out ulong seq, out ulong bufferId, out uint fw, out uint fh);
+                if (peekKind == 2 && seq != lastSeq)
+                {
+                    if (TryImportLatestShm(_waylandHost, lastSeq, out ulong importedSeq))
+                        acquiredSeq = importedSeq;
+                }
+                else if (peekKind == 1 && seq != lastSeq)
                 {
                     if (bufferId != 0
                         && _bufferCache.TryGetValue(bufferId, out CachedDmabufImage? cached)
@@ -303,7 +324,10 @@ internal sealed class DmabufSkiaRenderer
             }
 
             bool deferredAck = false;
-            if (_activeEntry == null)
+            SKImage? activeImage = _activeEntry?.Image ?? _shmImage;
+            uint activeW = _activeEntry?.Width ?? _shmWidth;
+            uint activeH = _activeEntry?.Height ?? _shmHeight;
+            if (activeImage == null || activeW == 0 || activeH == 0)
             {
                 canvas.DrawRect(dstRect, _blackPaint);
             }
@@ -318,22 +342,22 @@ internal sealed class DmabufSkiaRenderer
                 SKSamplingOptions sampling;
                 if (StretchToFill || ForceScaleToBounds)
                 {
-                    srcRect = new(0f, 0f, _activeEntry.Width, _activeEntry.Height);
+                    srcRect = new(0f, 0f, activeW, activeH);
                     sampling = LinearSampling;
                 }
                 else
                 {
                     float physW = (float)size.Width * scaleX;
                     float physH = (float)size.Height * scaleY;
-                    float srcW = Math.Clamp(physW, 1f, _activeEntry.Width);
-                    float srcH = Math.Clamp(physH, 1f, _activeEntry.Height);
+                    float srcW = Math.Clamp(physW, 1f, activeW);
+                    float srcH = Math.Clamp(physH, 1f, activeH);
                     srcRect = new(0f, 0f, srcW, srcH);
                     sampling = (MathF.Abs(srcW - physW) < 0.5f && MathF.Abs(srcH - physH) < 0.5f &&
                         MathF.Abs(srcW - MathF.Round(srcW)) < 0.01f && MathF.Abs(srcH - MathF.Round(srcH)) < 0.01f)
                         ? NearestSampling
                         : LinearSampling;
                 }
-                canvas.DrawImage(_activeEntry.Image, srcRect, dstRect, sampling, _opaquePaint);
+                canvas.DrawImage(activeImage, srcRect, dstRect, sampling, _opaquePaint);
 
                 if (acquiredSeq != 0)
                 {
@@ -455,6 +479,77 @@ internal sealed class DmabufSkiaRenderer
         return true;
     }
 
+    private unsafe bool TryImportLatestShm(IntPtr waylandHost, ulong lastSeq, out ulong outSeq)
+    {
+        outSeq = 0;
+        int rc;
+        ulong seq;
+        uint fw;
+        uint fh;
+        uint stride;
+        byte isOpaque;
+
+        fixed (byte* ptr = _shmScratch)
+        {
+            rc = BonxieWaylandNative.CopyShmFrame(
+                waylandHost,
+                lastSeq,
+                out seq,
+                out fw,
+                out fh,
+                out stride,
+                out isOpaque,
+                ptr,
+                (nuint)_shmScratch.Length);
+        }
+
+        if (rc == 2)
+        {
+            int needed = checked((int)(stride * fh));
+            if (_shmScratch.Length < needed)
+                _shmScratch = new byte[needed];
+            fixed (byte* ptr = _shmScratch)
+            {
+                rc = BonxieWaylandNative.CopyShmFrame(
+                    waylandHost,
+                    lastSeq,
+                    out seq,
+                    out fw,
+                    out fh,
+                    out stride,
+                    out isOpaque,
+                    ptr,
+                    (nuint)_shmScratch.Length);
+            }
+        }
+
+        if (rc != 1 || fw == 0 || fh == 0 || stride == 0)
+            return false;
+
+        SKImage? img;
+        fixed (byte* ptr = _shmScratch)
+        {
+            var info = new SKImageInfo(
+                (int)fw,
+                (int)fh,
+                SKColorType.Bgra8888,
+                isOpaque != 0 ? SKAlphaType.Opaque : SKAlphaType.Premul);
+            img = SKImage.FromPixelCopy(info, (IntPtr)ptr, (int)stride);
+        }
+
+        if (img == null)
+            return false;
+
+        _shmImage?.Dispose();
+        _shmImage = img;
+        _shmWidth = fw;
+        _shmHeight = fh;
+        _activeEntry = null;
+        Volatile.Write(ref _lastSeq, (long)seq);
+        outSeq = seq;
+        return true;
+    }
+
     private void ClearCache(bool sameGrContext)
     {
         foreach (CachedDmabufImage cached in _bufferCache.Values)
@@ -467,6 +562,10 @@ internal sealed class DmabufSkiaRenderer
             _fallbackEntry = null;
         }
         _activeEntry = null;
+        _shmImage?.Dispose();
+        _shmImage = null;
+        _shmWidth = 0;
+        _shmHeight = 0;
         Volatile.Write(ref _lastSeq, 0);
     }
 
