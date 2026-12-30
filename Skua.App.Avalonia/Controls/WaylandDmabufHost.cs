@@ -78,8 +78,8 @@ internal static unsafe partial class BonxieWaylandNative
         out IntPtr outEglDisplay,
         out IntPtr outEglImage);
 
-    [LibraryImport(Lib, EntryPoint = "bonxie_wl_rebind_dmabuf_texture")]
-    public static partial int RebindDmabufTexture(uint glTex, IntPtr eglImage);
+    [LibraryImport(Lib, EntryPoint = "bonxie_wl_rebind_dmabuf_texture_target")]
+    public static partial int RebindDmabufTextureTarget(uint glTex, IntPtr eglImage, uint glTarget);
 
     [LibraryImport(Lib, EntryPoint = "bonxie_wl_destroy_dmabuf_texture")]
     public static partial void DestroyDmabufTexture(IntPtr eglDisplay, IntPtr eglImage, uint glTex);
@@ -156,6 +156,7 @@ internal static unsafe partial class BonxieWaylandNative
 internal sealed class DmabufSkiaRenderer
 {
     private const uint GL_TEXTURE_2D = 0x0DE1u;
+    private const uint GL_TEXTURE_EXTERNAL_OES = 0x8D65u;
     private const uint GL_RGBA8 = 0x8058u;
     private const int MaxCachedBuffers = 4;
     private static readonly SKSamplingOptions LinearSampling = new(SKFilterMode.Linear);
@@ -165,6 +166,7 @@ internal sealed class DmabufSkiaRenderer
 
     private sealed class CachedDmabufImage
     {
+        public readonly uint GlTarget;
         public readonly uint GlTex;
         public readonly IntPtr EglDisplay;
         public readonly IntPtr EglImage;
@@ -174,6 +176,7 @@ internal sealed class DmabufSkiaRenderer
         public readonly uint Height;
 
         public CachedDmabufImage(
+            uint glTarget,
             uint glTex,
             IntPtr eglDisplay,
             IntPtr eglImage,
@@ -182,6 +185,7 @@ internal sealed class DmabufSkiaRenderer
             uint width,
             uint height)
         {
+            GlTarget = glTarget;
             GlTex = glTex;
             EglDisplay = eglDisplay;
             EglImage = eglImage;
@@ -328,7 +332,7 @@ internal sealed class DmabufSkiaRenderer
                         && cached.Width == fw
                         && cached.Height == fh)
                     {
-                        _ = BonxieWaylandNative.RebindDmabufTexture(cached.GlTex, cached.EglImage);
+                        _ = BonxieWaylandNative.RebindDmabufTextureTarget(cached.GlTex, cached.EglImage, cached.GlTarget);
                         grContext.ResetContext(GRGlBackendState.TextureBinding);
                         _activeEntry = cached;
                         Volatile.Write(ref _lastSeq, (long)seq);
@@ -452,12 +456,14 @@ internal sealed class DmabufSkiaRenderer
             out IntPtr eglDisplay,
             out IntPtr eglImage);
 
-        if (rc != 1 || glTex == 0 || eglImage == IntPtr.Zero)
+        if ((rc != 1 && rc != 2) || glTex == 0 || eglImage == IntPtr.Zero)
             return false;
+
+        uint glTarget = rc == 2 ? GL_TEXTURE_EXTERNAL_OES : GL_TEXTURE_2D;
 
         grContext.ResetContext(GRGlBackendState.TextureBinding);
 
-        GRGlTextureInfo texInfo = new(GL_TEXTURE_2D, glTex, GL_RGBA8);
+        GRGlTextureInfo texInfo = new(glTarget, glTex, GL_RGBA8);
         GRBackendTexture backendTex = new((int)fw, (int)fh, false, texInfo);
         SKImage? skImage = SKImage.FromTexture(grContext, backendTex, GRSurfaceOrigin.TopLeft, SKColorType.Rgba8888, SKAlphaType.Opaque);
         if (skImage == null)
@@ -467,7 +473,7 @@ internal sealed class DmabufSkiaRenderer
             return false;
         }
 
-        CachedDmabufImage entry = new(glTex, eglDisplay, eglImage, backendTex, skImage, fw, fh);
+        CachedDmabufImage entry = new(glTarget, glTex, eglDisplay, eglImage, backendTex, skImage, fw, fh);
         if (bufferId != 0)
         {
             if (_bufferCache.Remove(bufferId, out CachedDmabufImage? replaced))

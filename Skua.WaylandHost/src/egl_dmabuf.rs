@@ -6,6 +6,7 @@ use std::sync::OnceLock;
 use crate::BonxieWlHost;
 
 const GL_TEXTURE_2D: u32 = 0x0DE1;
+const GL_TEXTURE_EXTERNAL_OES: u32 = 0x8D65;
 const GL_TEXTURE_MIN_FILTER: u32 = 0x2801;
 const GL_TEXTURE_MAG_FILTER: u32 = 0x2800;
 const GL_TEXTURE_WRAP_S: u32 = 0x2802;
@@ -269,23 +270,42 @@ pub unsafe extern "C" fn bonxie_wl_import_dmabuf_texture(
     if let Some(gl_get_error) = procs.get_error {
         while gl_get_error() != 0 {}
     }
-    (procs.bind_texture)(GL_TEXTURE_2D, tex);
-    (procs.tex_parameteri)(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-    (procs.tex_parameteri)(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-    (procs.tex_parameteri)(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-    (procs.tex_parameteri)(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-    (procs.image_target_texture_2d)(GL_TEXTURE_2D, img);
+
+    let bind_target = |target: u32, t: u32| {
+        (procs.bind_texture)(target, t);
+        (procs.tex_parameteri)(target, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        (procs.tex_parameteri)(target, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        (procs.tex_parameteri)(target, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        (procs.tex_parameteri)(target, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        (procs.image_target_texture_2d)(target, img);
+    };
+
+    bind_target(GL_TEXTURE_2D, tex);
+    let mut rc = 1i32;
     if let Some(gl_get_error) = procs.get_error {
         let err = gl_get_error();
         if err != 0 {
-            eprintln!(
-                "[WaylandDmabuf] glEGLImageTargetTexture2DOES failed with GL error 0x{err:04X} for {}x{} fourcc=0x{:08X}",
-                frame.width, frame.height, frame.fourcc
-            );
             (procs.bind_texture)(GL_TEXTURE_2D, 0);
             (procs.delete_textures)(1, &tex);
-            (procs.destroy_image_khr)(display, img);
-            return -1;
+            tex = 0;
+            (procs.gen_textures)(1, &mut tex);
+            if tex == 0 {
+                (procs.destroy_image_khr)(display, img);
+                return -1;
+            }
+            bind_target(GL_TEXTURE_EXTERNAL_OES, tex);
+            let ext_err = gl_get_error();
+            if ext_err != 0 {
+                eprintln!(
+                    "[WaylandDmabuf] glEGLImageTargetTexture2DOES failed for GL_TEXTURE_2D (0x{err:04X}) and GL_TEXTURE_EXTERNAL_OES (0x{ext_err:04X}) for {}x{} fourcc=0x{:08X}",
+                    frame.width, frame.height, frame.fourcc
+                );
+                (procs.bind_texture)(GL_TEXTURE_EXTERNAL_OES, 0);
+                (procs.delete_textures)(1, &tex);
+                (procs.destroy_image_khr)(display, img);
+                return -1;
+            }
+            rc = 2;
         }
     }
 
@@ -296,16 +316,25 @@ pub unsafe extern "C" fn bonxie_wl_import_dmabuf_texture(
     *out_gl_tex = tex;
     *out_egl_display = display;
     *out_egl_image = img;
-    1
+    rc
 }
 
-/// Rebinds an existing GL 2D texture to its imported `EGLImage` on cached `buffer_id` hits;
+/// Rebinds an existing GL texture to its imported `EGLImage` on cached `buffer_id` hits;
 /// skipping `glEGLImageTargetTexture2DOES` on reuse risks stale reads on AMD `radeonsi`
 /// DCC-compressed DMA-BUFs across processes. Preserves `GL_TEXTURE_BINDING_2D` for Skia.
 #[no_mangle]
 pub unsafe extern "C" fn bonxie_wl_rebind_dmabuf_texture(
     gl_tex: u32,
     egl_image: *mut c_void,
+) -> i32 {
+    bonxie_wl_rebind_dmabuf_texture_target(gl_tex, egl_image, GL_TEXTURE_2D)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn bonxie_wl_rebind_dmabuf_texture_target(
+    gl_tex: u32,
+    egl_image: *mut c_void,
+    gl_target: u32,
 ) -> i32 {
     if gl_tex == 0 || egl_image.is_null() {
         return 0;
@@ -317,8 +346,13 @@ pub unsafe extern "C" fn bonxie_wl_rebind_dmabuf_texture(
         return 0;
     }
 
-    (procs.bind_texture)(GL_TEXTURE_2D, gl_tex);
-    (procs.image_target_texture_2d)(GL_TEXTURE_2D, egl_image);
+    let target = if gl_target == GL_TEXTURE_EXTERNAL_OES {
+        GL_TEXTURE_EXTERNAL_OES
+    } else {
+        GL_TEXTURE_2D
+    };
+    (procs.bind_texture)(target, gl_tex);
+    (procs.image_target_texture_2d)(target, egl_image);
     1
 }
 
