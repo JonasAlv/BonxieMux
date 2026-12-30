@@ -212,11 +212,16 @@ pub unsafe extern "C" fn bonxie_wl_import_dmabuf_texture(
     }
 
     let Some(procs) = get_egl_procs() else {
+        eprintln!("[WaylandDmabuf] get_egl_procs() returned None (missing libEGL/KHR symbols)");
         return -1;
     };
     let display = (procs.get_current_display)();
     let ctx = (procs.get_current_context)();
     if display.is_null() || ctx.is_null() {
+        eprintln!(
+            "[WaylandDmabuf] eglGetCurrentDisplay/Context is null (display={:?}, ctx={:?})",
+            display, ctx
+        );
         return -1;
     }
 

@@ -214,6 +214,9 @@ internal sealed class DmabufSkiaRenderer
     private volatile bool _isHidden;
     private int _purgeQueued;
 
+    private bool _loggedNullGrContext;
+    private bool _loggedDmabufFail;
+
     public bool StretchToFill { get; set; }
     public bool ForceScaleToBounds { get; set; }
 
@@ -287,6 +290,12 @@ internal sealed class DmabufSkiaRenderer
             if (_disposed || _waylandHost == IntPtr.Zero)
                 return;
 
+            if (grContext == null && !_loggedNullGrContext)
+            {
+                _loggedNullGrContext = true;
+                Console.Error.WriteLine("[WaylandDmabuf] Render called with null GRContext (software rendering active)");
+            }
+
             if (grContext != null)
             {
                 if (_lastGrContextHandle != IntPtr.Zero && _lastGrContextHandle != grContext.Handle)
@@ -324,6 +333,11 @@ internal sealed class DmabufSkiaRenderer
                     }
                     else
                     {
+                        if (!_loggedDmabufFail)
+                        {
+                            _loggedDmabufFail = true;
+                            Console.Error.WriteLine($"[WaylandDmabuf] Failed to import DMA-BUF frame seq={seq} ({fw}x{fh}, grContext={(grContext != null ? "ok" : "null")})");
+                        }
                         // Ack failed DMA-BUF frames so wl_buffer.release is still sent and the producer does not stall.
                         Volatile.Write(ref _lastSeq, (long)seq);
                         acquiredSeq = seq;
