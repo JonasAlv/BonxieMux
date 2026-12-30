@@ -11,12 +11,25 @@ namespace Skua.App.Avalonia;
 
 internal static class Program
 {
+    private const string CompilerWorkerArgument = "--compile-worker";
+
     [STAThread]
     public static void Main(string[] args)
     {
         AvaloniaAppBootstrap.IgnoreSighup();
         AvaloniaAppBootstrap.InitializeAssemblyResolvers();
+        if (args is [CompilerWorkerArgument])
+        {
+            RunCompilerWorker();
+            return;
+        }
         RunApp(args);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void RunCompilerWorker()
+    {
+        Skua.Core.CompilerWorker.RunServer(Console.OpenStandardInput(), Console.OpenStandardOutput());
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
@@ -25,6 +38,7 @@ internal static class Program
         try
         {
             ClientFileSources.EnsureInitialized();
+            Skua.Core.CompilerWorker.ExecutablePath = Environment.ProcessPath;
             Task.Run(() => Skua.Backend.Flash.FlashUtil.PreloadSwf());
             Environment.CurrentDirectory = AppContext.BaseDirectory;
             BuildAvaloniaApp().StartWithClassicDesktopLifetime(args);

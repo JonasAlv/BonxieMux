@@ -1,4 +1,5 @@
 using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
 using System.Globalization;
 using System.Text;
 using System.Xml.Linq;
@@ -251,6 +252,28 @@ public interface IFlashUtil : IDisposable
         {
             System.Diagnostics.Trace.WriteLine($"GetGameObject<{typeof(T)}>('{path}') error: {ex.Message}");
             return def;
+        }
+    }
+
+    /// <summary>
+    /// Gets several game values in one call, in the order of the paths; a value that can't be read is a JSON null.
+    /// Each call takes a turn on the game's UI thread, which costs far more than reading one more value, so code that
+    /// polls the game reads what it needs together.
+    /// </summary>
+    /// <param name="paths">Plain paths, without [index] parts.</param>
+    /// <returns>The values, or <see langword="null"/> when the call failed.</returns>
+    JArray? GetGameObjects(params string[] paths)
+    {
+        try
+        {
+            string? json = Call("getGameObjects", paths.ToArray<object>());
+            return string.IsNullOrEmpty(json) || json == "null"
+                ? null
+                : JArray.Parse(json!) is { } values && values.Count == paths.Length ? values : null;
+        }
+        catch
+        {
+            return null;
         }
     }
 

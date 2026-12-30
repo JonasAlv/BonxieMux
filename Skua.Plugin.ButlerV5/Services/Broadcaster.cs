@@ -1,3 +1,4 @@
+using Newtonsoft.Json.Linq;
 using Skua.Core.Interfaces;
 
 namespace ButlerV5;
@@ -28,7 +29,6 @@ public class Broadcaster
 
     private string _lastUsername = "";
     private string _lastWritten = "";
-    private string _lastKnownRoom = "1";
     private volatile string _lastServer = "";
     private bool _lastOffGoto;
     private string _lastClassName = "";
@@ -221,25 +221,25 @@ public class Broadcaster
             if (string.IsNullOrEmpty(username))
                 return false;
 
-            // Mid-transition the map reports unloaded or a bogus name ("-1"); keep the
-            // previous file contents until the new map has settled.
-            IScriptMap? map = _bot.Map;
-            string mapName = map?.Name?.ToLowerInvariant() ?? "";
-            if (map?.Loaded != true || string.IsNullOrEmpty(mapName) || mapName == "-1")
+            // One call for all of it: this runs 4 times a second in every client, and each
+            // separate read took its own turn on the game's UI thread.
+            JArray? game = _bot.Flash.GetGameObjects(GamePaths);
+            if (game is null)
                 return false;
 
-            // Hysteresis: report attacking immediately (passive followers engage fast),
-            // but only report NOT attacking after ~4s of calm. Farming is fight-pause-
-            // fight with 1-3s gaps between pulls; a short window flipped attacking (and
-            // rewrote the file) on every gap. 4s merges a farming streak into one
-            // continuous "attacking", so it only drops on a genuine sustained stop.
-            bool rawAttacking = player.InCombat || player.HasTarget;
+            // Mid-transition the map reports unloaded or a bogus name ("-1"); keep the
+            // previous file contents until the new map has settled.
+            string mapName = Text(game, 0)?.ToLowerInvariant() ?? "";
+            bool mapLoaded = !Flag(game, 1).GetValueOrDefault() && game[2].Type == JTokenType.Null;
+            if (!mapLoaded || string.IsNullOrEmpty(mapName) || mapName == "-1")
+                return false;
 
-            string server = GameServer.CurrentName(_bot); // server NAME, not IP (sock7 is shared)
+            bool rawAttacking = Text(game, 3) == "2" || player.HasTarget;
 
-            // AQW stores the "Enable Goto" social preference here. A nullable read
-            // distinguishes a transient Flash read failure from an actual false value.
-            bool? gotoEnabled = _bot.Flash.GetGameObject<bool?>("uoPref.bGoto");
+            // server NAME, not IP (sock7 is shared)
+            string server = Text(game, 4)?.Trim() is { Length: > 0 } serverName ? serverName : GameServer.CurrentName(_bot);
+
+            bool? gotoEnabled = Flag(game, 5);
 
             // CurrentClass scans inventory; retain the existing sampling cadence.
             bool checkClass;
@@ -249,17 +249,17 @@ public class Broadcaster
                     (DateTime.UtcNow - _lastClassCheck).TotalSeconds >= 2;
             }
 
-            // Flash calls wait for the UI thread, which also reads Followers.
-            // Capture game state and provider values without holding _writeLock.
             string? className = null;
             if (checkClass)
             {
                 try { className = player.CurrentClass?.Name; }
                 catch { }
             }
-            string fullName = SafeGet(() => map?.FullName) ?? "";
-            string cell = player.Cell ?? "Enter";
-            string pad = player.Pad ?? "Spawn";
+            string? areaName = Text(game, 6);
+            if (string.IsNullOrEmpty(areaName))
+                return false;
+            string cell = Text(game, 7) ?? "";
+            string pad = Text(game, 8) ?? "";
             string following = SafeGet(_followingProvider) ?? "";
             string? scriptName = SafeGet(_scriptNameProvider);
             string declined = SafeGet(_declinedProvider) ?? "";
@@ -303,7 +303,7 @@ public class Broadcaster
                     Server = server,
                     ClassName = _lastClassName,
                     Map = mapName,
-                    Room = ResolveRoom(fullName),
+                    Room = RoomName.NumberOf(areaName),
                     Cell = cell,
                     Pad = pad,
                     LoggedIn = true,
@@ -401,25 +401,22 @@ public class Broadcaster
         return false;
     }
 
-    /// <summary>
-    /// The joinable room number isn't a direct property; Map.FullName reads the room
-    /// title from the game UI (e.g. "ultradage-100000"). Falls back to the last room
-    /// we managed to read, so a mid-transition write doesn't corrupt the value.
-    /// </summary>
-    private string ResolveRoom(string fullName)
+    private static readonly string[] GamePaths =
     {
-        try
-        {
-            if (ButlerDomainHelpers.ExtractRoomNumber(fullName) is { } room)
-            {
-                _lastKnownRoom = room;
-                return room;
-            }
-        }
-        catch (Exception ex)
-        {
-            DebugLog.Log("Broadcaster", $"ResolveRoom failed: {ex.Message}");
-        }
-        return _lastKnownRoom;
-    }
+        "world.strMapName",
+        "world.mapLoadInProgress",
+        "mcConnDetail.stage.frameRate",
+        "world.myAvatar.dataLeaf.intState",
+        "objServerInfo.sName",
+        "uoPref.bGoto",
+        "world.strAreaName",
+        "world.strFrame",
+        "world.strPad",
+    };
+
+    private static string? Text(JArray values, int index) =>
+        values[index].Type == JTokenType.Null ? null : values[index].ToString();
+
+    private static bool? Flag(JArray values, int index) =>
+        values[index].Type == JTokenType.Boolean ? values[index].Value<bool>() : null;
 }

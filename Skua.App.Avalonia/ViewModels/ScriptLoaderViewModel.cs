@@ -1,13 +1,17 @@
+using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.DependencyInjection;
 using CommunityToolkit.Mvvm.Input;
 using CommunityToolkit.Mvvm.Messaging;
 using Skua.App.Avalonia.ViewModels.AppLogs;
 using Skua.Core.Interfaces;
 using Skua.Core.Messaging;
 using Skua.Core.Models;
+using Skua.Shared.Avalonia.Services;
 using Skua.Shared.Avalonia.ViewModels;
 using System;
 using System.Collections.Generic;
+using System.Collections.ObjectModel;
 using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
@@ -48,6 +52,10 @@ public partial class ScriptLoaderViewModel : BotControlViewModelBase
             if (e.PropertyName == nameof(IScriptManager.LoadedScript))
             {
                 LoadedScript = Path.GetFileName(ScriptManager.LoadedScript) ?? string.Empty;
+                if (Dispatcher.UIThread.CheckAccess())
+                    LoadProfilesForScript();
+                else
+                    Dispatcher.UIThread.Post(LoadProfilesForScript);
             }
             else if (e.PropertyName == nameof(IScriptManager.ScriptRunning))
             {
@@ -65,6 +73,7 @@ public partial class ScriptLoaderViewModel : BotControlViewModelBase
         _windowService = windowService;
         _dialogService = dialogService;
         ScriptLogs = logs.FirstOrDefault(l => l.Title == "Script") ?? logs.First();
+        RefreshScriptProfiles(null);
     }
 
     public IScriptManager ScriptManager { get; }
@@ -160,9 +169,29 @@ public partial class ScriptLoaderViewModel : BotControlViewModelBase
     private async Task StartScript()
     {
         ScriptStatus = "Compiling...";
-        Exception? ex = await ScriptManager.StartScript();
-        if (ex is not null)
+        string? profileStorage = ResolveProfileForStart();
+        string? launcherStorage = ScriptManager.OverrideStorage;
+        bool profileApplied = ApplyProfileOverride(profileStorage);
+        Task<Exception?> start;
+        try
         {
+            start = ScriptManager.StartScript();
+        }
+        finally
+        {
+            if (profileApplied)
+                ScriptManager.OverrideStorage = null;
+        }
+        LogOptionsForStart(profileStorage, launcherStorage);
+        Exception? ex = await start;
+        if (ex is OperationCanceledException)
+        {
+            ScriptStatus = "[Stopped]";
+            ToggleScriptEnabled = true;
+        }
+        else if (ex is not null)
+        {
+            Ioc.Default.GetService<ILogService>()?.ScriptLog($"[Start] Error while starting script: {ex.Message}");
             if (ex is ScriptVersionException versionEx)
             {
                 _dialogService.ShowMessageBox($"Error while starting script:\r\n{ex.Message}", "Version Error");
@@ -231,18 +260,288 @@ public partial class ScriptLoaderViewModel : BotControlViewModelBase
 
         try
         {
-            object compiled = await Task.Run(() => ScriptManager.Compile(File.ReadAllText(ScriptManager.LoadedScript))!);
-            ScriptManager.LoadScriptConfig(compiled);
-            if (ScriptManager.Config!.Options.Count > 0 || ScriptManager.Config.MultipleOptions.Count > 0)
-                ScriptManager.Config.Configure();
-            else
-                _dialogService.ShowMessageBox("The loaded script has no options to configure.", "No Options");
+            await ConfigureProfileAsync(CheckedSelectedStorage(out _));
         }
         catch (Exception ex)
         {
             _dialogService.ShowMessageBox($"Script cannot be configured as it has compilation errors:\r\n{ex}", "Script Error");
         }
     }
+
+    #region Option profiles
+
+    public ObservableCollection<ScriptOptionProfiles.Profile> ScriptProfiles { get; } = new();
+
+    [ObservableProperty]
+    private ScriptOptionProfiles.Profile? _selectedScriptProfile;
+
+    public bool CanChangeScriptProfile => SelectedScriptProfile is { Storage.Length: > 0 };
+
+    private bool _applyingProfileSelection;
+    private sealed record ManualChoice(string ScriptPath, string? Account);
+    private ManualChoice? _manualChoice;
+    private sealed record LaunchProfile(string ScriptPath, string? Storage, bool Remember);
+    private LaunchProfile? _launchProfile;
+
+    private string ScriptKey => ScriptOptionProfiles.ScriptKey(ScriptManager.LoadedScript);
+
+    public void UseProfileForNextStart(string scriptPath, string? storage, bool remember = true) =>
+        _launchProfile = new(scriptPath, storage, remember);
+
+    partial void OnSelectedScriptProfileChanged(ScriptOptionProfiles.Profile? value)
+    {
+        OnPropertyChanged(nameof(CanChangeScriptProfile));
+        if (_applyingProfileSelection || value is null || string.IsNullOrWhiteSpace(ScriptManager.LoadedScript))
+            return;
+
+        ScriptManager.OverrideStorage = null;
+        string? username = CurrentUsername();
+        _manualChoice = new(ScriptManager.LoadedScript, username);
+        if (username is not null)
+            SaveSelection(username, NullIfEmpty(value.Storage));
+    }
+
+    private void SaveSelection(string username, string? storage)
+    {
+        try
+        {
+            ScriptOptionProfiles.SetSelection(username, ScriptKey, storage);
+        }
+        catch (Exception ex)
+        {
+            Ioc.Default.GetService<ILogService>()?.ScriptLog($"[Options] Could not remember the options profile for this account: {ex.Message}");
+        }
+    }
+
+    private void LoadProfilesForScript()
+    {
+        _manualChoice = null;
+        string? username = CurrentUsername();
+        string? storage = username is not null && !string.IsNullOrWhiteSpace(ScriptManager.LoadedScript)
+            ? ScriptOptionProfiles.GetSelection(username, ScriptKey)
+            : null;
+        RefreshScriptProfiles(storage);
+    }
+
+    private void RefreshScriptProfiles(string? selectStorage)
+    {
+        _applyingProfileSelection = true;
+        try
+        {
+            ScriptProfiles.Clear();
+            ScriptProfiles.Add(new ScriptOptionProfiles.Profile { Name = ScriptOptionProfiles.DefaultProfileName });
+            if (!string.IsNullOrWhiteSpace(ScriptManager.LoadedScript))
+            {
+                foreach (ScriptOptionProfiles.Profile profile in ScriptOptionProfiles.GetProfiles(ScriptKey))
+                    ScriptProfiles.Add(profile);
+            }
+            SelectedScriptProfile = ScriptProfiles.FirstOrDefault(p => p.Storage == (selectStorage ?? string.Empty)) ?? ScriptProfiles[0];
+        }
+        finally
+        {
+            _applyingProfileSelection = false;
+        }
+    }
+
+    private string? ResolveProfileForStart()
+    {
+        if (string.IsNullOrWhiteSpace(ScriptManager.LoadedScript))
+            return null;
+
+        string? username = CurrentUsername();
+        LaunchProfile? launch = _launchProfile;
+        _launchProfile = null;
+        if (launch is not null && string.Equals(launch.ScriptPath, ScriptManager.LoadedScript, StringComparison.OrdinalIgnoreCase))
+        {
+            RefreshScriptProfiles(launch.Storage);
+            _manualChoice = launch.Remember ? new(launch.ScriptPath, username) : null;
+            if (username is not null && launch.Remember)
+                SaveSelection(username, launch.Storage);
+            return launch.Storage;
+        }
+
+        if (_manualChoice is { } choice
+            && string.Equals(choice.ScriptPath, ScriptManager.LoadedScript, StringComparison.OrdinalIgnoreCase)
+            && string.Equals(choice.Account, username, StringComparison.OrdinalIgnoreCase))
+        {
+            string? storage = CheckedSelectedStorage(out bool fellBack);
+            if (fellBack)
+                _manualChoice = null;
+            else if (username is not null)
+                SaveSelection(username, storage);
+            return storage;
+        }
+
+        _manualChoice = null;
+        if (username is null)
+            return CheckedSelectedStorage(out _);
+        RefreshScriptProfiles(ScriptOptionProfiles.GetSelection(username, ScriptKey));
+        return NullIfEmpty(SelectedScriptProfile?.Storage);
+    }
+
+    private void LogOptionsForStart(string? profileStorage, string? launcherStorage)
+    {
+        ILogService? log = Ioc.Default.GetService<ILogService>();
+        if (log is null)
+            return;
+
+        if (launcherStorage is not null)
+        {
+            log.ScriptLog(profileStorage is null || profileStorage == launcherStorage
+                ? $"[Options] Using the options storage \"{launcherStorage}\" set by the launcher."
+                : $"[Options] Profile \"{ProfileName(profileStorage)}\" not used: the launcher set the options storage \"{launcherStorage}\".");
+            return;
+        }
+
+        if (profileStorage is null)
+        {
+            log.ScriptLog("[Options] Using the Default options.");
+            return;
+        }
+
+        log.ScriptLog($"[Options] Using profile \"{ProfileName(profileStorage)}\".");
+        if (!File.Exists(ScriptOptionProfiles.OptionsFile(profileStorage)))
+            log.ScriptLog($"[Options] Profile \"{ProfileName(profileStorage)}\" has no saved options ({profileStorage}.cfg): the script's default values are used.");
+    }
+
+    private string? CheckedSelectedStorage(out bool fellBack)
+    {
+        string? storage = ScriptOptionProfiles.Resolve(ScriptManager.LoadedScript, NullIfEmpty(SelectedScriptProfile?.Storage), out string? problem);
+        fellBack = problem is not null;
+        if (fellBack)
+        {
+            Ioc.Default.GetService<ILogService>()?.ScriptLog($"[Options] {problem}");
+            RefreshScriptProfiles(null);
+        }
+        return storage;
+    }
+
+    private string ProfileName(string storage) =>
+        ScriptProfiles.FirstOrDefault(p => p.Storage == storage)?.Name ?? storage;
+
+    private bool ApplyProfileOverride(string? storage)
+    {
+        if (storage is null || ScriptManager.OverrideStorage is not null)
+            return false;
+        ScriptManager.OverrideStorage = storage;
+        return true;
+    }
+
+    private Task ConfigureProfileAsync(string? storage, bool copyFromSelected = false, string? sourceStorage = null) =>
+        ScriptOptionProfiles.ConfigureStorageAsync(ScriptManager, _dialogService, ScriptManager.LoadedScript,
+            copyFromSelected ? storage : ScriptManager.OverrideStorage ?? storage,
+            copyFromSelected, sourceStorage);
+
+    [RelayCommand]
+    private async Task NewScriptProfile()
+    {
+        if (!CanEditProfiles())
+            return;
+
+        string? name = AskProfileName("New Options Profile", string.Empty);
+        if (name is null)
+            return;
+
+        string? sourceStorage = ScriptManager.OverrideStorage ?? CheckedSelectedStorage(out _);
+        ScriptOptionProfiles.Profile? created = ScriptOptionProfiles.Create(ScriptKey, name);
+        if (created is null)
+        {
+            _dialogService.ShowMessageBox($"A profile named \"{name}\" already exists for this script.", "Options Profiles");
+            return;
+        }
+
+        RefreshScriptProfiles(created.Storage);
+        OnSelectedScriptProfileChanged(SelectedScriptProfile);
+
+        try
+        {
+            await ConfigureProfileAsync(created.Storage, copyFromSelected: true, sourceStorage);
+        }
+        catch (Exception ex)
+        {
+            _dialogService.ShowMessageBox($"Script cannot be configured as it has compilation errors:\r\n{ex}", "Script Error");
+        }
+    }
+
+    [RelayCommand]
+    private void RenameScriptProfile()
+    {
+        if (!CanEditProfiles() || SelectedScriptProfile is not { Storage.Length: > 0 } profile)
+            return;
+
+        string? name = AskProfileName("Rename Options Profile", profile.Name);
+        if (name is null || name == profile.Name)
+            return;
+
+        if (!ScriptOptionProfiles.Rename(ScriptKey, profile.Storage, name))
+        {
+            _dialogService.ShowMessageBox($"A profile named \"{name}\" already exists for this script.", "Options Profiles");
+            return;
+        }
+        RefreshScriptProfiles(profile.Storage);
+    }
+
+    [RelayCommand]
+    private void DeleteScriptProfile()
+    {
+        if (!CanEditProfiles() || SelectedScriptProfile is not { Storage.Length: > 0 } profile)
+            return;
+
+        if (_dialogService.ShowMessageBox($"Delete the options profile \"{profile.Name}\"?", "Options Profiles", true) != true)
+            return;
+
+        ScriptOptionProfiles.Delete(ScriptKey, profile.Storage);
+        RefreshScriptProfiles(null);
+        OnSelectedScriptProfileChanged(SelectedScriptProfile);
+    }
+
+    private bool CanEditProfiles()
+    {
+        if (string.IsNullOrWhiteSpace(ScriptManager.LoadedScript))
+        {
+            _dialogService.ShowMessageBox("No script is currently loaded. Please load a script to manage its options profiles.", "No Script Loaded");
+            return false;
+        }
+        if (ScriptManager.ScriptRunning)
+        {
+            _dialogService.ShowMessageBox("Script currently running. Stop the script to change its options profiles.", "Script Running");
+            return false;
+        }
+        return true;
+    }
+
+    private string? AskProfileName(string title, string current)
+    {
+        var dialog = new Skua.Shared.Avalonia.ViewModels.Dialogs.InputDialogViewModel(title, "Profile name:", "e.g., Group A", numericInputOnly: false) { DialogTextInput = current };
+        if (_dialogService.ShowDialog(dialog) != true)
+            return null;
+
+        string name = dialog.DialogTextInput?.Trim() ?? string.Empty;
+        if (name.Length == 0)
+            return null;
+        if (name.Equals(ScriptOptionProfiles.DefaultProfileName, StringComparison.OrdinalIgnoreCase))
+        {
+            _dialogService.ShowMessageBox($"\"{ScriptOptionProfiles.DefaultProfileName}\" is reserved for the script's own options.", "Options Profiles");
+            return null;
+        }
+        return name;
+    }
+
+    private static string? CurrentUsername()
+    {
+        try
+        {
+            return Ioc.Default.GetService<IScriptOptionProfileResolver>()?.CurrentAccount;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static string? NullIfEmpty(string? value) => string.IsNullOrEmpty(value) ? null : value;
+
+    #endregion Option profiles
 
     private async void ToggleScript(ScriptLoaderViewModel recipient, ToggleScriptMessage message)
     {

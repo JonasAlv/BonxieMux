@@ -356,7 +356,8 @@ public partial class ScriptSkill : IScriptSkill, IDisposable
                         Combat.StopAttacking = false;
                 }
 
-                if (!Player.Alive)
+                bool alive = Player.Alive;
+                if (!alive)
                 {
                     _provider?.OnPlayerDeath();
                 }
@@ -367,7 +368,7 @@ public partial class ScriptSkill : IScriptSkill, IDisposable
 
                 // if the player has target or bot attack without target option is on
                 // then activate the skills
-                if ((Options.AttackWithoutTarget && Player is { Loaded: true, Playing: true }) || Player is { HasTarget: true, Loaded: true, Playing: true })
+                if (alive && (Options.AttackWithoutTarget || Player.HasTarget) && Player.LoggedIn && IsLoadedCached())
                 {
                     // No skill can be used while the global cooldown runs, and a turn taken then would only skip the
                     // next skill: take turns only when it is over, and sleep until it ends (at most SkillInterval at a time).
@@ -393,6 +394,20 @@ public partial class ScriptSkill : IScriptSkill, IDisposable
         }
     }
 
+    private long _loadedUntil;
+
+    // Player.Loaded is three Flash calls and stays true while farming: once true, it is trusted for 300 ms.
+    private bool IsLoadedCached()
+    {
+        long now = Environment.TickCount64;
+        if (now < _loadedUntil)
+            return true;
+        if (!Player.Loaded)
+            return false;
+        _loadedUntil = now + 300;
+        return true;
+    }
+
     /// <summary>
     /// Takes one turn of the rotation.
     /// </summary>
@@ -402,7 +417,8 @@ public partial class ScriptSkill : IScriptSkill, IDisposable
         // if the current player has skills and the current class rank is different from the last rank
         // then update the skills since classes will enable a certain skill base on the rank
         // Also refresh if _playerSkills is null
-        if (Player.CurrentClassRank > _lastRank || _playerSkills is null)
+        int rank = Player.CurrentClassRank;
+        if (rank > _lastRank || _playerSkills is null)
         {
             // Update the player skills skills
             SkillInfo[]? playerSkills = Player.Skills;
@@ -425,7 +441,7 @@ public partial class ScriptSkill : IScriptSkill, IDisposable
         }
 
         // Store the last rank if the player is ranking up
-        _lastRank = Player.CurrentClassRank;
+        _lastRank = rank;
         if (token.IsCancellationRequested)
             return SkillInterval;
 

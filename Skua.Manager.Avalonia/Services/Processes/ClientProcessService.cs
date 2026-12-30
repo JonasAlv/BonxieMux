@@ -100,6 +100,11 @@ public sealed class ClientProcessService : IClientProcessService
                 psi.ArgumentList.Add("--script-options-storage");
                 psi.ArgumentList.Add(request.ScriptOptionsStorage);
             }
+            else if (!string.IsNullOrWhiteSpace(request.ScriptOptionsProfile))
+            {
+                psi.ArgumentList.Add("--script-options-profile");
+                psi.ArgumentList.Add(request.ScriptOptionsProfile);
+            }
         }
         else if (!string.IsNullOrWhiteSpace(request.PlaylistPath))
         {

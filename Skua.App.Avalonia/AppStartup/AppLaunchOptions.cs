@@ -24,6 +24,8 @@ public sealed class AppLaunchOptions
     public string Server { get; init; } = "Twilly";
     public string? Script { get; init; }
     public string? ScriptOptionsStorage { get; init; }
+    public string? ScriptOptionsProfile { get; init; }
+    public bool SilentConfig { get; init; }
     public string? LoadScript { get; init; }
     public string? UseTheme { get; init; }
     public string? GitHubToken { get; init; }
@@ -75,6 +77,8 @@ public sealed class AppLaunchOptions
         string server = "Twilly";
         string? script = null;
         string? scriptOptionsStorage = null;
+        string? scriptOptionsProfile = null;
+        bool silentConfig = false;
         string? loadScript = null;
         string? useTheme = null;
         string? gitHubToken = null;
@@ -180,6 +184,16 @@ public sealed class AppLaunchOptions
                         forwarded.Add(storage);
                     }
                     break;
+                case "--script-options-profile":
+                    if (NextValue() is { } profile)
+                    {
+                        scriptOptionsProfile = profile;
+                        forwarded.Add(profile);
+                    }
+                    break;
+                case "--silent-config":
+                    silentConfig = true;
+                    break;
                 case "--load-script":
                     if (NextValue() is { } load)
                     {
@@ -244,6 +258,8 @@ public sealed class AppLaunchOptions
             Server = server,
             Script = script,
             ScriptOptionsStorage = scriptOptionsStorage,
+            ScriptOptionsProfile = scriptOptionsProfile,
+            SilentConfig = silentConfig,
             LoadScript = loadScript,
             UseTheme = useTheme,
             GitHubToken = gitHubToken,

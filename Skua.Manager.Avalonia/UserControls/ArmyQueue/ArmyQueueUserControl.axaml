@@ -5,6 +5,7 @@
              xmlns:vm="clr-namespace:Skua.Manager.Avalonia.ViewModels"
              xmlns:local="clr-namespace:Skua.Manager.Avalonia.UserControls"
              xmlns:icons="clr-namespace:Skua.Shared.Avalonia.Controls.Icons;assembly=Skua.Shared.Avalonia"
+             xmlns:sharedOptions="clr-namespace:Skua.Shared.Avalonia.Controls.Options;assembly=Skua.Shared.Avalonia"
              x:Class="Skua.Manager.Avalonia.UserControls.ArmyQueueUserControl"
              x:DataType="vm:ArmyQueueViewModel"
              d:DesignWidth="850"
@@ -243,17 +244,20 @@
                                             </Button.ContextMenu>
                                         </Button>
 
-                                        <Button Grid.Column="3"
-                                                Classes="skua-button"
-                                                Height="{DynamicResource UiSmallControlHeight}"
-                                                Padding="{DynamicResource UiButtonPadding}"
-                                                VerticalAlignment="Center"
-                                                ToolTip.Tip="Configure options for this squad's script"
-                                                IsVisible="{Binding SelectedStep.HasStepScript}"
-                                                Command="{Binding EditStepScriptConfigCommand}"
-                                                CommandParameter="{Binding SelectedStep}">
-  <TextBlock Text="Options" FontSize="{DynamicResource UiFontMicro}" FontWeight="SemiBold" VerticalAlignment="Center" />
-</Button>
+                                        <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="{DynamicResource UiGapXs}" VerticalAlignment="Center"
+                                                    IsVisible="{Binding SelectedStep.HasStepScript}">
+                                            <sharedOptions:ScriptOptionProfileComboBox DataContext="{Binding SelectedStep.OptionsProfile}"
+                                                                                       Width="120" Height="{DynamicResource UiSmallControlHeight}" MinHeight="{DynamicResource UiSmallControlHeight}" Padding="6,0" FontSize="{DynamicResource UiFontMicro}" />
+                                            <Button Classes="skua-button"
+                                                    Height="{DynamicResource UiSmallControlHeight}"
+                                                    Padding="{DynamicResource UiButtonPadding}"
+                                                    VerticalAlignment="Center"
+                                                    ToolTip.Tip="Configure the selected options for this squad's script"
+                                                    Command="{Binding EditStepScriptConfigCommand}"
+                                                    CommandParameter="{Binding SelectedStep}">
+                                                <TextBlock Text="Options" FontSize="{DynamicResource UiFontMicro}" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                            </Button>
+                                        </StackPanel>
 
                                         <Button Grid.Column="4"
                                                 Classes="skua-button"
@@ -343,11 +347,15 @@
                                                         </Button.ContextMenu>
                                                     </Button>
 
+                                                    <sharedOptions:ScriptOptionProfileComboBox DataContext="{Binding OptionsProfile}"
+                                                                                               IsVisible="{Binding HasCustomScript}"
+                                                                                               Width="110" Height="{DynamicResource UiSmallControlHeight}" MinHeight="{DynamicResource UiSmallControlHeight}" Padding="6,0" FontSize="{DynamicResource UiFontMicro}" />
+
                                                     <Button Classes="skua-button"
                                                             Height="{DynamicResource UiSmallControlHeight}"
                                                             Width="24"
                                                             Padding="0"
-                                                            ToolTip.Tip="Configure options for this account's script"
+                                                            ToolTip.Tip="Configure the selected options for this account's script"
                                                             IsVisible="{Binding HasCustomScript}"
                                                             Command="{Binding $parent[UserControl].((vm:ArmyQueueViewModel)DataContext).EditMemberScriptConfigCommand}"
                                                             CommandParameter="{Binding}">

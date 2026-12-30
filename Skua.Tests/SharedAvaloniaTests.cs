@@ -131,7 +131,7 @@ public sealed class SharedAvaloniaTests
             NoOpQueueObserver observer = new();
 
             using CancellationTokenSource cts = new(TimeSpan.FromSeconds(2));
-            await runner.RunAsync([(tempScript, "Test", "default")], observer, cts.Token);
+            await runner.RunAsync([(tempScript, "Test", null)], observer, cts.Token);
 
             Assert.Equal("Completed", observer.LastStatus);
         }

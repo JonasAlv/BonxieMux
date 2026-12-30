@@ -33,14 +33,24 @@ public partial class ArmyQueueMemberViewModel : ObservableObject
         string displayName,
         IFileDialogService fileDialogService,
         IProcessService? processService = null,
-        string? scriptPath = null)
+        string? scriptPath = null,
+        string? optionsProfile = null)
     {
         _username = username;
         _displayName = displayName;
         _fileDialogService = fileDialogService;
         _processService = processService;
         _scriptPath = scriptPath;
+        OptionsProfile.SetScript(scriptPath, keepValue: optionsProfile is not null);
+        if (optionsProfile is not null)
+            OptionsProfile.Select(optionsProfile);
     }
+
+    public Skua.Shared.Avalonia.ViewModels.ScriptOptionProfilePickerViewModel OptionsProfile { get; } = new("Own options");
+
+    public string? OptionsProfileValue => OptionsProfile.Value;
+
+    partial void OnScriptPathChanged(string? value) => OptionsProfile.SetScript(value);
 
     [ObservableProperty]
     private string _username;
@@ -113,6 +123,16 @@ public partial class ArmyQueueStepViewModel : ObservableObject
 
     [ObservableProperty]
     private string _stepStatus = "Pending";
+
+    public Skua.Shared.Avalonia.ViewModels.ScriptOptionProfilePickerViewModel OptionsProfile { get; } = new("Squad options");
+
+    public string? OptionsProfileValue
+    {
+        get => OptionsProfile.Value;
+        init => OptionsProfile.Select(value);
+    }
+
+    partial void OnStepScriptPathChanged(string? value) => OptionsProfile.SetScript(value);
 
     public ObservableCollection<ArmyQueueMemberViewModel> Members { get; }
 

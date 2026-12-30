@@ -34,6 +34,7 @@ public enum HostOptionKind
 [JsonDerivedType(typeof(ArmyPlaylistMessage), "army_playlist")]
 [JsonDerivedType(typeof(AcceptQuestMessage), "accept_quest")]
 [JsonDerivedType(typeof(SetHostOptionMessage), "set_option")]
+[JsonDerivedType(typeof(ExportScriptLogsMessage), "export_script_logs")]
 public abstract record HostToChildMessage;
 
 public sealed record JumpMapMessage(string Map, string Cell, string Pad) : HostToChildMessage;
@@ -43,6 +44,7 @@ public sealed record LoadScriptBusMessage(string ScriptPath) : HostToChildMessag
 public sealed record ArmyPlaylistMessage(string PlaylistJson) : HostToChildMessage;
 public sealed record AcceptQuestMessage(int QuestId, int RewardId) : HostToChildMessage;
 public sealed record SetHostOptionMessage(HostOptionKind Option, bool Value) : HostToChildMessage;
+public sealed record ExportScriptLogsMessage(int Token, int Position) : HostToChildMessage;
 
 [JsonPolymorphic(TypeDiscriminatorPropertyName = "$type")]
 [JsonDerivedType(typeof(HeadlessStateMessage), "headless_state")]

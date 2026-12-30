@@ -11,6 +11,7 @@ using Skua.Core.Services;
 using Skua.Core.Threading;
 using Skua.Core.Utils;
 using System.Diagnostics;
+using System.Runtime.CompilerServices;
 
 namespace Skua.Core.Scripts;
 
@@ -23,11 +24,13 @@ public partial class ScriptInterface : IScriptInterface, IScriptInterfaceManager
     private GameStateChannel? _stateChannel;
     private GameApiThreadSafeWrapper? _apiWrapper;
     private const int _timerDelay = 20;
+    private const int _gameStateDelay = 250;
     private readonly TimeLimiter _limit = new();
     private readonly ILogService _logger;
     private readonly IDialogService _dialogService;
     private readonly ISettingsService _settingsService;
     private bool _playerDead;
+    private string? _combatUsername;
 
     public bool ShouldExit => Manager.ShouldExit;
     public Version Version { get; }
@@ -349,6 +352,11 @@ public partial class ScriptInterface : IScriptInterface, IScriptInterfaceManager
         string lastConnDetail = "";
         bool wasPlaying = false;
         int disconnectedSince = 0;
+        bool currentInGame = false;
+        bool currentPlaying = false;
+        int currentState = 0;
+        string? statsClassName = null;
+        int statsClassId = 0;
 
         Stopwatch sw = new();
 
@@ -358,8 +366,12 @@ public partial class ScriptInterface : IScriptInterface, IScriptInterfaceManager
             {
                 sw.Restart();
 
-                bool currentInGame = Flash.IsWorldLoaded && Player.LoggedIn;
-                bool currentPlaying = currentInGame && Player.Alive;
+                _limit.LimitedRun("gameState", _gameStateDelay, () =>
+                {
+                    currentState = Player.State;
+                    currentInGame = Flash.IsWorldLoaded && Player.LoggedIn;
+                    currentPlaying = currentInGame && currentState > 0;
+                });
 
                 // Track connected gameplay regardless of whether a script is running.
                 _limit.LimitedRun("gameplayStats", 1000, () =>
@@ -370,13 +382,18 @@ public partial class ScriptInterface : IScriptInterface, IScriptInterfaceManager
                         return;
                     }
 
-                    // EquippedItems, not Items: serializing the whole inventory every second would keep the game player busy.
-                    InventoryItem? equippedClass = Inventory.EquippedItems.Find(item => item.Category == ItemCategory.Class);
+                    _limit.LimitedRun("statsClass", 10000, () => statsClassId = 0);
+                    string? className = Flash.GetGameObject<string>("world.myAvatar.objData.strClassName");
+                    if (statsClassId == 0 || string.IsNullOrEmpty(className) || className != statsClassName)
+                    {
+                        statsClassId = Inventory.EquippedClass?.ID ?? 0;
+                        statsClassName = className;
+                    }
                     // iCurCP is progress within the current class rank; iCPToRank is that rank's point requirement.
                     int currentClassPoints = Flash.GetGameObject<int>("world.myAvatar.objData.iCurCP", 0);
                     int classPointsToRank = Flash.GetGameObject<int>("world.myAvatar.objData.iCPToRank", 0);
                     Stats.UpdateGameplaySnapshot(Player.XP, Player.RequiredXP, Player.Level, Player.Gold,
-                        equippedClass?.ID ?? 0, currentClassPoints, classPointsToRank, Player.CurrentClassRank, true);
+                        statsClassId, currentClassPoints, classPointsToRank, Player.CurrentClassRank, true);
                 });
 
                 if (currentInGame)
@@ -561,20 +578,24 @@ public partial class ScriptInterface : IScriptInterface, IScriptInterfaceManager
     /// </summary>
     private void RunScriptHandlers()
     {
-        List<IHandler> current = Handlers.CurrentHandlers.ToList();
-        if (current.Count == 0)
+        List<IHandler> handlers = [.. Handlers.CurrentHandlers];
+        if (handlers.Count == 0)
             return;
-        List<IHandler> rem = [];
-        foreach (IHandler handler in current)
+        List<IHandler>? rem = null;
+        foreach (IHandler handler in handlers)
         {
-            _limit.LimitedRun("handler_" + handler.Name, handler.Ticks * _timerDelay, () =>
+            string key = _handlerKeys.GetValue(handler, h => new StrongBox<string>("handler_" + h.Name)).Value!;
+            _limit.LimitedRun(key, handler.Ticks * _timerDelay, () =>
             {
                 if (!handler.Function(this))
-                    rem.Add(handler);
+                    (rem ??= []).Add(handler);
             });
         }
-        Handlers.Remove(rem);
+        if (rem is not null)
+            Handlers.Remove(rem);
     }
+
+    private readonly ConditionalWeakTable<IHandler, StrongBox<string>> _handlerKeys = new();
 
     private void HandleFlashCall(string name, object[]? args)
     {
@@ -692,6 +713,10 @@ public partial class ScriptInterface : IScriptInterface, IScriptInterfaceManager
                                     Messenger.Send<RunToAreaMessage, int>(new(zone), (int)MessageChannels.GameEvents);
                                 break;
 
+                            case "loadInventoryBig":
+                                _combatUsername = null;
+                                break;
+
                             case "moveToArea":
                                 Stats.GetSpace();
                                 Messenger.Send<MapChangedMessage, int>(new(Convert.ToString(data.strMapName)), (int)MessageChannels.GameEvents);
@@ -700,9 +725,10 @@ public partial class ScriptInterface : IScriptInterface, IScriptInterfaceManager
                                 break;
 
                             case "ct":
-                                string? username = Player.Username;
-                                dynamic? p = !string.IsNullOrEmpty(username) && data.p is JObject players
-                                    ? players[username.ToLowerInvariant()]
+                                if (_combatUsername is null && Player.Username is { Length: > 0 } me)
+                                    _combatUsername = me.ToLowerInvariant();
+                                dynamic? p = !string.IsNullOrEmpty(_combatUsername) && data.p is JObject players
+                                    ? players[_combatUsername]
                                     : null;
                                 if (p is not null && p.intHP == 0)
                                 {
@@ -769,7 +795,7 @@ public partial class ScriptInterface : IScriptInterface, IScriptInterfaceManager
 
                         case "getDrop":
                             bool toBank = Convert.ToBoolean(data.bBank);
-                            Messenger.Send<DropPickupResultMessage, int>(new(Convert.ToInt32(data.ItemID), data.bSuccess == 1), (int)MessageChannels.GameEvents);
+                            Messenger.Send<DropPickupResultMessage, int>(new(Convert.ToInt32(data.ItemID), data.bSuccess == 1) { Quantity = data.bSuccess == 1 ? Convert.ToInt32(data.iQty) : 0 }, (int)MessageChannels.GameEvents);
                             if (data.bSuccess == 1)
                             {
                                 Stats.Drops += (int)data.iQty;
@@ -1228,7 +1254,7 @@ public partial class ScriptInterface : IScriptInterface, IScriptInterfaceManager
                 bool relogged = await Servers.EnsureRelogin(reloginCts.Token);
                 reloginCts.Token.ThrowIfCancellationRequested();
                 if (startScript && relogged)
-                    await Ioc.Default.GetService<IScriptManager>()!.StartScript();
+                    await Ioc.Default.GetService<IScriptManager>()!.StartScriptWithLastOptions();
                 else if (startScript && !relogged)
                     Log("Skipping script restart because re-login did not succeed.");
                 Log($"Re-login was {(relogged ? "successful" : "cancelled or unsuccessful")}.");

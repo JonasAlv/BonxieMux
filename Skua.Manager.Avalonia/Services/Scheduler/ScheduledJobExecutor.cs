@@ -142,7 +142,8 @@ public sealed class ScheduledJobExecutor
                     job.ConflictPolicy,
                     accounts,
                     scriptPath: step.ScriptPath,
-                    optionsStorage: step.Storage,
+                    optionsStorage: Skua.Shared.Avalonia.Services.ScriptOptionProfiles.IsOwnOptions(step.OptionsProfile) ? step.Storage : null,
+                    optionsProfile: step.OptionsProfile,
                     playlistPath: null,
                     server: server,
                     exitOnFinish: exitOnStop,
@@ -169,6 +170,7 @@ public sealed class ScheduledJobExecutor
                     accounts,
                     scriptPath: null,
                     optionsStorage: null,
+                    optionsProfile: null,
                     playlistPath: playlistFile,
                     server: server,
                     exitOnFinish: job.PostRun.ExitClientOnFinish,
@@ -191,6 +193,7 @@ public sealed class ScheduledJobExecutor
         IReadOnlyList<AccountRecord> accounts,
         string? scriptPath,
         string? optionsStorage,
+        string? optionsProfile,
         string? playlistPath,
         string? server,
         bool exitOnFinish,
@@ -225,6 +228,7 @@ public sealed class ScheduledJobExecutor
                     acc,
                     scriptPath,
                     optionsStorage,
+                    optionsProfile,
                     playlistPath,
                     server,
                     exitOnFinish,
@@ -253,6 +257,7 @@ public sealed class ScheduledJobExecutor
         AccountRecord acc,
         string? scriptPath,
         string? optionsStorage,
+        string? optionsProfile,
         string? playlistPath,
         string? server,
         bool exitOnFinish,
@@ -272,7 +277,7 @@ public sealed class ScheduledJobExecutor
                 : $"Launching client for '{acc.DisplayOrUsername}' on server '{server ?? "Twilly"}'{attemptStr}...";
             observer.OnLog(launchDesc);
 
-            using Process? proc = LaunchAccount(acc, scriptPath, optionsStorage, playlistPath, server, exitOnFinish);
+            using Process? proc = LaunchAccount(acc, scriptPath, optionsStorage, optionsProfile, playlistPath, server, exitOnFinish);
             if (proc is null)
                 throw new InvalidOperationException($"Failed to launch client process for account '{acc.Username}'.");
 
@@ -316,6 +321,7 @@ public sealed class ScheduledJobExecutor
         AccountRecord acc,
         string? scriptPath,
         string? optionsStorage,
+        string? optionsProfile,
         string? playlistPath,
         string? server,
         bool exitOnFinish)
@@ -330,6 +336,7 @@ public sealed class ScheduledJobExecutor
                 Server = server,
                 RunScriptPath = scriptPath,
                 ScriptOptionsStorage = optionsStorage,
+                ScriptOptionsProfile = optionsStorage is null ? optionsProfile : null,
                 PlaylistPath = playlistPath,
                 ExitOnScriptStop = exitOnFinish,
                 IncludeSyncTheme = true

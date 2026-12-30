@@ -1,5 +1,4 @@
 using CommunityToolkit.Mvvm.Messaging;
-using Microsoft.CodeAnalysis;
 using Microsoft.Extensions.DependencyInjection;
 using Skua.Core.Interfaces;
 using Skua.Core.Interfaces.Services;
@@ -49,7 +48,7 @@ public static class Services
         }
     }
 
-    private static List<PortableExecutableReference>? _cachedBaseReferences;
+    private static List<string>? _cachedBaseReferences;
     private static readonly object _referenceCacheLock = new();
 
     public static Compiler CreateCompiler(IServiceProvider _)
@@ -119,25 +118,12 @@ public static class Services
                         AddAssemblyPath(path);
                     }
 
-                    List<PortableExecutableReference> refs = new(assemblyMap.Count);
-                    foreach (string path in assemblyMap.Values)
-                    {
-                        try
-                        {
-                            refs.Add(MetadataReference.CreateFromFile(path));
-                        }
-                        catch (Exception ex)
-                        {
-                            System.Diagnostics.Trace.WriteLine($"Failed to load metadata reference '{path}': {ex.Message}");
-                        }
-                    }
-
-                    _cachedBaseReferences = refs;
+                    _cachedBaseReferences = [.. assemblyMap.Values];
                 }
             }
         }
 
-        compiler.AddAssemblies(_cachedBaseReferences);
+        compiler.AddReferencePaths(_cachedBaseReferences);
         compiler.AddNamespaces(new[]
         {
             "System",

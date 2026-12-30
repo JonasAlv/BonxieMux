@@ -99,7 +99,8 @@ public sealed class ScheduledJobStore
                 Id = item.Id,
                 Name = !string.IsNullOrWhiteSpace(item.Name) ? item.Name : Path.GetFileNameWithoutExtension(item.Path),
                 ScriptPath = item.Path,
-                Storage = GetStepStorageName(item.Path, item.Id)
+                Storage = GetStepStorageName(item.Path, item.Id),
+                OptionsProfile = item.OptionsProfile
             }).ToList();
         }
 

@@ -137,6 +137,9 @@ internal sealed class ChildSessionController
 
         if (uMsg == SkuaIpcMessages.Login)
         {
+            if (wParam != IntPtr.Zero && (_player.LoggedIn || _servers.IsReloginInProgress))
+                return true;
+
             Task.Run(() =>
             {
                 string targetServer = string.IsNullOrWhiteSpace(_options.ReloginServer) ? "Twilly" : _options.ReloginServer;
@@ -480,7 +483,7 @@ internal sealed class ChildSessionController
                         {
                             if (File.Exists(item.Path))
                             {
-                                var vm = new ScriptItemViewModel(item.Path) { Id = item.Id };
+                                var vm = new ScriptItemViewModel(item.Path) { Id = item.Id, OptionsProfile = item.OptionsProfile };
                                 if (!string.IsNullOrEmpty(item.Name)) vm.Name = item.Name;
                                 scheduler.ScriptQueue.Add(vm);
                             }
@@ -504,6 +507,15 @@ internal sealed class ChildSessionController
 
             case SetHostOptionMessage opt:
                 ApplyHostOption(opt.Option, opt.Value);
+                break;
+
+            case ExportScriptLogsMessage export:
+                Task.Run(() =>
+                {
+                    var logService = CommunityToolkit.Mvvm.DependencyInjection.Ioc.Default.GetService<ILogService>();
+                    if (logService is not null)
+                        Skua.Core.Services.ScriptLogExport.WriteLog(export.Token, export.Position, _scriptManager.LoadedScript, () => logService.GetLogs(Skua.Core.Models.LogType.Script));
+                });
                 break;
         }
     }

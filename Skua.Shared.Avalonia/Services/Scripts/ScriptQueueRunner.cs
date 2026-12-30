@@ -49,7 +49,7 @@ public sealed class ScriptQueueRunner
     }
 
     public async Task RunAsync(
-        IReadOnlyList<(string Path, string Name, string Storage)> items,
+        IReadOnlyList<(string Path, string Name, string? Storage)> items,
         IScriptQueueObserver observer,
         CancellationToken ct)
     {
@@ -70,7 +70,7 @@ public sealed class ScriptQueueRunner
                 await Task.Delay(3000, ct);
             }
 
-            (string path, string name, string storage) = items[index];
+            (string path, string name, string? storage) = items[index];
             if (!File.Exists(path))
             {
                 observer.OnItemStatus(index, "File Not Found");
@@ -82,7 +82,7 @@ public sealed class ScriptQueueRunner
 
             if (_manager.ScriptRunning)
             {
-                if (IsSameLoadedScript(path))
+                if (IsSameLoadedScript(path) && string.Equals(_manager.RunOverrideStorage, storage, StringComparison.OrdinalIgnoreCase))
                 {
                     observer.OnItemStatus(index, "Running");
                     _stopwatch.Restart();
@@ -109,12 +109,22 @@ public sealed class ScriptQueueRunner
             {
                 try
                 {
-                    _manager.OverrideStorage = storage;
                     _manager.SetLoadedScript(path);
-                    _manager.SilentConfig = true;
-                    Exception? startEx;
-                    try { startEx = await _manager.StartScript(); }
-                    finally { _manager.SilentConfig = false; }
+                    string? previousOverride = _manager.OverrideStorage;
+                    bool previousSilentConfig = _manager.SilentConfig;
+                    Task<Exception?> start;
+                    try
+                    {
+                        _manager.OverrideStorage = storage;
+                        _manager.SilentConfig = true;
+                        start = _manager.StartScript();
+                    }
+                    finally
+                    {
+                        _manager.OverrideStorage = previousOverride;
+                        _manager.SilentConfig = previousSilentConfig;
+                    }
+                    Exception? startEx = await start;
 
                     if (startEx is not null)
                     {

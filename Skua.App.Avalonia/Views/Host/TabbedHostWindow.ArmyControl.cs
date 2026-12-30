@@ -154,6 +154,87 @@ public partial class TabbedHostWindow : IHostTabRegistry
     private void MenuItem_LogoutAll_Click(object? sender, RoutedEventArgs e)
         => ArmyCoordinator.LogoutAll();
 
+    private async void MenuItem_SaveAllLogs_Click(object? sender, RoutedEventArgs e)
+    {
+        var dialogService = Ioc.Default.GetRequiredService<IDialogService>();
+
+        static bool IsProcessRunning(System.Diagnostics.Process p)
+        {
+            try { return !p.HasExited; } catch { return false; }
+        }
+
+        List<(int ProcessId, int Position, System.Diagnostics.Process Process)> CollectTargets()
+        {
+            List<(int ProcessId, int Position, System.Diagnostics.Process Process)> found = new();
+            int position = 0;
+            foreach (TabItem tab in InstancesTabControl.Items.OfType<TabItem>())
+            {
+                if (!_tabs.TryGetValue(tab, out TabInfo? info))
+                    continue;
+                position++;
+                if (info.Process is { } process && IsProcessRunning(process))
+                    found.Add((process.Id, position, process));
+            }
+            return found;
+        }
+
+        int? token = null;
+        if (MenuSaveAllLogs != null) MenuSaveAllLogs.IsEnabled = false;
+        try
+        {
+            if (CollectTargets().Count == 0)
+            {
+                dialogService.ShowMessageBox("There are no open clients in this window.", "Save All Logs");
+                return;
+            }
+
+            var folders = await StorageProvider.OpenFolderPickerAsync(new global::Avalonia.Platform.Storage.FolderPickerOpenOptions
+            {
+                Title = "Choose where to save the logs",
+                AllowMultiple = false
+            });
+            var pickedFolder = folders.FirstOrDefault();
+            if (pickedFolder is null)
+                return;
+            string? baseFolder = global::Avalonia.Platform.Storage.StorageProviderExtensions.TryGetLocalPath(pickedFolder);
+            if (string.IsNullOrWhiteSpace(baseFolder))
+                return;
+
+            var clients = CollectTargets();
+            if (clients.Count == 0)
+            {
+                dialogService.ShowMessageBox("There are no open clients in this window.", "Save All Logs");
+                return;
+            }
+
+            string folder = Skua.Core.Services.ScriptLogExport.CreateExportFolder(baseFolder);
+            int exportToken = Skua.Core.Services.ScriptLogExport.CreateRequest(folder);
+            token = exportToken;
+
+            foreach (var c in clients)
+                TabIpc.SendBusMessage(c.ProcessId, new ExportScriptLogsMessage(exportToken, c.Position));
+
+            var targets = clients.Select(c => new Skua.Core.Services.ScriptLogExport.Target(c.Position, () => IsProcessRunning(c.Process))).ToList();
+            var result = await Skua.Core.Services.ScriptLogExport.WaitAsync(folder, targets, TimeSpan.FromSeconds(10));
+
+            dialogService.ShowMessageBox(
+                result.IsComplete
+                    ? $"Saved {result.Saved} of {result.Total} logs to:\n{folder}"
+                    : $"Saved {result.Saved} of {result.Total} logs (some clients did not respond or failed) to:\n{folder}",
+                "Save All Logs");
+        }
+        catch (Exception ex)
+        {
+            dialogService.ShowMessageBox($"Failed to save logs: {ex.Message}", "Save All Logs");
+        }
+        finally
+        {
+            if (token is int activeToken)
+                Skua.Core.Services.ScriptLogExport.DeleteRequest(activeToken);
+            if (MenuSaveAllLogs != null) MenuSaveAllLogs.IsEnabled = true;
+        }
+    }
+
     private async void MenuItem_MapTravel_Click(object? sender, RoutedEventArgs e)
     {
         ModalDialogWindow dialog = new("Map Travel", 640)

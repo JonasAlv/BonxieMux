@@ -149,6 +149,7 @@ public sealed partial class AccountManagerViewModel
                 HostInstanceId = hostInstanceId,
                 GridBatchId = gridBatchId,
                 RunScriptPath = shouldUseScript && !string.IsNullOrEmpty(ScriptPath) ? ScriptPath : null,
+                ScriptOptionsProfile = shouldUseScript && !string.IsNullOrEmpty(ScriptPath) ? (ScriptProfile.Value ?? Skua.Shared.Avalonia.Services.ScriptOptionProfiles.DefaultValue) : null,
                 LoadScriptPath = !shouldUseScript && !string.IsNullOrEmpty(ScriptPath) ? ScriptPath : null
             });
         }

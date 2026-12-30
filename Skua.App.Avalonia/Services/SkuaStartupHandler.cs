@@ -1,12 +1,15 @@
 using Avalonia.Threading;
+using CommunityToolkit.Mvvm.DependencyInjection;
 using CommunityToolkit.Mvvm.Messaging;
 using Skua.App.Avalonia.AppStartup;
 using Skua.App.Avalonia.ViewModels;
 using Skua.Core.Interfaces;
 using Skua.Core.Messaging;
 using Skua.Core.Models;
+using Skua.Shared.Avalonia.Services;
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Threading.Tasks;
 
 namespace Skua.App.Avalonia.Services;
@@ -140,15 +143,40 @@ public sealed class SkuaStartupHandler : IDisposable
                     try
                     {
                         ScriptLoaderViewModel scriptLoader = _scriptLoader.Value;
+                        IScriptManager scriptManager = scriptLoader.ScriptManager;
+                        scriptLoader.LoadScript(_options.Script);
+                        bool previousSilentConfig = scriptManager.SilentConfig;
                         if (!string.IsNullOrWhiteSpace(_options.ScriptOptionsStorage))
                         {
-                            scriptLoader.ScriptManager.OverrideStorage = _options.ScriptOptionsStorage;
-                            scriptLoader.ScriptManager.SilentConfig = true;
+                            if (ScriptOptionProfiles.IsValidStorage(_options.ScriptOptionsStorage))
+                                scriptManager.OverrideStorage = _options.ScriptOptionsStorage;
+                            else
+                                Ioc.Default.GetService<ILogService>()?.ScriptLog($"[Options] \"{_options.ScriptOptionsStorage}\" is not a valid options storage; ignored.");
                         }
-                        scriptLoader.LoadScript(_options.Script);
-                        await scriptLoader.StartScriptAsync(_options.Script);
+                        else if (_options.ScriptOptionsProfile is not null)
+                        {
+                            string? storage = ScriptOptionProfiles.Resolve(_options.Script, _options.ScriptOptionsProfile, out string? problem);
+                            if (problem is not null)
+                                Ioc.Default.GetService<ILogService>()?.ScriptLog($"[Options] {problem}");
+                            scriptLoader.UseProfileForNextStart(_options.Script, storage, remember: problem is null);
+                        }
+                        if (_options.SilentConfig || !string.IsNullOrWhiteSpace(_options.ScriptOptionsStorage))
+                            scriptManager.SilentConfig = true;
+                        try
+                        {
+                            await scriptLoader.StartScriptAsync(_options.Script);
+                        }
+                        finally
+                        {
+                            scriptManager.SilentConfig = previousSilentConfig;
+                        }
                     }
-                    catch { }
+                    catch (Exception ex)
+                    {
+                        string message = $"Failed to start startup script {Path.GetFileName(_options.Script)}: {ex.Message}";
+                        System.Diagnostics.Trace.WriteLine(message);
+                        Ioc.Default.GetService<ILogService>()?.ScriptLog($"[Startup] {message}");
+                    }
                 });
             }
             else if (!string.IsNullOrWhiteSpace(_options.LoadScript))

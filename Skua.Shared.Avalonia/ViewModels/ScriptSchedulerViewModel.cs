@@ -297,6 +297,7 @@ public partial class ScriptSchedulerViewModel : BotControlViewModelBase, IScript
             return;
         }
 
+        string? previousOverride = _manager.OverrideStorage;
         try
         {
             object compiled = await Task.Run(() => _manager.Compile(File.ReadAllText(item.Path))!);
@@ -313,7 +314,7 @@ public partial class ScriptSchedulerViewModel : BotControlViewModelBase, IScript
         }
         finally
         {
-            _manager.OverrideStorage = null;
+            _manager.OverrideStorage = previousOverride;
         }
     }
 
@@ -368,14 +369,14 @@ public partial class ScriptSchedulerViewModel : BotControlViewModelBase, IScript
         CancellationTokenSource runCts = new();
         CancellationTokenSource? previous = Interlocked.Exchange(ref _queueCts, runCts);
         try { previous?.Cancel(); } catch { }
-        List<(string Path, string Name, string Storage)> snapshot = ScriptQueue
+        List<(string Path, string Name, string? Storage)> snapshot = ScriptQueue
             .Select(x => (x.Path, x.Name, x.Storage))
             .ToList();
 
         _ = RunQueueLoopAsync(snapshot, runCts);
     }
 
-    private async Task RunQueueLoopAsync(List<(string Path, string Name, string Storage)> snapshot, CancellationTokenSource runCts)
+    private async Task RunQueueLoopAsync(List<(string Path, string Name, string? Storage)> snapshot, CancellationTokenSource runCts)
     {
         try
         {

@@ -148,6 +148,9 @@ public partial class ArmyQueueViewModel : ObservableRecipient
             return Task.CompletedTask;
         }
 
+        if (step.OptionsProfileValue is not null)
+            return _scriptConfigLauncher.ConfigureProfileAsync(step.StepScriptPath, step.OptionsProfileValue);
+
         return _scriptConfigLauncher.ConfigureScriptAsync(step.StepScriptPath, GetStepStorageName(step));
     }
 
@@ -159,6 +162,9 @@ public partial class ArmyQueueViewModel : ObservableRecipient
             _dialogService.ShowMessageBox("Please assign a script to this account first.", "No Script Selected");
             return Task.CompletedTask;
         }
+
+        if (member.OptionsProfileValue is not null)
+            return _scriptConfigLauncher.ConfigureProfileAsync(member.ScriptPath, member.OptionsProfileValue);
 
         return _scriptConfigLauncher.ConfigureScriptAsync(member.ScriptPath, GetMemberStorageName(SelectedStep, member));
     }
@@ -529,11 +535,13 @@ public partial class ArmyQueueViewModel : ObservableRecipient
         {
             Name = s.Name,
             StepScriptPath = s.StepScriptPath,
+            OptionsProfile = s.OptionsProfileValue,
             Accounts = s.Members.Select(m => new ArmyQueueAccount
             {
                 Username = m.Username,
                 DisplayName = m.DisplayName,
-                ScriptPath = m.ScriptPath
+                ScriptPath = m.ScriptPath,
+                OptionsProfile = m.OptionsProfileValue
             }).ToList()
         }).ToList()
     };
@@ -632,10 +640,11 @@ public partial class ArmyQueueViewModel : ObservableRecipient
         {
             ArmyQueueStepViewModel stepVm = new(_fileService, _processService, s.Name)
             {
-                StepScriptPath = s.StepScriptPath
+                StepScriptPath = s.StepScriptPath,
+                OptionsProfileValue = s.OptionsProfile
             };
             foreach (ArmyQueueAccount a in s.Accounts)
-                stepVm.Members.Add(new ArmyQueueMemberViewModel(a.Username, a.DisplayName, _fileService, _processService, a.ScriptPath));
+                stepVm.Members.Add(new ArmyQueueMemberViewModel(a.Username, a.DisplayName, _fileService, _processService, a.ScriptPath, a.OptionsProfile));
             AttachStepEvents(stepVm);
             Steps.Add(stepVm);
         }

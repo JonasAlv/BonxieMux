@@ -11,6 +11,7 @@ using Skua.Manager.Avalonia.Services.Accounts;
 using Skua.Manager.Avalonia.Services.Processes;
 using Skua.Manager.Avalonia.Services.Scripts;
 using Skua.Manager.Avalonia.Services.Servers;
+using Skua.Shared.Avalonia.Services;
 using Skua.Shared.Avalonia.ViewModels;
 using Skua.Shared.Avalonia.ViewModels.Dialogs;
 using System;
@@ -76,6 +77,9 @@ public sealed partial class AccountManagerViewModel : BotControlViewModelBase, I
         RefreshTagFilters();
         _scriptPath = _settingsService.Get("AutoStartScriptPath", string.Empty);
         _startWithScript = _settingsService.Get("AutoStartScript", false);
+        ScriptProfile = new ScriptOptionProfilePickerViewModel(null, _settingsService.Get("AutoStartScriptProfile", ScriptOptionProfiles.DefaultValue));
+        ScriptProfile.SetScript(_scriptPath, keepValue: true);
+        ScriptProfile.ValueChanged += SaveScriptProfileChoice;
         _showTags = _settingsService.Get("ShowAccountTags", true);
         _showGridView = _settingsService.Get("ShowGridView", false);
         _startInGridView = _settingsService.Get("StartInGridView", false);
@@ -93,6 +97,13 @@ public sealed partial class AccountManagerViewModel : BotControlViewModelBase, I
     private readonly IProcessService _processService;
     private readonly IWindowService _windowService;
     private readonly IDispatcherService _dispatcherService;
+
+    /// <summary>
+    /// Keeps the messages registered in the constructor when another Manager tab is selected.
+    /// </summary>
+    protected override void OnDeactivated()
+    {
+    }
     private readonly IClipboardService _clipboardService;
     private bool _expectingScriptFromRepo;
     private readonly Func<Skua.Shared.Avalonia.ViewModels.ScriptRepo.ScriptRepoViewModel> _getScriptRepoVm;
@@ -200,6 +211,17 @@ public sealed partial class AccountManagerViewModel : BotControlViewModelBase, I
     {
         if (!string.IsNullOrEmpty(value))
             PerformInternalSettingsChange(() => _settingsService.Set("AutoStartScriptPath", value));
+        ScriptProfile?.SetScript(value);
+        SaveScriptProfileChoice();
+    }
+
+    public ScriptOptionProfilePickerViewModel ScriptProfile { get; }
+
+    private void SaveScriptProfileChoice()
+    {
+        if (ScriptProfile is null)
+            return;
+        PerformInternalSettingsChange(() => _settingsService.Set("AutoStartScriptProfile", ScriptProfile.Value ?? ScriptOptionProfiles.DefaultValue));
     }
 
     [ObservableProperty]
@@ -772,7 +794,85 @@ public sealed partial class AccountManagerViewModel : BotControlViewModelBase, I
         => _isLaunching ? Task.CompletedTask : _serverCatalog.RefreshPingsAsync(force);
 
     [RelayCommand]
-    public Task EditScriptOptions() => _scriptConfigLauncher.ConfigureScriptAsync(ScriptPath);
+    public Task EditScriptOptions() => string.IsNullOrWhiteSpace(ScriptPath)
+        ? _scriptConfigLauncher.ConfigureScriptAsync(ScriptPath)
+        : _scriptConfigLauncher.ConfigureProfileAsync(ScriptPath, ScriptProfile.Value);
+
+    [RelayCommand]
+    public async Task NewScriptProfile()
+    {
+        if (!HasScriptPath || !File.Exists(ScriptPath))
+        {
+            _dialogService.ShowMessageBox("Please select a script first.", "No Script Selected");
+            return;
+        }
+
+        string? name = AskScriptProfileName("New Options Profile", string.Empty);
+        if (name is null)
+            return;
+
+        string? sourceValue = ScriptProfile.Value;
+        ScriptOptionProfiles.Profile? created = ScriptOptionProfiles.Create(ScriptOptionProfiles.ScriptKey(ScriptPath), name);
+        if (created is null)
+        {
+            _dialogService.ShowMessageBox($"A profile named \"{name}\" already exists for this script.", "Options Profiles");
+            return;
+        }
+
+        ScriptProfile.Select(created.Storage);
+        SaveScriptProfileChoice();
+        await _scriptConfigLauncher.ConfigureProfileAsync(ScriptPath, created.Storage, sourceValue ?? ScriptOptionProfiles.DefaultValue);
+    }
+
+    [RelayCommand]
+    public void RenameScriptProfile()
+    {
+        if (!HasScriptPath || !ScriptProfile.IsNamedProfile)
+            return;
+
+        string storage = ScriptProfile.Value!;
+        string? name = AskScriptProfileName("Rename Options Profile", ScriptProfile.SelectedChoice?.Name ?? string.Empty);
+        if (name is null)
+            return;
+
+        if (!ScriptOptionProfiles.Rename(ScriptOptionProfiles.ScriptKey(ScriptPath), storage, name))
+        {
+            _dialogService.ShowMessageBox($"A profile named \"{name}\" already exists for this script.", "Options Profiles");
+            return;
+        }
+        ScriptProfile.Refresh();
+    }
+
+    [RelayCommand]
+    public void DeleteScriptProfile()
+    {
+        if (!HasScriptPath || !ScriptProfile.IsNamedProfile)
+            return;
+
+        if (_dialogService.ShowMessageBox($"Delete the options profile \"{ScriptProfile.SelectedChoice?.Name}\"?", "Options Profiles", true) != true)
+            return;
+
+        ScriptOptionProfiles.Delete(ScriptOptionProfiles.ScriptKey(ScriptPath), ScriptProfile.Value!);
+        ScriptProfile.Select(ScriptOptionProfiles.DefaultValue);
+        SaveScriptProfileChoice();
+    }
+
+    private string? AskScriptProfileName(string title, string current)
+    {
+        var dialog = new InputDialogViewModel(title, "Profile name:", "e.g., Group A", numericInputOnly: false) { DialogTextInput = current };
+        if (_dialogService.ShowDialog(dialog) != true)
+            return null;
+
+        string name = dialog.DialogTextInput?.Trim() ?? string.Empty;
+        if (name.Length == 0)
+            return null;
+        if (name.Equals(ScriptOptionProfiles.DefaultProfileName, StringComparison.OrdinalIgnoreCase))
+        {
+            _dialogService.ShowMessageBox($"\"{ScriptOptionProfiles.DefaultProfileName}\" is reserved for the script's own options.", "Options Profiles");
+            return null;
+        }
+        return name;
+    }
 
     [RelayCommand]
     public void ChangeScriptPath()

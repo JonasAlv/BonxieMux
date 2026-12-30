@@ -1,8 +1,6 @@
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.DependencyInjection;
 using CommunityToolkit.Mvvm.Messaging;
-using Microsoft.CodeAnalysis;
-using Microsoft.CodeAnalysis.CSharp;
 using Skua.Core.Interfaces;
 using Skua.Core.Interfaces.Services;
 using Skua.Core.Messaging;
@@ -226,7 +224,71 @@ public partial class ScriptManager : ObservableObject, IScriptManager, IDisposab
         }
     }
 
-    public async Task<Exception?> StartScript()
+    // What a run was started with. Immutable and replaced as a whole under _threadLock, so a reader never sees the
+    // script of one start with the options of another.
+    private sealed record RunOptions(string ScriptPath, string? Account, string? Storage);
+
+    // Set once a start has its script thread running and kept after the run ends, so a restart or re-login reuses its
+    // options instead of falling back to the default ones.
+    private RunOptions? _lastRun;
+
+    private RunOptions? LastRun
+    {
+        get { lock (_threadLock) return _lastRun; }
+    }
+
+    public string? RunOverrideStorage => LastRun?.Storage;
+
+    public Task<Exception?> StartScript() => StartScriptAsync(new(LoadedScript, CurrentAccount(), OverrideStorage), SilentConfig);
+
+    public Task<Exception?> StartScriptWithAccountOptions()
+    {
+        string scriptPath = LoadedScript;
+        RunOptions run = new(scriptPath, CurrentAccount(), OverrideStorage ?? AccountStorage(scriptPath));
+        LogOptionsForStart(run);
+        return StartScriptAsync(run, SilentConfig);
+    }
+
+    public Task<Exception?> StartScriptWithLastOptions()
+    {
+        string scriptPath = LoadedScript;
+        string? account = CurrentAccount();
+        RunOptions? last = LastRun;
+        bool sameRun = last is not null
+            && string.Equals(last.ScriptPath, scriptPath, StringComparison.OrdinalIgnoreCase)
+            && (last.Account is null || account is null || string.Equals(last.Account, account, StringComparison.OrdinalIgnoreCase));
+        string? storage = sameRun ? UsableStorage(scriptPath, last!.Storage) : OverrideStorage ?? AccountStorage(scriptPath);
+        RunOptions run = new(scriptPath, account ?? (sameRun ? last!.Account : null), storage);
+        LogOptionsForStart(run);
+        return StartScriptAsync(run, silentConfig: true);
+    }
+
+    private static IScriptOptionProfileResolver? ProfileResolver => Ioc.Default.GetService<IScriptOptionProfileResolver>();
+
+    private static string? CurrentAccount() => ProfileResolver?.CurrentAccount;
+
+    private static string? AccountStorage(string scriptPath) => ProfileResolver?.GetStorage(scriptPath);
+
+    private string? UsableStorage(string scriptPath, string? storage)
+    {
+        if (storage is null || ProfileResolver is not { } resolver)
+            return storage;
+        bool? usable = resolver.CanUse(scriptPath, storage);
+        if (usable == true)
+            return storage;
+        _logger.ScriptLog($"[Options] The options profile of the last run ({storage}) {(usable is null ? "could not be checked" : "no longer exists")}.");
+        return null;
+    }
+
+    private void LogOptionsForStart(RunOptions run)
+    {
+        if (ScriptRunning)
+            return;
+        string? name = run.Storage is null ? null : ProfileResolver?.GetName(run.ScriptPath, run.Storage) ?? run.Storage;
+        _logger.ScriptLog(name is null ? "[Options] Using the Default options." : $"[Options] Using options profile \"{name}\".");
+    }
+
+    private async Task<Exception?> StartScriptAsync(RunOptions run, bool silentConfig)
     {
         CancellationTokenSource runCts;
         string scriptCorrelationId;
@@ -253,9 +315,7 @@ public partial class ScriptManager : ObservableObject, IScriptManager, IDisposab
         bool startAnnounced = false;
         bool threadStarted = false;
 
-        // Read before the first await: callers (scheduler, Army Queue) set and clear OverrideStorage around their
-        // own work, so it may belong to another task by the time this start builds its options.
-        string? overrideStorage = OverrideStorage;
+        string? overrideStorage = run.Storage;
 
         using IDiagnosticActivity startActivity = _diagnostics.BeginActivity("Script", "Start", scriptCorrelationId);
 
@@ -266,12 +326,10 @@ public partial class ScriptManager : ObservableObject, IScriptManager, IDisposab
 
             UnloadPreviousScript();
 
-            string scriptContent = File.ReadAllText(LoadedScript);
+            string scriptContent = File.ReadAllText(run.ScriptPath);
             object? script = await Task.Run(() => Compile(scriptContent), runCts.Token);
             runCts.Token.ThrowIfCancellationRequested();
 
-            // Use this start's own container throughout: Config is shared and another configuration task (e.g. the
-            // Army Queue) can replace it while this start awaits.
             IScriptOptionContainer? config = BuildScriptConfig(script, overrideStorage);
             if (config is not null)
                 Config = config;
@@ -283,13 +341,11 @@ public partial class ScriptManager : ObservableObject, IScriptManager, IDisposab
                 needsConfig = hasOptions && _configured.TryGetValue(config!.Storage, out bool b) && !b;
             }
 
-            // A saved enum choice the script no longer has was reset to its default on load: show the options
-            // window with the explanation before the script runs, even if the script skips its own options window.
             bool hasResets = config != null && config.ResetNotices.Count > 0;
 
             if (needsConfig || hasResets)
             {
-                if (!SilentConfig)
+                if (!silentConfig)
                     await Task.Run(() => config!.Configure(), runCts.Token);
                 else if (hasResets)
                 {
@@ -433,6 +489,7 @@ public partial class ScriptManager : ObservableObject, IScriptManager, IDisposab
             lock (_threadLock)
             {
                 runCts.Token.ThrowIfCancellationRequested();
+                _lastRun = run;
                 _currentScriptThread = scriptThread;
                 threadStarted = true;
                 scriptThread.Start();
@@ -471,7 +528,7 @@ public partial class ScriptManager : ObservableObject, IScriptManager, IDisposab
             {
                 await Wait.ForTrueAsync(() => !ScriptRunning, 50).ConfigureAwait(false);
                 await Task.Delay(5000).ConfigureAwait(false);
-                await StartScript().ConfigureAwait(false);
+                await StartScriptWithLastOptions().ConfigureAwait(false);
             });
             await StopScript(false).ConfigureAwait(false);
             return;
@@ -479,7 +536,7 @@ public partial class ScriptManager : ObservableObject, IScriptManager, IDisposab
 
         await StopScript(false).ConfigureAwait(false);
         await Task.Delay(5000).ConfigureAwait(false);
-        await StartScript().ConfigureAwait(false);
+        await StartScriptWithLastOptions().ConfigureAwait(false);
     }
 
     public async ValueTask StopScript(bool runScriptStoppingEvent = true)
@@ -646,7 +703,7 @@ public partial class ScriptManager : ObservableObject, IScriptManager, IDisposab
         compiler.AllowReferencesInCode = true;
 
         if (references.Count > 0)
-            compiler.AddAssemblies(references.ToArray());
+            compiler.AddReferencePaths(references);
 
         bool cacheHit = Compiler.IsCompiled(cacheHash);
         _diagnostics.RecordEvent("Script", cacheHit ? "CompileCacheHit" : "CompileCacheMiss", correlationId: scriptCorrelationId);
@@ -1189,7 +1246,7 @@ public partial class ScriptManager : ObservableObject, IScriptManager, IDisposab
             includeCompiler.AllowReferencesInCode = true;
 
             if (includeReferences.Count > 0)
-                includeCompiler.AddAssemblies(includeReferences.ToArray());
+                includeCompiler.AddReferencePaths(includeReferences);
 
             includeCompiler.CompileClassToType(processedInclude, includeHash, loadContext, includeFileName);
 
@@ -1386,6 +1443,8 @@ public partial class ScriptManager : ObservableObject, IScriptManager, IDisposab
 
     public void SetLoadedScript(string path)
     {
+        if (!string.Equals(LoadedScript, path, StringComparison.OrdinalIgnoreCase))
+            OverrideStorage = null;
         LoadedScript = path;
     }
 

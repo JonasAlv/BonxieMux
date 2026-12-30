@@ -5,6 +5,7 @@
              xmlns:vm="clr-namespace:Skua.Manager.Avalonia.ViewModels"
              xmlns:models="clr-namespace:Skua.Core.Models;assembly=Skua.Core.Models"
              xmlns:icons="clr-namespace:Skua.Shared.Avalonia.Controls.Icons;assembly=Skua.Shared.Avalonia"
+             xmlns:sharedOptions="clr-namespace:Skua.Shared.Avalonia.Controls.Options;assembly=Skua.Shared.Avalonia"
              x:Class="Skua.Manager.Avalonia.UserControls.JobEditorDialog"
              x:DataType="vm:JobEditorDialogViewModel"
              mc:Ignorable="d">
@@ -236,7 +237,9 @@
                                                 <TextBlock Text="{Binding ScriptPath}" FontSize="{DynamicResource UiFontMicro}" Opacity="{DynamicResource UiDragOpacity}" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding ScriptPath}" />
                                             </StackPanel>
                                             <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="{DynamicResource UiGapXs}" VerticalAlignment="Center">
-                                                <Button Classes="skua-button" Height="{DynamicResource UiSmallControlHeight}" Padding="6,0" ToolTip.Tip="Configure options for this script"
+                                                <sharedOptions:ScriptOptionProfileComboBox DataContext="{Binding OptionsProfile}"
+                                                                                           Width="120" Height="{DynamicResource UiSmallControlHeight}" MinHeight="{DynamicResource UiSmallControlHeight}" Padding="6,0" FontSize="{DynamicResource UiFontMicro}" />
+                                                <Button Classes="skua-button" Height="{DynamicResource UiSmallControlHeight}" Padding="6,0" ToolTip.Tip="Configure the selected options for this script"
                                                         Command="{Binding $parent[UserControl].((vm:JobEditorDialogViewModel)DataContext).EditScriptOptionsCommand}"
                                                         CommandParameter="{Binding}">
                                                     <icons:Codicon Kind="Settings" Width="{DynamicResource UiIconSm}" Height="{DynamicResource UiIconSm}" Foreground="{DynamicResource SkuaMutedTextBrush}" />

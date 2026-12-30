@@ -12,6 +12,7 @@ public sealed class ScriptPlaylistEntry
     public string Path { get; set; } = string.Empty;
     public Guid Id { get; set; }
     public string Name { get; set; } = string.Empty;
+    public string? OptionsProfile { get; set; }
 }
 
 /// <summary>
@@ -28,7 +29,8 @@ public static class ScriptPlaylistStore
             {
                 Path = x.Path,
                 Id = x.Id,
-                Name = x.Name
+                Name = x.Name,
+                OptionsProfile = x.OptionsProfile
             })
             .ToList();
 
@@ -68,7 +70,7 @@ public static class ScriptPlaylistStore
             if (!File.Exists(item.Path))
                 continue;
 
-            ScriptItemViewModel vm = new(item.Path) { Id = item.Id };
+            ScriptItemViewModel vm = new(item.Path) { Id = item.Id, OptionsProfile = item.OptionsProfile };
             if (!string.IsNullOrEmpty(item.Name))
                 vm.Name = item.Name;
             loaded.Add(vm);

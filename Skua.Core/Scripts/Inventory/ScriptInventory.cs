@@ -17,6 +17,7 @@ public partial class ScriptInventory : IScriptInventory
     private readonly Lazy<IScriptMap> _lazyMap;
     private readonly Lazy<IScriptManager> _lazyManager;
     private readonly Lazy<IScriptPlayer> _lazyPlayer;
+    private readonly ILogService _logger;
     private IFlashUtil Flash => _lazyFlash.Value;
     private IScriptOption Options => _lazyOptions.Value;
     private IScriptWait Wait => _lazyWait.Value;
@@ -24,6 +25,7 @@ public partial class ScriptInventory : IScriptInventory
     private IScriptManager Manager => _lazyManager.Value;
     private IScriptPlayer Player => _lazyPlayer.Value;
     private IScriptSend Send => _lazySend.Value;
+    private ILogService Logger => _logger;
 
     public ScriptInventory(
         Lazy<IFlashUtil> flash,
@@ -32,7 +34,8 @@ public partial class ScriptInventory : IScriptInventory
         Lazy<IScriptWait> wait,
         Lazy<IScriptMap> map,
         Lazy<IScriptManager> manager,
-        Lazy<IScriptPlayer> player)
+        Lazy<IScriptPlayer> player,
+        ILogService logger)
     {
         _lazyFlash = flash;
         _lazySend = send;
@@ -41,10 +44,79 @@ public partial class ScriptInventory : IScriptInventory
         _lazyMap = map;
         _lazyManager = manager;
         _lazyPlayer = player;
+        _logger = logger;
+        RegisterClassEquipTracking();
     }
 
-    [ObjectBinding("world.myAvatar.items", Default = "new()")]
-    private List<InventoryItem> _items = new();
+    public List<InventoryItem> Items
+    {
+        get
+        {
+            List<InventoryItem>? items = ReadItems(out string? failure);
+            for (int retry = 1; items is null && retry <= ItemsReadRetry.Retries; retry++)
+            {
+                LogItemsReadFailure(ref _lastItemsFailureLog, $"Inventory read failed ({failure}); reading again ({retry}/{ItemsReadRetry.Retries}).");
+                ItemsReadRetry.Pause(Manager);
+                items = ReadItems(out failure);
+            }
+            if (items is null)
+                LogItemsReadFailure(ref _lastItemsGaveUpLog, $"Inventory read failed ({failure}) after {ItemsReadRetry.Retries} retries; treating it as empty.");
+            return items ?? new();
+        }
+    }
+
+    private long _lastItemsFailureLog;
+    private long _lastItemsGaveUpLog;
+
+    private void LogItemsReadFailure(ref long lastLog, string message)
+    {
+        long now = Environment.TickCount64;
+        long last = Interlocked.Read(ref lastLog);
+        if (now - last < 5000 || Interlocked.CompareExchange(ref lastLog, now, last) != last)
+            return;
+        Logger.DebugLog(message);
+    }
+
+    private readonly FlashItemsReader<InventoryItem> _itemsReader = new("world.myAvatar.items", i => i.Clone());
+
+    private List<InventoryItem>? ReadItems(out string? failure)
+    {
+        failure = null;
+        List<InventoryItem>? items;
+        try
+        {
+            items = _itemsReader.Read(Flash);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception e)
+        {
+            failure = $"{e.GetType().Name}: {e.Message}";
+            return null;
+        }
+        if (items is { Count: > 0 })
+            return items;
+
+        int held;
+        try
+        {
+            held = Flash.GetGameObject("world.myAvatar.items.length", -1);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch
+        {
+            held = -1;
+        }
+        if (held == 0 || !Player.LoggedIn)
+            return items ?? new();
+        failure = held > 0 ? "the game holds items but the read returned none" : "the read returned none and the item count could not be read";
+        return null;
+    }
 
     [ObjectBinding("world.myAvatar.objData.iBagSlots")]
     private int _slots;
@@ -73,9 +145,6 @@ public partial class ScriptInventory : IScriptInventory
         }
     }
 
-    public bool IsEquipped(string name) => EquippedItems.Exists(i => string.Equals(i.Name, name, StringComparison.OrdinalIgnoreCase));
-
-    public bool IsEquipped(int id) => EquippedItems.Exists(i => i.ID == id);
     public int MiscSlots => Flash.Call<int>("inventoryMiscSlots");
     public int MiscUsedSlots => Flash.Call<int>("inventoryMiscUsedSlots");
     public int MiscFreeSlots => MiscSlots - MiscUsedSlots;
@@ -91,28 +160,52 @@ public partial class ScriptInventory : IScriptInventory
 
     public void EquipItem(int id)
     {
-        Wait.ForActionCooldown(GameActions.EquipItem);
-        dynamic item = new ExpandoObject();
-        item.ItemID = id;
-        Flash.CallGameFunction("world.sendEquipItemRequest", item);
-        Wait.ForItemEquip(id);
+        // Classes are checked against the server's equip packets (see ScriptInventory.Equip.cs).
+        if (((IScriptInventory)this).TryGetItem(id, out InventoryItem? owned) && owned!.Category == ItemCategory.Class)
+        {
+            EquipClass(owned);
+            return;
+        }
+
+        // Already on: the game would send nothing, so there is no fight to wait out and nothing to confirm.
+        if (owned?.Equipped == true)
+        {
+            AddTrace($"skip {owned.Name} ({id}): already on");
+            return;
+        }
+
+        EquipWithDiagnostics(owned, id, () =>
+        {
+            dynamic item = new ExpandoObject();
+            item.ItemID = id;
+            Flash.CallGameFunction("world.sendEquipItemRequest", item);
+        });
+    }
+
+    // A name shared by a class and another item means the class, as in IsEquipped(name).
+    public void EquipItem(string name)
+    {
+        IScriptInventory inventory = this;
+        if (!inventory.TryGetItem(name, out InventoryItem? item))
+            return;
+        if (item!.Category != ItemCategory.Class)
+            item = Items?.Find(i => i.Category == ItemCategory.Class && i.Name == item.Name) ?? item;
+        EquipItem(item.ID);
     }
 
     public void EquipUsableItem(InventoryItem? item)
     {
         if (item is null)
             return;
-        Wait.ForActionCooldown(GameActions.EquipItem);
-
-        dynamic dynItem = new ExpandoObject();
-        dynItem.ItemID = item.ID;
-        dynItem.sDesc = item.Description;
-        dynItem.sFile = item.FileLink;
-        dynItem.sName = item.Name;
-
-        Flash.CallGameFunction("world.equipUseableItem", dynItem);
-
-        Wait.ForItemEquip(item.ID);
+        EquipWithDiagnostics(item, item.ID, () =>
+        {
+            dynamic dynItem = new ExpandoObject();
+            dynItem.ItemID = item.ID;
+            dynItem.sDesc = item.Description;
+            dynItem.sFile = item.FileLink;
+            dynItem.sName = item.Name;
+            Flash.CallGameFunction("world.equipUseableItem", dynItem);
+        }, waitOutOfCombat: false); // potions and the like can be equipped in a fight
     }
 
     public bool ToBank(InventoryItem item)

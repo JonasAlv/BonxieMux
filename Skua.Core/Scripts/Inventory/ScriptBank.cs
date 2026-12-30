@@ -17,7 +17,9 @@ public partial class ScriptBank : IScriptBank, IDisposable
         Lazy<IScriptInventory> inventory,
         Lazy<IScriptOption> options,
         Lazy<IScriptManager> manager,
-        Lazy<IScriptPlayer> player)
+        Lazy<IScriptPlayer> player,
+        ILogService logger,
+        Lazy<IScriptHouseInv> house)
     {
         _lazyFlash = flash;
         _lazySend = send;
@@ -27,6 +29,8 @@ public partial class ScriptBank : IScriptBank, IDisposable
         _lazyOptions = options;
         _lazyManager = manager;
         _lazyPlayer = player;
+        _logger = logger;
+        _lazyHouse = house;
 
         StrongReferenceMessenger.Default.Register<ScriptBank, BankLoadedMessage>(this, (r, m) => r.Loaded = true);
         StrongReferenceMessenger.Default.Register<ScriptBank, BankLoadedMessage, int>(this, (int)MessageChannels.GameEvents, (r, m) => r.Loaded = true);
@@ -42,6 +46,8 @@ public partial class ScriptBank : IScriptBank, IDisposable
     private readonly Lazy<IScriptOption> _lazyOptions;
     private readonly Lazy<IScriptManager> _lazyManager;
     private readonly Lazy<IScriptPlayer> _lazyPlayer;
+    private readonly ILogService _logger;
+    private readonly Lazy<IScriptHouseInv> _lazyHouse;
 
     private IFlashUtil Flash => _lazyFlash.Value;
     private IScriptSend Send => _lazySend.Value;
@@ -51,11 +57,79 @@ public partial class ScriptBank : IScriptBank, IDisposable
     private IScriptOption Options => _lazyOptions.Value;
     private IScriptManager Manager => _lazyManager.Value;
     private IScriptPlayer Player => _lazyPlayer.Value;
+    private IScriptHouseInv House => _lazyHouse.Value;
 
     public bool Loaded { get; set; } = false;
 
-    [ObjectBinding("world.bankinfo.items", Default = "new()")]
-    private List<InventoryItem> _items = new();
+    private readonly FlashItemsReader<InventoryItem> _itemsReader = new("world.bankinfo.items", i => i.Clone());
+
+    public List<InventoryItem> Items
+    {
+        get
+        {
+            List<InventoryItem>? items = ReadItems(out string? failure);
+            for (int retry = 1; items is null && retry <= ItemsReadRetry.Retries; retry++)
+            {
+                LogItemsReadFailure(ref _lastItemsFailureLog, $"Bank read failed ({failure}); reading again ({retry}/{ItemsReadRetry.Retries}).");
+                ItemsReadRetry.Pause(Manager);
+                items = ReadItems(out failure);
+            }
+            if (items is null)
+                LogItemsReadFailure(ref _lastItemsGaveUpLog, $"Bank read failed ({failure}) after {ItemsReadRetry.Retries} retries; treating it as empty.");
+            return items ?? new();
+        }
+    }
+
+    private long _lastItemsFailureLog;
+    private long _lastItemsGaveUpLog;
+
+    private void LogItemsReadFailure(ref long lastLog, string message)
+    {
+        long now = Environment.TickCount64;
+        long last = Interlocked.Read(ref lastLog);
+        if (now - last < 5000 || Interlocked.CompareExchange(ref lastLog, now, last) != last)
+            return;
+        _logger.DebugLog(message);
+    }
+
+    private List<InventoryItem>? ReadItems(out string? failure)
+    {
+        failure = null;
+        List<InventoryItem>? items;
+        try
+        {
+            items = _itemsReader.Read(Flash);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception e)
+        {
+            failure = $"{e.GetType().Name}: {e.Message}";
+            return null;
+        }
+        if (items is { Count: > 0 })
+            return items;
+
+        int held;
+        try
+        {
+            held = Flash.GetGameObject("world.bankinfo.items.length", -1);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch
+        {
+            held = -1;
+        }
+        if (held == 0 || (held < 0 && (!Loaded || !Player.LoggedIn)))
+            return items ?? new();
+        failure = held > 0 ? "the game holds items but the read returned none" : "the read returned none and the item count could not be read";
+        return null;
+    }
 
     [ObjectBinding("world.myAvatar.objData.iBankSlots")]
     private int _slots;
@@ -142,11 +216,20 @@ public partial class ScriptBank : IScriptBank, IDisposable
     {
         if (!Inventory.HasSpaceFor(item))
             return false;
-        int beforeQty = Inventory.GetQuantity(item.ID);
         Send.Packet($"%xt%zm%bankToInv%{Map.RoomID}%{item.ID}%{item.CharItemID}%");
-        Wait.ForBankToInventory(item!.Name);
-        return Inventory.GetQuantity(item.ID) > beforeQty;
+        // By ID: another item with the same name in the bag would end the wait before the server answers.
+        if (IsHouseItem(item))
+            Wait.ForBankToHouseInventory(item.ID);
+        else
+            Wait.ForBankToInventory(item.ID);
+        return Arrived(item);
     }
+
+    // The game puts unbanked house, floor and wall items in the house inventory, not in the bag.
+    private static bool IsHouseItem(InventoryItem item) =>
+        item.House || item.CategoryString is "House" or "Wall Item" or "Floor Item";
+
+    private bool Arrived(InventoryItem item) => IsHouseItem(item) ? House.Contains(item.ID) : Inventory.Contains(item.ID);
 
     public bool EnsureToInventory(string name, bool loadBank = true)
     {
@@ -160,7 +243,7 @@ public partial class ScriptBank : IScriptBank, IDisposable
         while (!((IScriptBank)this).ToInventory(item) && !Manager.ShouldExit && Player.Playing && ++i < Options.MaximumTries)
             Thread.Sleep(Options.ActionDelay);
 
-        return Inventory.Contains(name);
+        return Arrived(item!);
     }
 
     public bool EnsureToInventory(int id, bool loadBank = true)
@@ -175,7 +258,7 @@ public partial class ScriptBank : IScriptBank, IDisposable
         while (!((IScriptBank)this).ToInventory(item) && !Manager.ShouldExit && Player.Playing && ++i < Options.MaximumTries)
             Thread.Sleep(Options.ActionDelay);
 
-        return Inventory.Contains(id);
+        return Arrived(item!);
     }
 
     public void Dispose()

@@ -82,8 +82,11 @@ public sealed class ArmyQueueRunner : IArmyQueueRunner
                     ? member.ScriptPath
                     : (currentStep.StepScriptPath ?? string.Empty);
 
+                string? optionsProfile = !string.IsNullOrWhiteSpace(member.ScriptPath)
+                    ? member.OptionsProfile
+                    : currentStep.OptionsProfile;
                 string? optionsStorage = null;
-                if (!string.IsNullOrWhiteSpace(targetScript))
+                if (!string.IsNullOrWhiteSpace(targetScript) && Skua.Shared.Avalonia.Services.ScriptOptionProfiles.IsOwnOptions(optionsProfile))
                 {
                     optionsStorage = !string.IsNullOrWhiteSpace(member.ScriptPath)
                         ? ArmyQueueStore.GetMemberStorageName(currentStep.Name, member.Username, member.ScriptPath)
@@ -101,6 +104,7 @@ public sealed class ArmyQueueRunner : IArmyQueueRunner
                         Server = server,
                         RunScriptPath = !string.IsNullOrWhiteSpace(targetScript) ? targetScript : null,
                         ScriptOptionsStorage = optionsStorage,
+                        ScriptOptionsProfile = !string.IsNullOrWhiteSpace(targetScript) && optionsStorage is null ? optionsProfile : null,
                         ExitOnScriptStop = true
                     });
                 }

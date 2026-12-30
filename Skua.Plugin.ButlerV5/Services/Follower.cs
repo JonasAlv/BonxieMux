@@ -8,6 +8,8 @@ namespace ButlerV5;
 public class FollowerSettings
 {
     public required Func<bool> PassiveAttack { get; init; }
+    /// <summary>Keep casting the class's friendly skills while there is nothing to fight.</summary>
+    public required Func<bool> PreBuff { get; init; }
     public required Func<int> GotoDelayMs { get; init; }
     public required Func<int> RescueThreshold { get; init; }
     public required Func<bool> LeechMode { get; init; }
@@ -60,12 +62,15 @@ public class Follower
 {
     private const int LoopDelayMs = 250;
     private const int JumpMinIntervalMs = 500;
+    private const int NoRoomNumberGraceMs = 2000;
+    private const int MasterMissingGraceMs = 2000;
     private const string ParkMap = "whitemap-100000";
 
     private readonly IScriptInterface _bot;
     private readonly FollowerSettings _settings;
     // Detailed diagnostic text first; anonymous Skua script-log status second.
     private readonly Action<string, string> _log;
+    private readonly FriendlyBuffs _buffs;
 
     private CancellationTokenSource? _cts;
     private Task? _loop;
@@ -104,6 +109,9 @@ public class Follower
     private bool _suspended;
     private bool _wasLoggedIn;
     private bool? _lastWithMaster;
+    private DateTime _noRoomNumberSince = DateTime.MinValue;
+    private string? _noRoomNumberMap;
+    private DateTime _masterMissingSince = DateTime.MinValue;
     private volatile bool _parked;
 
     private volatile bool _lockedZone;
@@ -136,6 +144,7 @@ public class Follower
         _bot = bot;
         _settings = settings;
         _log = log;
+        _buffs = new FriendlyBuffs(bot);
         _stateGuard = new ClientStateGuard(bot);
     }
 
@@ -176,6 +185,8 @@ public class Follower
                     _suspended = false;
                     _parked = false;
                     _lastWithMaster = null;
+                    _noRoomNumberSince = DateTime.MinValue;
+                    _masterMissingSince = DateTime.MinValue;
                     _lastPreApplyMap = null;
                     _lastRescueMap = null;
                     _rescueRounds = 0;
@@ -556,16 +567,35 @@ public class Follower
                 // source, so this is an exact match. PlayerExists is NOT used for this:
                 // testing showed it flapping false while standing next to the master.
                 string myRoom = GetMyMapRoom();
-                if (string.IsNullOrEmpty(myRoom))
+                string myMapName = _bot.Map?.Name ?? "";
+                if (!string.IsNullOrEmpty(myRoom))
                 {
-                    // Own map still loading/transitioning - try again shortly.
-                    Wait(token, LoopDelayMs);
-                    continue;
+                    _noRoomNumberSince = DateTime.MinValue;
+                }
+                else
+                {
+                    if (!IsMapSettled())
+                    {
+                        _noRoomNumberSince = DateTime.MinValue;
+                        Wait(token, LoopDelayMs);
+                        continue;
+                    }
+
+                    if (_noRoomNumberSince == DateTime.MinValue ||
+                        !string.Equals(myMapName, _noRoomNumberMap, StringComparison.OrdinalIgnoreCase))
+                    {
+                        _noRoomNumberSince = DateTime.UtcNow;
+                        _noRoomNumberMap = myMapName;
+                    }
+                    if ((DateTime.UtcNow - _noRoomNumberSince).TotalMilliseconds < NoRoomNumberGraceMs)
+                    {
+                        Wait(token, LoopDelayMs);
+                        continue;
+                    }
                 }
 
                 // Re-apply quest access whenever we land on a new map (beats entry gates).
                 // "Unlock all" re-maxes; otherwise the per-map bypass runs.
-                string myMapName = _bot.Map?.Name ?? "";
                 if ((_settings.UnlockAllQuests() || _settings.QuestBypasses()) &&
                     !string.Equals(myMapName, _lastBypassMap, StringComparison.OrdinalIgnoreCase))
                 {
@@ -576,11 +606,20 @@ public class Follower
                         QuestBypass.ApplyForMap(_bot, myMapName);
                 }
 
-                bool sameRoom = string.Equals(myRoom, m.MapWithRoom, StringComparison.OrdinalIgnoreCase);
+                bool sameRoom;
+                if (myRoom.Length > 0 && m.Room.Length > 0)
+                {
+                    _masterMissingSince = DateTime.MinValue;
+                    sameRoom = string.Equals(myRoom, m.MapWithRoom, StringComparison.OrdinalIgnoreCase);
+                }
+                else
+                {
+                    sameRoom = string.Equals(myMapName, m.Map, StringComparison.OrdinalIgnoreCase) && IsMasterHere(master);
+                }
                 if (sameRoom != _lastWithMaster)
                 {
                     _lastWithMaster = sameRoom;
-                    DebugLog.Log("Follower", $"room check: mine={myRoom} master={m.MapWithRoom} -> sameRoom={sameRoom}");
+                    DebugLog.Log("Follower", $"room check: mine={(myRoom.Length > 0 ? myRoom : $"{myMapName} (no room number)")} master={m.MapWithRoom} -> sameRoom={sameRoom}");
                 }
 
                 if (sameRoom)
@@ -1169,6 +1208,8 @@ public class Follower
                 else if (_skillsPaused)
                     ResumeSkills();
                 _bot.Combat.Attack("*");
+                if (_settings.PreBuff() && !_bot.Player.HasTarget && !_bot.Combat.StopAttacking)
+                    _buffs.CastNext();
             }
             else
             {
@@ -1178,6 +1219,12 @@ public class Follower
                 if (_skillsActive && !_skillsPaused)
                     PauseSkills();
                 StopAttacking(deaggroJump: true);
+                if (_settings.PreBuff())
+                {
+                    string cell = _bot.Player!.Cell;
+                    if (_bot.Map!.Players?.Any(p => p.Cell == cell && p.State == 2) == false)
+                        _buffs.CastNext();
+                }
             }
         }
         catch
@@ -1308,6 +1355,11 @@ public class Follower
 
         int targetX = (int)Math.Round(master.X);
         int targetY = (int)Math.Round(master.Y);
+        if (targetX == 0 && targetY == 0)
+        {
+            _hasWalkTarget = false;
+            return;
+        }
         double deltaX = targetX - player.X;
         double deltaY = targetY - player.Y;
 
@@ -1411,6 +1463,12 @@ public class Follower
                     if (currentRoom.StartsWith("house-", StringComparison.OrdinalIgnoreCase) &&
                         !currentRoom.Equals(roomBefore, StringComparison.OrdinalIgnoreCase))
                     {
+                        if (m.Room.Length == 0)
+                        {
+                            DebugLog.Log("Follower", $"house join reached {currentRoom} (master's room number unknown)");
+                            return true;
+                        }
+
                         // We entered the master's own house but not their recorded
                         // instance. They may be visiting another player's house.
                         _blockedRoom = m.MapWithRoom;
@@ -1423,7 +1481,7 @@ public class Follower
             }
             else
             {
-                if (string.Equals(_bot.Map?.Name, m.Map, StringComparison.OrdinalIgnoreCase))
+                if (m.Room.Length == 0 || string.Equals(_bot.Map?.Name, m.Map, StringComparison.OrdinalIgnoreCase))
                 {
                     // ScriptMap.Join's internal loop only runs when the map name
                     // changes, even with ignoreCheck=true. Send the transfer for a
@@ -1667,19 +1725,42 @@ public class Follower
     {
         try
         {
-            if (_bot.Map?.Loaded != true)
+            if (!IsMapSettled())
                 return "";
 
-            string name = _bot.Map.Name?.ToLowerInvariant() ?? "";
-            if (string.IsNullOrEmpty(name) || name == "-1")
-                return "";
-
-            string formatted = ButlerDomainHelpers.FormatMapRoom(name, _bot.Map.FullName);
-            return formatted.Contains('-', StringComparison.Ordinal) ? formatted : "";
+            string room = RoomName.NumberOf(_bot.Flash.GetGameObject("world.strAreaName"));
+            return room.Length > 0 ? $"{_bot.Map!.Name.ToLowerInvariant()}-{room}" : "";
         }
         catch
         {
             return "";
+        }
+    }
+
+    private bool IsMasterHere(string master)
+    {
+        if (_bot.Map!.TryGetPlayer(master, out _))
+        {
+            _masterMissingSince = DateTime.MinValue;
+            return true;
+        }
+
+        if (_lastWithMaster != true)
+            return false;
+        if (_masterMissingSince == DateTime.MinValue)
+            _masterMissingSince = DateTime.UtcNow;
+        return (DateTime.UtcNow - _masterMissingSince).TotalMilliseconds < MasterMissingGraceMs;
+    }
+
+    private bool IsMapSettled()
+    {
+        try
+        {
+            return _bot.Map?.Loaded == true && !string.IsNullOrEmpty(_bot.Map.Name) && _bot.Map.Name != "-1";
+        }
+        catch
+        {
+            return false;
         }
     }
 

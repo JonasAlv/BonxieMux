@@ -82,4 +82,7 @@ public sealed class ScriptConfigLauncher : IScriptConfigLauncher
             _scriptManager.OverrideStorage = null;
         }
     }
+
+    public Task ConfigureProfileAsync(string scriptPath, string? profileValue, string? copyFromValue = null)
+        => Skua.Shared.Avalonia.Services.ScriptOptionProfiles.ConfigureAsync(_scriptManager, _dialogService, scriptPath, profileValue, copyFromValue);
 }

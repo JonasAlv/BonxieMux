@@ -111,16 +111,41 @@
   <TextBlock Text="Search Scripts" FontSize="{DynamicResource UiFontSmall}" FontWeight="SemiBold" VerticalAlignment="Center" />
 </Button>
             
-            <Button Grid.Row="2" Grid.Column="0" Grid.ColumnSpan="2"
-                    Classes="skua-button"
-                    Height="{DynamicResource UiControlHeight}"
-                    Padding="{DynamicResource UiButtonPadding}"
-                    HorizontalAlignment="Stretch"
-                    HorizontalContentAlignment="Center"
-                    Command="{Binding EditScriptConfigCommand}"
-                    IsEnabled="{Binding CanEditOptionsShown}">
-  <TextBlock Text="Edit Script Options" FontSize="{DynamicResource UiFontSmall}" FontWeight="SemiBold" VerticalAlignment="Center" />
-</Button>
+            <StackPanel Grid.Row="2" Grid.Column="0" Grid.ColumnSpan="2" Spacing="{DynamicResource UiGapSm}">
+                <Grid ColumnDefinitions="Auto,*,Auto,Auto,Auto" ColumnSpacing="{DynamicResource UiGapSm}"
+                      IsEnabled="{Binding ToggleScriptEnabled}">
+                    <TextBlock Grid.Column="0" Text="Profile" FontSize="{DynamicResource UiFontSmall}" FontWeight="SemiBold" VerticalAlignment="Center"
+                               Foreground="{DynamicResource SkuaMutedTextBrush}" />
+                    <ComboBox Grid.Column="1" Height="{DynamicResource UiControlHeight}" HorizontalAlignment="Stretch" FontSize="{DynamicResource UiFontSmall}"
+                              ItemsSource="{Binding ScriptProfiles}"
+                              SelectedItem="{Binding SelectedScriptProfile, Mode=TwoWay}"
+                              DisplayMemberBinding="{Binding Name}"
+                              ToolTip.Tip="Options profile used when editing options and starting this script" />
+                    <Button Grid.Column="2" Classes="skua-button small" Width="26" Padding="0" HorizontalContentAlignment="Center"
+                            ToolTip.Tip="New profile (copy of the selected one)" Command="{Binding NewScriptProfileCommand}">
+                        <icons:Codicon Kind="Add" Width="{DynamicResource UiIconSm}" Height="{DynamicResource UiIconSm}" />
+                    </Button>
+                    <Button Grid.Column="3" Classes="skua-button small" Width="26" Padding="0" HorizontalContentAlignment="Center"
+                            ToolTip.Tip="Rename profile" Command="{Binding RenameScriptProfileCommand}"
+                            IsEnabled="{Binding CanChangeScriptProfile}">
+                        <icons:Codicon Kind="Edit" Width="{DynamicResource UiIconSm}" Height="{DynamicResource UiIconSm}" />
+                    </Button>
+                    <Button Grid.Column="4" Classes="skua-button small skua-danger-soft" Width="26" Padding="0" HorizontalContentAlignment="Center"
+                            ToolTip.Tip="Delete profile" Command="{Binding DeleteScriptProfileCommand}"
+                            IsEnabled="{Binding CanChangeScriptProfile}">
+                        <icons:Codicon Kind="Trash" Width="{DynamicResource UiIconSm}" Height="{DynamicResource UiIconSm}" />
+                    </Button>
+                </Grid>
+                <Button Classes="skua-button"
+                        Height="{DynamicResource UiControlHeight}"
+                        Padding="{DynamicResource UiButtonPadding}"
+                        HorizontalAlignment="Stretch"
+                        HorizontalContentAlignment="Center"
+                        Command="{Binding EditScriptConfigCommand}"
+                        IsEnabled="{Binding CanEditOptionsShown}">
+                    <TextBlock Text="Edit Script Options" FontSize="{DynamicResource UiFontSmall}" FontWeight="SemiBold" VerticalAlignment="Center" />
+                </Button>
+            </StackPanel>
             
             <Button Grid.Row="3" Grid.Column="0"
                     Classes="skua-button"

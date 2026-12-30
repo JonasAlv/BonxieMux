@@ -81,7 +81,7 @@ public sealed class ArmyControlCoordinator
             }
 
             var data = message.Queue
-                .Select(x => new Skua.Shared.Avalonia.Services.Scripts.ScriptPlaylistEntry { Path = x.Path, Id = x.Id, Name = x.Name })
+                .Select(x => new Skua.Shared.Avalonia.Services.Scripts.ScriptPlaylistEntry { Path = x.Path, Id = x.Id, Name = x.Name, OptionsProfile = x.OptionsProfile })
                 .ToList();
             BroadcastBus(new ArmyPlaylistMessage(JsonSerializer.Serialize(data)));
 
@@ -149,7 +149,7 @@ public sealed class ArmyControlCoordinator
         for (int i = 0; i < handles.Count; i++)
         {
             onProgress(i + 1, total);
-            _tabRegistry.PostIpcMessage(handles[i], SkuaIpcMessages.Login, IntPtr.Zero, IntPtr.Zero);
+            _tabRegistry.PostIpcMessage(handles[i], SkuaIpcMessages.Login, new IntPtr(1), IntPtr.Zero);
             await Task.Delay(2000);
         }
     }

@@ -53,6 +53,9 @@
                                     <MenuItem Header="Change Server for All..." Click="MenuItem_ChangeServerAll_Click" />
                                     <MenuItem Header="Accept Quest to All..." Click="MenuItem_AcceptQuest_Click" />
                                     <Separator />
+                                    <MenuItem x:Name="MenuSaveAllLogs" Header="Save All Logs..." Click="MenuItem_SaveAllLogs_Click"
+                                              ToolTip.Tip="Save the Script log of every client in this window to a folder." />
+                                    <Separator />
                                     <MenuItem x:Name="MiscOptionsMenu" Header="Misc Options">
                                         <MenuItem Header="Auto Anti-Lag" ToggleType="CheckBox" StaysOpenOnClick="True" IsChecked="{Binding AutoAntiLag, Mode=TwoWay}"
                                                   ToolTip.Tip="(Global) Applies Anti-Lag across all tabs automatically, following the focus and Grid View exclusions." />

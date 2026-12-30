@@ -272,7 +272,22 @@ public static class SyncFile
     public static bool IsOnline(SyncData data) =>
         data.LoggedIn && data.Pid > 0 && IsProcessAlive(data.Pid, data.LastModified > DateTime.MinValue ? data.LastModified : null);
 
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<(int Pid, DateTime Written), (bool Alive, long At)> _aliveCache = new();
+
     public static bool IsProcessAlive(int pid, DateTime? fileWriteTimeUtc = null)
+    {
+        var key = (pid, fileWriteTimeUtc ?? DateTime.MinValue);
+        long now = Environment.TickCount64;
+        if (_aliveCache.TryGetValue(key, out var cached) && (!cached.Alive || now - cached.At < 2000))
+            return cached.Alive;
+        if (_aliveCache.Count > 512)
+            _aliveCache.Clear();
+        bool alive = CheckProcessAlive(pid, fileWriteTimeUtc);
+        _aliveCache[key] = (alive, now);
+        return alive;
+    }
+
+    private static bool CheckProcessAlive(int pid, DateTime? fileWriteTimeUtc)
     {
         try
         {

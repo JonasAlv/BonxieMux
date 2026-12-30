@@ -1,5 +1,6 @@
 using CommunityToolkit.Mvvm.ComponentModel;
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using CommunityToolkit.Mvvm.Messaging;
 using CommunityToolkit.Mvvm.Messaging.Messages;
 using Skua.Core.Interfaces;
@@ -20,7 +21,8 @@ public partial class ScriptDrop : ObservableRecipient, IScriptDrop, IAsyncDispos
         Lazy<IScriptPlayer> player,
         Lazy<IScriptInventory> inventory,
         Lazy<IScriptBank> bank,
-        Lazy<IScriptCombat> combat)
+        Lazy<IScriptCombat> combat,
+        Lazy<IScriptTempInv> tempInv)
     {
         _lazySend = send;
         _lazyWait = wait;
@@ -31,16 +33,18 @@ public partial class ScriptDrop : ObservableRecipient, IScriptDrop, IAsyncDispos
         _lazyInventory = inventory;
         _bank = bank;
         _combat = combat;
+        _lazyTempInv = tempInv;
         _autoLootTask = Task.Run(AutoLootLoop);
 
         StrongReferenceMessenger.Default.Register<ScriptDrop, ItemDroppedMessage, int>(this, (int)MessageChannels.GameEvents, AddDrop);
         StrongReferenceMessenger.Default.Register<ScriptDrop, DropPickupResultMessage, int>(this, (int)MessageChannels.GameEvents, PickupResult);
-        StrongReferenceMessenger.Default.Register<ScriptDrop, ItemSoldMessage, int>(this, (int)MessageChannels.GameEvents, (r, _) => r._refusedIDs.Clear());
-        StrongReferenceMessenger.Default.Register<ScriptDrop, ItemBoughtMessage, int>(this, (int)MessageChannels.GameEvents, (r, _) => r._refusedIDs.Clear());
-        StrongReferenceMessenger.Default.Register<ScriptDrop, ItemAddedToBankMessage, int>(this, (int)MessageChannels.GameEvents, (r, _) => r._refusedIDs.Clear());
         StrongReferenceMessenger.Default.Register<ScriptDrop, QuestTurninMessage, int>(this, (int)MessageChannels.GameEvents, (r, _) => r._refusedIDs.Clear());
         StrongReferenceMessenger.Default.Register<ScriptDrop, LogoutMessage, int>(this, (int)MessageChannels.GameEvents, ClearDrops);
         StrongReferenceMessenger.Default.Register<ScriptDrop, ScriptStoppedMessage, int>(this, (int)MessageChannels.ScriptStatus, ScriptStopped);
+        // Held quantities the game reports changing: the next check reads them again instead of using the snapshot.
+        StrongReferenceMessenger.Default.Register<ScriptDrop, ItemSoldMessage, int>(this, (int)MessageChannels.GameEvents, (r, _) => r._held = null);
+        StrongReferenceMessenger.Default.Register<ScriptDrop, ItemBoughtMessage, int>(this, (int)MessageChannels.GameEvents, (r, _) => r._held = null);
+        // Not for items added to the bank: moving one there keeps the total, and a drop sent there is counted by PickupResult.
         Messenger.Register<ScriptDrop, PropertyChangedMessage<bool>>(this, OptionsChanged);
 
         _timerDrops = new(TimeSpan.FromMilliseconds(1000));
@@ -60,6 +64,8 @@ public partial class ScriptDrop : ObservableRecipient, IScriptDrop, IAsyncDispos
     private IScriptPlayer Player => _lazyPlayer.Value;
     private IFlashUtil Flash => _lazyFlash.Value;
     private IScriptInventory Inventory => _lazyInventory.Value;
+    private readonly Lazy<IScriptTempInv> _lazyTempInv;
+    private IScriptTempInv TempInv => _lazyTempInv.Value;
 
     private readonly PeriodicTimer _timerDrops;
     private Task? _taskDrops;
@@ -76,8 +82,10 @@ public partial class ScriptDrop : ObservableRecipient, IScriptDrop, IAsyncDispos
     public IEnumerable<string> ToPickup => _toPickup.Items;
     private readonly SynchronizedList<int> _toPickupIDs = new();
     public IEnumerable<int> ToPickupIDs => _toPickupIDs.Items;
-    // Refused drop IDs, with the free slots at the time of the refusal.
-    private readonly ConcurrentDictionary<int, (int Bag, int Misc)> _refusedIDs = new();
+    // Refused drop IDs, with the free slots and the quantity held (inventory + bank + temp) at the time of the refusal.
+    private readonly ConcurrentDictionary<int, Refusal> _refusedIDs = new();
+    private readonly record struct Refusal(int Bag, int Misc, int? Held, long At);
+    private TimeSpan _refusalRetryAfter = TimeSpan.FromMinutes(1);
     // Set only on the automatic loop, so its pickups stop waiting as soon as it is cancelled.
     private readonly AsyncLocal<CancellationToken?> _loopToken = new();
     private readonly SynchronizedList<ItemBase> _currentDropInfos = new();
@@ -114,13 +122,9 @@ public partial class ScriptDrop : ObservableRecipient, IScriptDrop, IAsyncDispos
             return false;
         if (CannotTake(drop) is not null)
             return false;
-        // The automatic loop only re-sends a refused drop once a slot has freed up; an explicit pickup always retries.
-        if (_loopToken.Value is not null && _refusedIDs.TryGetValue(drop.ID, out (int Bag, int Misc) refused))
-        {
-            (int bag, int misc) = FreeSlots();
-            if (bag <= refused.Bag && misc <= refused.Misc)
-                return false;
-        }
+        // The automatic loop does not re-send a refused drop until something that caused the refusal changed; an explicit pickup always retries.
+        if (_loopToken.Value is not null && _refusedIDs.TryGetValue(drop.ID, out Refusal refused) && !CanRetry(drop.ID, refused))
+            return false;
 
         _refusedIDs.TryRemove(drop.ID, out _);
         RecordPendingPickup(drop);
@@ -129,6 +133,89 @@ public partial class ScriptDrop : ObservableRecipient, IScriptDrop, IAsyncDispos
     }
 
     private (int Bag, int Misc) FreeSlots() => (Inventory.FreeSlots, Inventory.MiscFreeSlots);
+
+    private bool CanRetry(int id, Refusal refused)
+    {
+        if (Stopwatch.GetElapsedTime(refused.At) >= _refusalRetryAfter)
+            return true;
+        if (Held(id) is not { } held)
+            return false;
+        if (refused.Held is not { } heldThen)
+        {
+            _refusedIDs.TryUpdate(id, refused with { Held = held }, refused);
+            heldThen = held;
+        }
+        if (held != heldThen)
+            return true;
+        if (heldThen > 0)
+            return false;
+        (int bag, int misc) = FreeSlots();
+        return bag > refused.Bag || misc > refused.Misc;
+    }
+
+    private Refusal NewRefusal(int id)
+    {
+        (int bag, int misc) = FreeSlots();
+        return new(bag, misc, Held(id), Stopwatch.GetTimestamp());
+    }
+
+    private static readonly TimeSpan HeldSnapshotAge = TimeSpan.FromSeconds(5);
+    private sealed record HeldSnapshot(Dictionary<int, int> Quantities, long Taken);
+    private volatile HeldSnapshot? _held;
+    private int _heldRefreshing;
+
+    private int? Held(int id)
+    {
+        HeldSnapshot? snapshot = _held;
+        if (snapshot is null || Stopwatch.GetElapsedTime(snapshot.Taken) > HeldSnapshotAge)
+        {
+            if (Interlocked.CompareExchange(ref _heldRefreshing, 1, 0) == 0)
+            {
+                try
+                {
+                    _held = snapshot = TakeHeldSnapshot();
+                }
+                finally
+                {
+                    Volatile.Write(ref _heldRefreshing, 0);
+                }
+            }
+        }
+        return snapshot?.Quantities.GetValueOrDefault(id);
+    }
+
+    private void AddHeld(int id, int quantity)
+    {
+        while (_held is { } snapshot)
+        {
+            HeldSnapshot? updated = quantity > 0
+                ? snapshot with { Quantities = new(snapshot.Quantities) { [id] = snapshot.Quantities.GetValueOrDefault(id) + quantity } }
+                : null;
+            if (Interlocked.CompareExchange(ref _held, updated, snapshot) == snapshot)
+                return;
+        }
+    }
+
+    private HeldSnapshot TakeHeldSnapshot()
+    {
+        Dictionary<int, int> held = new();
+        void Add(IEnumerable<ItemBase>? items)
+        {
+            if (items is null)
+                return;
+            HashSet<int> seen = new();
+            foreach (ItemBase item in items)
+            {
+                if (seen.Add(item.ID))
+                    held[item.ID] = held.GetValueOrDefault(item.ID) + item.Quantity;
+            }
+        }
+
+        Add(Inventory.Items);
+        Add(_bank.Value.Items);
+        Add(TempInv.Items);
+        return new(held, Stopwatch.GetTimestamp());
+    }
 
     private void PickupEach(IEnumerable<ItemBase> drops)
     {
@@ -189,10 +276,7 @@ public partial class ScriptDrop : ObservableRecipient, IScriptDrop, IAsyncDispos
 
     private bool WaitingForSlot(ItemBase drop)
     {
-        if (!_refusedIDs.TryGetValue(drop.ID, out (int Bag, int Misc) refused))
-            return false;
-        (int bag, int misc) = FreeSlots();
-        return bag <= refused.Bag && misc <= refused.Misc;
+        return _refusedIDs.TryGetValue(drop.ID, out Refusal refused) && !CanRetry(drop.ID, refused);
     }
 
     public void PickupAll(bool skipWait = false)
@@ -461,13 +545,17 @@ public partial class ScriptDrop : ObservableRecipient, IScriptDrop, IAsyncDispos
 
         if (!message.Success)
         {
-            recipient._refusedIDs[message.ItemID] = recipient.FreeSlots();
+            // A late refusal for a request that overlapped one the server accepted: the drop is already taken.
+            if (!recipient._currentDropInfos.Items.Any(d => d.ID == message.ItemID))
+                return;
+            recipient._refusedIDs[message.ItemID] = recipient.NewRefusal(message.ItemID);
             return;
         }
 
         ItemBase? pickedDrop = recipient.CurrentDropInfos.FirstOrDefault(d => d.ID == message.ItemID);
         recipient.ClearFullStackMark(message.ItemID, pickedDrop?.Name ?? removedName);
         recipient._refusedIDs.TryRemove(message.ItemID, out _);
+        recipient.AddHeld(message.ItemID, message.Quantity);
         recipient._currentDropInfos.Remove(d => d.ID == message.ItemID);
         recipient.OnPropertyChanged(nameof(recipient.CurrentDropInfos));
         recipient.OnPropertyChanged(nameof(recipient.CurrentDrops));
@@ -478,6 +566,7 @@ public partial class ScriptDrop : ObservableRecipient, IScriptDrop, IAsyncDispos
         Interlocked.Exchange(ref recipient._bankLoadTriedTicks, 0);
         Interlocked.Increment(ref recipient._lootSession);
         recipient.ClearRefusedAndFullStack();
+        recipient._held = null;
         recipient._pendingPickups.Clear();
         Volatile.Write(ref recipient._lastPickup, null);
         recipient._currentDropInfos.Clear();

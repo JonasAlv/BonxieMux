@@ -16,6 +16,7 @@ public sealed record ClientLaunchRequest
     public string? LoadScriptPath { get; init; }
     public string? PlaylistPath { get; init; }
     public string? ScriptOptionsStorage { get; init; }
+    public string? ScriptOptionsProfile { get; init; }
     public string? HostInstanceId { get; init; }
     public string? GridBatchId { get; init; }
     public bool ExitOnScriptStop { get; init; }

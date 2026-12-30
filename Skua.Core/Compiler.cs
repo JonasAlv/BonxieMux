@@ -21,93 +21,29 @@ public class Compiler : CSharpScriptExecution
     private static readonly TimeSpan _cleanupThrottle = TimeSpan.FromMinutes(5);
     private static DateTime _lastCleanupTime = DateTime.MinValue;
     private static readonly object _cleanupLock = new();
-    private static readonly CSharpCompilationOptions _compilationOptions = new(
-        OutputKind.DynamicallyLinkedLibrary,
-        optimizationLevel: OptimizationLevel.Release,
-        concurrentBuild: true,
-        deterministic: true,
-        reportSuppressedDiagnostics: false);
-    private static readonly CSharpParseOptions _parseOptions = new(
-        LanguageVersion.Latest,
-        DocumentationMode.None);
-    private static readonly SyntaxTree? _nonWindowsFormsStubTree = OperatingSystem.IsWindows()
-        ? null
-        : CSharpSyntaxTree.ParseText("""
-            namespace System.Windows.Forms
-            {
-                internal enum FormStartPosition { Manual, CenterScreen, WindowsDefaultLocation, WindowsDefaultBounds, CenterParent }
-                internal enum FormBorderStyle { None, FixedSingle, Fixed3D, FixedDialog, Sizable, FixedToolWindow, SizableToolWindow }
-                internal enum DockStyle { None, Top, Bottom, Left, Right, Fill }
-                internal enum ProgressBarStyle { Blocks, Continuous, Marquee }
-                internal enum DialogResult { None, OK, Cancel, Abort, Retry, Ignore, Yes, No }
-                internal enum MessageBoxButtons { OK, OKCancel, AbortRetryIgnore, YesNoCancel, YesNo, RetryCancel }
-                internal enum MessageBoxIcon { None, Hand, Question, Exclamation, Asterisk, Stop, Error, Warning, Information }
-
-                internal delegate void MethodInvoker();
-                internal class PaintEventArgs : EventArgs { public object? Graphics { get; } }
-                internal delegate void PaintEventHandler(object? sender, PaintEventArgs e);
-
-                internal class Control : IDisposable
-                {
-                    public string Text { get; set; } = string.Empty;
-                    public System.Drawing.Size Size { get; set; }
-                    public DockStyle Dock { get; set; }
-                    public int Width { get; set; }
-                    public int Height { get; set; }
-                    public System.Drawing.Color ForeColor { get; set; }
-                    public System.Drawing.Color BackColor { get; set; }
-                    public ControlCollection Controls { get; } = new();
-                    public event PaintEventHandler? Paint { add { } remove { } }
-                    public object? Invoke(Delegate method) => method.DynamicInvoke();
-                    public virtual void Dispose() { }
-                    public class ControlCollection
-                    {
-                        public void Add(Control? value) { }
-                    }
-                }
-
-                internal class Form : Control
-                {
-                    public FormStartPosition StartPosition { get; set; }
-                    public FormBorderStyle FormBorderStyle { get; set; }
-                    public bool MaximizeBox { get; set; }
-                    public bool MinimizeBox { get; set; }
-                    public event EventHandler? Shown { add { } remove { } }
-                    public void Show() { }
-                    public DialogResult ShowDialog() => DialogResult.None;
-                    public void Close() { }
-                }
-
-                internal class ProgressBar : Control
-                {
-                    public int Minimum { get; set; }
-                    public int Maximum { get; set; }
-                    public int Value { get; set; }
-                    public ProgressBarStyle Style { get; set; }
-                }
-
-                internal static class Application
-                {
-                    public static void Run(Form mainForm) { }
-                    public static void DoEvents() { }
-                    public static void Exit() { }
-                }
-
-                internal static class MessageBox
-                {
-                    public static DialogResult Show(string text, string caption = "", MessageBoxButtons buttons = MessageBoxButtons.OK, MessageBoxIcon icon = MessageBoxIcon.None) => DialogResult.OK;
-                }
-            }
-            """, _parseOptions);
-
-    private static IEnumerable<SyntaxTree> WithPlatformStubs(SyntaxTree tree)
-        => _nonWindowsFormsStubTree is null ? [tree] : [tree, _nonWindowsFormsStubTree];
+    private readonly HashSet<string> _referencePaths = new(StringComparer.OrdinalIgnoreCase);
     private readonly object _namespaceCacheLock = new();
     private string? _cachedNamespacePrefix = null;
     private int _lastNamespaceHash = 0;
 
     private static readonly ConcurrentDictionary<int, string> _compiledRegistry = new();
     private static readonly ConcurrentDictionary<string, WeakReference<Assembly>> _loadedAssemblies = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Adds assemblies by path without opening them: they are only read if this compiler really has to compile.
+    /// A name that is not an existing file is looked up next to the .NET runtime.
+    /// </summary>
+    public void AddReferencePaths(IEnumerable<string> paths)
+    {
+        foreach (string path in paths)
+        {
+            string file = Path.GetFullPath(path);
+            if (!File.Exists(file))
+                file = Path.Combine(Path.GetDirectoryName(typeof(object).Assembly.Location)!, Path.GetFileName(path));
+            if (File.Exists(file))
+                _referencePaths.Add(file);
+        }
+    }
 
     public static bool FastVerifyAssembly(string path)
     {
@@ -273,12 +209,12 @@ public class Compiler : CSharpScriptExecution
         ClearErrors();
         string sourceWithNamespaces = PrependNamespaces(source);
 
-        SyntaxTree tree = CSharpSyntaxTree.ParseText(sourceWithNamespaces.Trim(), _parseOptions);
+        SyntaxTree tree = CSharpSyntaxTree.ParseText(sourceWithNamespaces.Trim(), ScriptEmitter.ParseOptions);
 
         CSharpCompilation compilation = CSharpCompilation.Create(GeneratedClassName + ".cs")
-            .WithOptions(_compilationOptions)
-            .WithReferences(References)
-            .AddSyntaxTrees(WithPlatformStubs(tree));
+            .WithOptions(ScriptEmitter.CompilationOptions)
+            .WithReferences(References.Concat(ScriptEmitter.LoadReferences(_referencePaths)))
+            .AddSyntaxTrees(ScriptEmitter.WithPlatformStubs(tree));
 
         if (SaveGeneratedCode)
             GeneratedClassCode = sourceWithNamespaces;
@@ -548,41 +484,27 @@ public class Compiler : CSharpScriptExecution
     {
         ClearErrors();
 
-        SyntaxTree tree = CSharpSyntaxTree.ParseText(source.Trim(), _parseOptions);
-
-        string fileName = Path.GetFileNameWithoutExtension(outputPath);
-        int lastDash = fileName.LastIndexOf('-');
-        string assemblyName = lastDash > 0 ? fileName[(lastDash + 1)..] : fileName;
-
-        CSharpCompilation compilation = CSharpCompilation.Create(assemblyName)
-            .WithOptions(_compilationOptions)
-            .WithReferences(References)
-            .AddSyntaxTrees(WithPlatformStubs(tree));
-
         if (SaveGeneratedCode)
             GeneratedClassCode = source;
 
-        string tempPath = $"{outputPath}.{Environment.ProcessId}.{Guid.NewGuid():N}.tmp";
-        try
+        HashSet<string> referencePaths = new(_referencePaths, StringComparer.OrdinalIgnoreCase);
+        foreach (PortableExecutableReference reference in References.OfType<PortableExecutableReference>())
         {
-            using (FileStream codeStream = new(tempPath, FileMode.Create, FileAccess.Write, FileShare.None))
-            {
-                if (!EmitCompilationToStream(compilation, codeStream))
-                    return false;
-            }
+            if (!string.IsNullOrEmpty(reference.FilePath) && File.Exists(reference.FilePath))
+                referencePaths.Add(reference.FilePath);
+        }
 
-            File.Move(tempPath, outputPath, overwrite: true);
+        CompilerWorker.Result? result = CompilerWorker.TryCompile(source, outputPath, CompileWithDebug, referencePaths);
+        string? error = result is null
+            ? ScriptEmitter.Emit(source, outputPath, CompileWithDebug, ScriptEmitter.LoadReferences(referencePaths))
+            : result.Error;
+        if (error is null)
             return true;
-        }
-        catch (Exception ex)
-        {
-            SetErrors(ex);
-            return false;
-        }
-        finally
-        {
-            try { if (File.Exists(tempPath)) File.Delete(tempPath); } catch { }
-        }
+
+        ErrorType = ExecutionErrorTypes.Compilation;
+        ErrorMessage = error;
+        SetErrors(new ApplicationException(ErrorMessage));
+        return false;
     }
 
     private static void TryRunCleanup()

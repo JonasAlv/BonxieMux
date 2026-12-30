@@ -96,6 +96,7 @@ public static class Services
         services.AddSingleton<IAuraMonitorService, AuraMonitorService>();
         services.AddSingleton<IJunkService, JunkService>();
         services.AddSingleton<ILoadoutService, LoadoutService>();
+        services.AddSingleton<IScriptOptionProfileResolver, Skua.App.Avalonia.Services.ScriptOptionProfileResolver>();
 
         return services;
     }

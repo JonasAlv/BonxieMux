@@ -877,7 +877,7 @@ public partial class ScriptInterface
                 bool silent = scriptManager.SilentConfig;
                 scriptManager.SilentConfig = true;
                 Exception? error;
-                try { error = await scriptManager.StartScript(); }
+                try { error = await scriptManager.StartScriptWithLastOptions(); }
                 finally { scriptManager.SilentConfig = silent; }
                 if (error is not null)
                 {

@@ -288,6 +288,11 @@ public class UnifiedSettingsService : ISettingsService, IDisposable
                 _root = SettingsRoot.CreateDefaults();
             }
         }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Console.WriteLine($"Settings file could not be read, using defaults for now: {ex.Message}");
+            _root = SettingsRoot.CreateDefaults();
+        }
         catch (Exception ex)
         {
             Console.WriteLine($"Error loading settings: {ex.Message}");
@@ -355,10 +360,9 @@ public class UnifiedSettingsService : ISettingsService, IDisposable
         {
             if (File.Exists(ClientFileSources.SkuaSettingsDIR))
             {
-                string backupPath = ClientFileSources.SkuaSettingsDIR + ".corrupt";
-                File.Copy(ClientFileSources.SkuaSettingsDIR, backupPath, overwrite: true);
+                string backupPath = $"{ClientFileSources.SkuaSettingsDIR}.corrupt-{DateTime.Now:yyyyMMdd-HHmmss-fff}";
+                File.Move(ClientFileSources.SkuaSettingsDIR, backupPath, overwrite: false);
                 ClientFileSources.RestrictFilePermissions(backupPath);
-                File.Delete(ClientFileSources.SkuaSettingsDIR);
             }
         }
         catch { }

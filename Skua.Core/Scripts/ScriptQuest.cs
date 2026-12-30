@@ -8,6 +8,7 @@ using Skua.Core.Messaging;
 using Skua.Core.Models;
 using Skua.Core.Models.Items;
 using Skua.Core.Models.Quests;
+using Skua.Core.Services;
 using Skua.Core.Utils;
 
 namespace Skua.Core.Scripts;
@@ -73,8 +74,39 @@ public partial class ScriptQuest : ObservableRecipient, IScriptQuest, IDisposabl
 
     public int RegisterCompleteInterval { get; set; } = 2000;
 
-    [ObjectBinding("world.questTree", Default = "new()")]
-    private Dictionary<int, Quest> _quests = new();
+    private readonly FlashListReader _questsReader = new("world.questTree", "quests");
+
+    // Parsed again on every read: scripts get quests they can change without changing the next read.
+    public Dictionary<int, Quest> Quests
+    {
+        get
+        {
+            try
+            {
+                string? json = _questsReader.ReadJson(Flash);
+                if (string.IsNullOrWhiteSpace(json) || json is "null" or "undefined")
+                    return new();
+                try
+                {
+                    return JsonConvert.DeserializeObject<Dictionary<int, Quest>>(json) ?? new();
+                }
+                catch
+                {
+                    _questsReader.Forget(json); // so the next read gets the full tree again, not "=" and the same text
+                    throw;
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch
+            {
+                // As before (the binding's default): an unreadable quest tree reads as no quests.
+                return new();
+            }
+        }
+    }
 
     private List<Quest>? _cachedTree;
     private long _lastTreeUpdate;
@@ -710,12 +742,7 @@ public partial class ScriptQuest : ObservableRecipient, IScriptQuest, IDisposabl
             if (_cacheLoaded)
                 return;
 
-            string skuaQuestFile = File.ReadAllText(ClientFileSources.SkuaQuestsFile);
-            List<QuestData>? questList = JsonConvert.DeserializeObject<List<QuestData>>(skuaQuestFile);
-            if (questList != null)
-            {
-                CachedDictionary = questList.ToDictionary(x => x.ID, x => x);
-            }
+            CachedDictionary = QuestDataFile.Load(ClientFileSources.SkuaQuestsFile).ToDictionary(x => x.ID, x => x);
             _cacheLoaded = true;
         }
     }

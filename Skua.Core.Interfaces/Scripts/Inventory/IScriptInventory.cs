@@ -13,6 +13,14 @@ public interface IScriptInventory : ICanEquip
     bool HasCategories { get; }
 
     /// <summary>
+    /// The class the player has on. Goes by the server's last word on it (its equip packet or the class flagged in
+    /// the last inventory load), because the client's own flag can fall behind after a class change; falls back to
+    /// the client's flag when the server said nothing this session.
+    /// </summary>
+    /// <remarks>The default (for other implementations) is the client's flag, as before.</remarks>
+    InventoryItem? EquippedClass => Items?.Find(i => i.Category == ItemCategory.Class && i.Equipped);
+
+    /// <summary>
     /// Only the equipped items. Unlike <see cref="IItemContainer{T}.Items"/> this doesn't serialize the whole
     /// inventory (which is slow in the game player), so prefer it for anything that only cares about equipment.
     /// </summary>
