@@ -2,8 +2,6 @@ name: Release BonxieMux
 
 on:
   push:
-    branches:
-      - main
     tags:
       - 'v*'
   workflow_dispatch:
@@ -78,7 +76,7 @@ jobs:
             sudo apt-get install -y --no-install-recommends python3-pil
           fi
 
-      - name: Determine Version Tag
+      - name: Determine & Verify Version Tag
         id: get_version
         env:
           REF_TYPE: ${{ github.ref_type }}
@@ -98,6 +96,11 @@ jobs:
             exit 1
           fi
           VERSION="${TAG#v}"
+          if [ "$VERSION" != "$APP_VERSION" ]; then
+            echo "Error: release tag '$TAG' ($VERSION) does not match Directory.Build.props Version ('$APP_VERSION')." >&2
+            exit 1
+          fi
+          echo "Verified BonxieMux Version=$APP_VERSION, SkuaPlayerVersion=$SKUA_PLAYER_VERSION, Tag=$TAG"
           printf 'tag=%s\n' "$TAG" >> "$GITHUB_OUTPUT"
           printf 'version=%s\n' "$VERSION" >> "$GITHUB_OUTPUT"
           echo "Building release for tag: $TAG (version: $VERSION)"
