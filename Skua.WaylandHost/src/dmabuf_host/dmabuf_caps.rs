@@ -145,15 +145,30 @@ fn probe_host_dmabuf_caps() -> DmabufCaps {
         probe.entries.retain(|&(_, m)| m == 0 || m == MOD_INVALID);
     }
 
-    // Always ensure LINEAR and MOD_INVALID are present as fallbacks after native tiled/compressed modifiers.
-    for &(fmt, modifier) in &[
-        (DRM_FORMAT_XRGB8888, 0u64),
-        (DRM_FORMAT_ARGB8888, 0u64),
-        (DRM_FORMAT_XRGB8888, MOD_INVALID),
-        (DRM_FORMAT_ARGB8888, MOD_INVALID),
-    ] {
-        probe.push_unique(fmt, modifier);
+    // Only fall back to LINEAR / MOD_INVALID if the host compositor advertised no modifiers.
+    if probe.entries.is_empty() {
+        for &(fmt, modifier) in &[
+            (DRM_FORMAT_XRGB8888, 0u64),
+            (DRM_FORMAT_ARGB8888, 0u64),
+            (DRM_FORMAT_XRGB8888, MOD_INVALID),
+            (DRM_FORMAT_ARGB8888, MOD_INVALID),
+        ] {
+            probe.push_unique(fmt, modifier);
+        }
     }
+
+    let sample: Vec<String> = probe
+        .entries
+        .iter()
+        .take(4)
+        .map(|(f, m)| format!("0x{f:08x}:0x{m:016x}"))
+        .collect();
+    eprintln!(
+        "[WaylandDmabuf] host caps: count={} main_dev={} sample=[{}]",
+        probe.entries.len(),
+        probe.main_device.is_some(),
+        sample.join(", ")
+    );
 
     let main_device = probe.main_device.or_else(|| {
         let dev_id: u64 = std::fs::metadata("/dev/dri/renderD128")
