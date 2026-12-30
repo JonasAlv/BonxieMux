@@ -216,6 +216,7 @@ internal sealed class DmabufSkiaRenderer
 
     private bool _loggedNullGrContext;
     private bool _loggedDmabufFail;
+    private bool _loggedFirstFrame;
 
     public bool StretchToFill { get; set; }
     public bool ForceScaleToBounds { get; set; }
@@ -305,9 +306,15 @@ internal sealed class DmabufSkiaRenderer
 
             ulong lastSeq = LastSeq;
             ulong acquiredSeq = 0;
-            if (BonxieWaylandNative.FrameSeq(_waylandHost) != lastSeq)
+            ulong hostSeq = BonxieWaylandNative.FrameSeq(_waylandHost);
+            if (hostSeq != lastSeq)
             {
                 int peekKind = BonxieWaylandNative.PeekFrame(_waylandHost, out ulong seq, out ulong bufferId, out uint fw, out uint fh);
+                if (!_loggedFirstFrame && seq != 0)
+                {
+                    _loggedFirstFrame = true;
+                    Console.Error.WriteLine($"[WaylandDmabuf] First frame: kind={peekKind} seq={seq} size={fw}x{fh} buf={bufferId}");
+                }
                 if (peekKind == 2 && seq != lastSeq)
                 {
                     if (TryImportLatestShm(_waylandHost, lastSeq, out ulong importedSeq))

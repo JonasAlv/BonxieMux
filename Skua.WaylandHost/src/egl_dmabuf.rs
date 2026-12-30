@@ -230,6 +230,13 @@ pub unsafe extern "C" fn bonxie_wl_import_dmabuf_texture(
     for (i, p) in frame.planes.iter().take(count).enumerate() {
         plane_specs[i] = (p.fd.as_raw_fd(), p.offset, p.stride, p.modifier);
     }
+    // Wait briefly for the DMA-BUF implicit fence so cross-API Vulkan producers finish writing before EGL/GL samples it.
+    let mut pfd = libc::pollfd {
+        fd: plane_specs[0].0,
+        events: libc::POLLIN,
+        revents: 0,
+    };
+    let _ = libc::poll(&mut pfd, 1, 16);
 
     let attribs = build_dmabuf_attribs(
         frame.width,

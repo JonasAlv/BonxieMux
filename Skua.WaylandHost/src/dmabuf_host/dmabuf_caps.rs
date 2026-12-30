@@ -140,11 +140,8 @@ fn probe_host_dmabuf_caps() -> DmabufCaps {
         }
     }
 
-    // NVIDIA block-linear modifiers (vendor 0x03) can fail or render black when imported cross-API
-    // from Vulkan into Skia's OpenGL/EGL context; force LINEAR + MOD_INVALID when NVIDIA is detected.
-    let force_linear = std::env::var("BONXIE_WL_LINEAR_DMABUF").as_deref() == Ok("1")
-        || probe.entries.iter().any(|&(_, m)| (m >> 56) == 0x03);
-    if force_linear {
+    // Opt-in linear-only mode for debugging cross-API DMA-BUF modifier issues.
+    if std::env::var("BONXIE_WL_LINEAR_DMABUF").as_deref() == Ok("1") {
         probe.entries.retain(|&(_, m)| m == 0 || m == MOD_INVALID);
     }
 
