@@ -159,7 +159,9 @@ internal sealed unsafe class WaylandSessionAdapter : IDisposable
     {
         try
         {
-            var (handle, socket) = BonxieWaylandNative.StartHost(width, height, true);
+            bool enableDmabuf = !string.Equals(Environment.GetEnvironmentVariable("BONXIE_WL_DISABLE_DMABUF"), "1", StringComparison.Ordinal)
+            && new Skua.App.Avalonia.Services.MugetsuConfigStore().ReadGraphicsApiIndex() != 1;
+        var (handle, socket) = BonxieWaylandNative.StartHost(width, height, enableDmabuf);
             if (handle != IntPtr.Zero)
             {
                 lock (s_liveHostsGate)

@@ -21,12 +21,13 @@ pub struct BonxieWlHost {
 pub unsafe extern "C" fn bonxie_wl_start(
     width: u32,
     height: u32,
-    _enable_dmabuf: u8,
+    enable_dmabuf: u8,
     socket_buf: *mut u8,
     socket_buf_len: usize,
 ) -> *mut BonxieWlHost {
     let id = Uuid::new_v4();
-    let Ok(inner) = DmabufHost::start(id, width.max(320), height.max(240)) else {
+    let Ok(inner) = DmabufHost::start(id, width.max(320), height.max(240), enable_dmabuf != 0)
+    else {
         return std::ptr::null_mut();
     };
     if !socket_buf.is_null() && socket_buf_len > 0 {

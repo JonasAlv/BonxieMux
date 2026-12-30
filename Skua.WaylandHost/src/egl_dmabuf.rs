@@ -39,6 +39,7 @@ type GlGenTexturesFn = unsafe extern "C" fn(i32, *mut u32);
 type GlDeleteTexturesFn = unsafe extern "C" fn(i32, *const u32);
 type GlBindTextureFn = unsafe extern "C" fn(u32, u32);
 type GlTexParameteriFn = unsafe extern "C" fn(u32, u32, i32);
+type GlGetErrorFn = unsafe extern "C" fn() -> u32;
 
 struct EglProcs {
     get_current_display: EglGetCurrentDisplayFn,
@@ -50,6 +51,7 @@ struct EglProcs {
     delete_textures: GlDeleteTexturesFn,
     bind_texture: GlBindTextureFn,
     tex_parameteri: GlTexParameteriFn,
+    get_error: Option<GlGetErrorFn>,
 }
 
 static EGL_PROCS: OnceLock<Option<EglProcs>> = OnceLock::new();
@@ -93,6 +95,7 @@ fn get_egl_procs() -> Option<&'static EglProcs> {
                 let del_tex_sym = resolve_gl_proc(get_proc_address, b"glDeleteTextures\0");
                 let bind_tex_sym = resolve_gl_proc(get_proc_address, b"glBindTexture\0");
                 let tex_param_sym = resolve_gl_proc(get_proc_address, b"glTexParameteri\0");
+                let get_error_sym = resolve_gl_proc(get_proc_address, b"glGetError\0");
 
                 if create_sym.is_null()
                     || destroy_sym.is_null()
@@ -115,6 +118,11 @@ fn get_egl_procs() -> Option<&'static EglProcs> {
                     delete_textures: std::mem::transmute::<*mut libc::c_void, GlDeleteTexturesFn>(del_tex_sym),
                     bind_texture: std::mem::transmute::<*mut libc::c_void, GlBindTextureFn>(bind_tex_sym),
                     tex_parameteri: std::mem::transmute::<*mut libc::c_void, GlTexParameteriFn>(tex_param_sym),
+                    get_error: if get_error_sym.is_null() {
+                        None
+                    } else {
+                        Some(std::mem::transmute::<*mut libc::c_void, GlGetErrorFn>(get_error_sym))
+                    },
                 })
             }
         })
@@ -246,12 +254,28 @@ pub unsafe extern "C" fn bonxie_wl_import_dmabuf_texture(
         return -1;
     }
 
+    if let Some(gl_get_error) = procs.get_error {
+        while gl_get_error() != 0 {}
+    }
     (procs.bind_texture)(GL_TEXTURE_2D, tex);
     (procs.tex_parameteri)(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
     (procs.tex_parameteri)(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
     (procs.tex_parameteri)(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
     (procs.tex_parameteri)(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
     (procs.image_target_texture_2d)(GL_TEXTURE_2D, img);
+    if let Some(gl_get_error) = procs.get_error {
+        let err = gl_get_error();
+        if err != 0 {
+            eprintln!(
+                "[WaylandDmabuf] glEGLImageTargetTexture2DOES failed with GL error 0x{err:04X} for {}x{} fourcc=0x{:08X}",
+                frame.width, frame.height, frame.fourcc
+            );
+            (procs.bind_texture)(GL_TEXTURE_2D, 0);
+            (procs.delete_textures)(1, &tex);
+            (procs.destroy_image_khr)(display, img);
+            return -1;
+        }
+    }
 
     *out_seq = published.serial;
     *out_buffer_id = frame.id;

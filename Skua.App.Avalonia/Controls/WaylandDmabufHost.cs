@@ -272,16 +272,14 @@ internal sealed class DmabufSkiaRenderer
         SKCanvas canvas = lease.SkCanvas;
         GRContext? grContext = lease.GrContext;
         SKRect dstRect = new(0f, 0f, (float)size.Width, (float)size.Height);
-        if (grContext == null)
-        {
-            canvas.DrawRect(dstRect, _blackPaint);
-            return;
-        }
 
-        while (s_retiredRenderers.TryDequeue(out DmabufSkiaRenderer? retired))
-            retired.CleanupOnRenderThread(grContext.Handle);
-        while (s_purgeQueue.TryDequeue(out DmabufSkiaRenderer? toPurge))
-            toPurge.PurgeIfHiddenOnRenderThread(grContext.Handle);
+        if (grContext != null)
+        {
+            while (s_retiredRenderers.TryDequeue(out DmabufSkiaRenderer? retired))
+                retired.CleanupOnRenderThread(grContext.Handle);
+            while (s_purgeQueue.TryDequeue(out DmabufSkiaRenderer? toPurge))
+                toPurge.PurgeIfHiddenOnRenderThread(grContext.Handle);
+        }
 
         bool hasMore = false;
         lock (_hostLock)
@@ -289,9 +287,12 @@ internal sealed class DmabufSkiaRenderer
             if (_disposed || _waylandHost == IntPtr.Zero)
                 return;
 
-            if (_lastGrContextHandle != IntPtr.Zero && _lastGrContextHandle != grContext.Handle)
-                ClearCache(sameGrContext: false);
-            _lastGrContextHandle = grContext.Handle;
+            if (grContext != null)
+            {
+                if (_lastGrContextHandle != IntPtr.Zero && _lastGrContextHandle != grContext.Handle)
+                    ClearCache(sameGrContext: false);
+                _lastGrContextHandle = grContext.Handle;
+            }
 
             ulong lastSeq = LastSeq;
             ulong acquiredSeq = 0;
@@ -305,7 +306,8 @@ internal sealed class DmabufSkiaRenderer
                 }
                 else if (peekKind == 1 && seq != lastSeq)
                 {
-                    if (bufferId != 0
+                    if (grContext != null
+                        && bufferId != 0
                         && _bufferCache.TryGetValue(bufferId, out CachedDmabufImage? cached)
                         && cached.Width == fw
                         && cached.Height == fh)
@@ -316,9 +318,15 @@ internal sealed class DmabufSkiaRenderer
                         Volatile.Write(ref _lastSeq, (long)seq);
                         acquiredSeq = seq;
                     }
-                    else if (TryImportLatestDmabuf(grContext, _waylandHost, lastSeq, out ulong importedSeq))
+                    else if (grContext != null && TryImportLatestDmabuf(grContext, _waylandHost, lastSeq, out ulong importedSeq))
                     {
                         acquiredSeq = importedSeq;
+                    }
+                    else
+                    {
+                        // Ack failed DMA-BUF frames so wl_buffer.release is still sent and the producer does not stall.
+                        Volatile.Write(ref _lastSeq, (long)seq);
+                        acquiredSeq = seq;
                     }
                 }
             }
@@ -367,7 +375,7 @@ internal sealed class DmabufSkiaRenderer
                     }
                     else
                     {
-                        grContext.Flush();
+                        grContext?.Flush();
                     }
                 }
             }

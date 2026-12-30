@@ -132,7 +132,12 @@ pub struct DmabufHost {
 }
 
 impl DmabufHost {
-    pub fn start(session_id: Uuid, width: u32, height: u32) -> anyhow::Result<Self> {
+    pub fn start(
+        session_id: Uuid,
+        width: u32,
+        height: u32,
+        enable_dmabuf: bool,
+    ) -> anyhow::Result<Self> {
         let socket_name = format!("beyond-wl-{}", session_id.simple());
         let runtime_dir = std::env::var_os("XDG_RUNTIME_DIR")
             .map(PathBuf::from)
@@ -183,6 +188,7 @@ impl DmabufHost {
                     stop_clone,
                     width,
                     height,
+                    enable_dmabuf,
                 );
             })?;
 
@@ -519,6 +525,7 @@ fn run_dmabuf_loop(
     stop: Arc<AtomicBool>,
     width: u32,
     height: u32,
+    enable_dmabuf: bool,
 ) {
     let Ok(mut display) = Display::<DmabufState>::new() else {
         warn!("Failed to create Wayland DMA-BUF Display");
@@ -527,7 +534,9 @@ fn run_dmabuf_loop(
     let dh = display.handle();
     dh.create_global::<DmabufState, WlCompositor, _>(4, ());
     dh.create_global::<DmabufState, WlShm, _>(1, ());
-    dh.create_global::<DmabufState, ZwpLinuxDmabufV1, _>(4, ());
+    if enable_dmabuf {
+        dh.create_global::<DmabufState, ZwpLinuxDmabufV1, _>(4, ());
+    }
     dh.create_global::<DmabufState, XdgWmBase, _>(2, ());
     dh.create_global::<DmabufState, WlSeat, _>(5, ());
     dh.create_global::<DmabufState, WlOutput, _>(3, ());
