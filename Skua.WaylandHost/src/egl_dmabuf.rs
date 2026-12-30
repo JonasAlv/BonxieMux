@@ -1,6 +1,7 @@
 use std::ffi::c_void;
 use std::os::fd::AsRawFd;
 use std::ptr::null_mut;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 use crate::BonxieWlHost;
@@ -635,9 +636,11 @@ pub unsafe extern "C" fn bonxie_wl_import_dmabuf_texture(
     (procs.image_target_texture_2d)(GL_TEXTURE_2D, img);
 
     let mut rc = 1i32;
+    let mut first_err = 0u32;
     if let Some(gl_get_error) = procs.get_error {
         let err = gl_get_error();
         if err != 0 {
+            first_err = err;
             (procs.bind_texture)(GL_TEXTURE_2D, 0);
             if !blit_external_egl_image_to_2d(procs, img, tex, frame.width, frame.height, true) {
                 eprintln!(
@@ -650,6 +653,23 @@ pub unsafe extern "C" fn bonxie_wl_import_dmabuf_texture(
             }
             rc = 2;
         }
+    }
+
+    static LOGGED_IMPORT: AtomicBool = AtomicBool::new(false);
+    if !LOGGED_IMPORT.swap(true, Ordering::Relaxed) {
+        eprintln!(
+            "[WaylandDmabuf] import seq={} {}x{} fourcc=0x{:08X} planes={} mod0=0x{:016X} stride0={} off0={} rc={} gl2d_err=0x{:04X}",
+            published.serial,
+            frame.width,
+            frame.height,
+            frame.fourcc,
+            count,
+            plane_specs[0].3,
+            plane_specs[0].2,
+            plane_specs[0].1,
+            rc,
+            first_err
+        );
     }
 
     *out_seq = published.serial;
