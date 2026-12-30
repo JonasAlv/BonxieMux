@@ -13,7 +13,7 @@ pub(super) struct DmabufCaps {
 }
 
 fn probe_host_dmabuf_caps() -> DmabufCaps {
-    use std::io::Read;
+    use std::os::fd::AsRawFd;
     use wayland_client::protocol::wl_registry as c_reg;
     use wayland_client::{Connection, Dispatch as CDispatch, QueueHandle};
     use wayland_protocols::wp::linux_dmabuf::zv1::client::{
@@ -110,16 +110,36 @@ fn probe_host_dmabuf_caps() -> DmabufCaps {
                     }
                 }
                 c_fb::Event::FormatTable { fd, size } => {
-                    let mut file = std::fs::File::from(fd);
-                    let mut buf = vec![0u8; size as usize];
-                    if file.read_exact(&mut buf).is_ok() {
-                        for chunk in buf.as_chunks::<16>().0 {
-                            let fmt = u32::from_ne_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
-                            let modifier = u64::from_ne_bytes([
-                                chunk[8], chunk[9], chunk[10], chunk[11], chunk[12], chunk[13],
-                                chunk[14], chunk[15],
-                            ]);
-                            state.push_unique(fmt, modifier);
+                    let len = size as usize;
+                    if len >= 16 {
+                        // Wayland zwp_linux_dmabuf_feedback_v1 requires mmap(MAP_PRIVATE) on format_table;
+                        // read() advances the compositor's shared memfd offset to EOF for subsequent launches.
+                        // SAFETY: Mapping `len` read-only private bytes from a valid compositor-supplied memfd.
+                        let ptr = unsafe {
+                            libc::mmap(
+                                std::ptr::null_mut(),
+                                len,
+                                libc::PROT_READ,
+                                libc::MAP_PRIVATE,
+                                fd.as_raw_fd(),
+                                0,
+                            )
+                        };
+                        if ptr != libc::MAP_FAILED {
+                            // SAFETY: `ptr` is valid for `len` bytes until `munmap`.
+                            let buf = unsafe { std::slice::from_raw_parts(ptr.cast::<u8>(), len) };
+                            for chunk in buf.as_chunks::<16>().0 {
+                                let fmt = u32::from_ne_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
+                                let modifier = u64::from_ne_bytes([
+                                    chunk[8], chunk[9], chunk[10], chunk[11], chunk[12], chunk[13],
+                                    chunk[14], chunk[15],
+                                ]);
+                                state.push_unique(fmt, modifier);
+                            }
+                            // SAFETY: `ptr` and `len` match the successful `mmap` call above.
+                            unsafe {
+                                libc::munmap(ptr, len);
+                            }
                         }
                     }
                 }
