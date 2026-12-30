@@ -1,7 +1,7 @@
 use std::ffi::c_void;
 use std::os::fd::AsRawFd;
 use std::ptr::null_mut;
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 
 use crate::BonxieWlHost;
 
@@ -13,6 +13,27 @@ const GL_TEXTURE_WRAP_S: u32 = 0x2802;
 const GL_TEXTURE_WRAP_T: u32 = 0x2803;
 const GL_LINEAR: i32 = 0x2601;
 const GL_CLAMP_TO_EDGE: i32 = 0x812F;
+const GL_RGBA: u32 = 0x1908;
+const GL_RGBA8: i32 = 0x8058;
+const GL_UNSIGNED_BYTE: u32 = 0x1401;
+const GL_TEXTURE0: u32 = 0x84C0;
+const GL_FRAMEBUFFER: u32 = 0x8D40;
+const GL_COLOR_ATTACHMENT0: u32 = 0x8CE0;
+const GL_FRAMEBUFFER_COMPLETE: u32 = 0x8CD5;
+const GL_FRAGMENT_SHADER: u32 = 0x8B30;
+const GL_VERTEX_SHADER: u32 = 0x8B31;
+const GL_COMPILE_STATUS: u32 = 0x8B81;
+const GL_LINK_STATUS: u32 = 0x8B82;
+const GL_TRIANGLES: u32 = 0x0004;
+const GL_BLEND: u32 = 0x0BE2;
+const GL_DEPTH_TEST: u32 = 0x0B71;
+const GL_SCISSOR_TEST: u32 = 0x0C11;
+const GL_CULL_FACE: u32 = 0x0B44;
+const GL_DRAW_FRAMEBUFFER_BINDING: u32 = 0x8CA6;
+const GL_CURRENT_PROGRAM: u32 = 0x8B8D;
+const GL_VIEWPORT: u32 = 0x0BA2;
+const GL_VERTEX_ARRAY_BINDING: u32 = 0x85B5;
+const GL_ACTIVE_TEXTURE: u32 = 0x84E0;
 const DRM_FORMAT_MOD_INVALID: u64 = 0x00FF_FFFF_FFFF_FFFF;
 
 const EGL_WIDTH: i32 = 0x3057;
@@ -41,6 +62,33 @@ type GlDeleteTexturesFn = unsafe extern "C" fn(i32, *const u32);
 type GlBindTextureFn = unsafe extern "C" fn(u32, u32);
 type GlTexParameteriFn = unsafe extern "C" fn(u32, u32, i32);
 type GlGetErrorFn = unsafe extern "C" fn() -> u32;
+type GlTexImage2DFn =
+    unsafe extern "C" fn(u32, i32, i32, i32, i32, i32, u32, u32, *const c_void);
+type GlGenFramebuffersFn = unsafe extern "C" fn(i32, *mut u32);
+type GlBindFramebufferFn = unsafe extern "C" fn(u32, u32);
+type GlFramebufferTexture2DFn = unsafe extern "C" fn(u32, u32, u32, u32, i32);
+type GlCheckFramebufferStatusFn = unsafe extern "C" fn(u32) -> u32;
+type GlCreateShaderFn = unsafe extern "C" fn(u32) -> u32;
+type GlShaderSourceFn =
+    unsafe extern "C" fn(u32, i32, *const *const libc::c_char, *const i32);
+type GlCompileShaderFn = unsafe extern "C" fn(u32);
+type GlGetShaderivFn = unsafe extern "C" fn(u32, u32, *mut i32);
+type GlDeleteShaderFn = unsafe extern "C" fn(u32);
+type GlCreateProgramFn = unsafe extern "C" fn() -> u32;
+type GlAttachShaderFn = unsafe extern "C" fn(u32, u32);
+type GlLinkProgramFn = unsafe extern "C" fn(u32);
+type GlGetProgramivFn = unsafe extern "C" fn(u32, u32, *mut i32);
+type GlDeleteProgramFn = unsafe extern "C" fn(u32);
+type GlUseProgramFn = unsafe extern "C" fn(u32);
+type GlGetUniformLocationFn = unsafe extern "C" fn(u32, *const libc::c_char) -> i32;
+type GlUniform1iFn = unsafe extern "C" fn(i32, i32);
+type GlActiveTextureFn = unsafe extern "C" fn(u32);
+type GlGenVertexArraysFn = unsafe extern "C" fn(i32, *mut u32);
+type GlBindVertexArrayFn = unsafe extern "C" fn(u32);
+type GlViewportFn = unsafe extern "C" fn(i32, i32, i32, i32);
+type GlDrawArraysFn = unsafe extern "C" fn(u32, i32, i32);
+type GlDisableFn = unsafe extern "C" fn(u32);
+type GlGetIntegervFn = unsafe extern "C" fn(u32, *mut i32);
 
 struct EglProcs {
     get_current_display: EglGetCurrentDisplayFn,
@@ -171,6 +219,314 @@ fn build_dmabuf_attribs(
     attribs
 }
 
+struct BlitProcs {
+    tex_image_2d: GlTexImage2DFn,
+    gen_framebuffers: GlGenFramebuffersFn,
+    bind_framebuffer: GlBindFramebufferFn,
+    framebuffer_texture_2d: GlFramebufferTexture2DFn,
+    check_framebuffer_status: GlCheckFramebufferStatusFn,
+    create_shader: GlCreateShaderFn,
+    shader_source: GlShaderSourceFn,
+    compile_shader: GlCompileShaderFn,
+    get_shaderiv: GlGetShaderivFn,
+    delete_shader: GlDeleteShaderFn,
+    create_program: GlCreateProgramFn,
+    attach_shader: GlAttachShaderFn,
+    link_program: GlLinkProgramFn,
+    get_programiv: GlGetProgramivFn,
+    delete_program: GlDeleteProgramFn,
+    use_program: GlUseProgramFn,
+    get_uniform_location: GlGetUniformLocationFn,
+    uniform_1i: GlUniform1iFn,
+    active_texture: GlActiveTextureFn,
+    gen_vertex_arrays: Option<GlGenVertexArraysFn>,
+    bind_vertex_array: Option<GlBindVertexArrayFn>,
+    viewport: GlViewportFn,
+    draw_arrays: GlDrawArraysFn,
+    disable: GlDisableFn,
+    get_integerv: GlGetIntegervFn,
+}
+
+struct BlitState {
+    ctx_ptr: usize,
+    program: u32,
+    vao: u32,
+    fbo: u32,
+    ext_tex: u32,
+    u_tex_loc: i32,
+}
+
+static BLIT_PROCS: OnceLock<Option<BlitProcs>> = OnceLock::new();
+static BLIT_STATE: Mutex<Option<BlitState>> = Mutex::new(None);
+
+unsafe fn get_blit_procs() -> Option<&'static BlitProcs> {
+    BLIT_PROCS
+        .get_or_init(|| {
+            let handle = libc::dlopen(c"libEGL.so.1".as_ptr(), libc::RTLD_LAZY | libc::RTLD_NOLOAD);
+            if handle.is_null() {
+                return None;
+            }
+            let get_proc_sym = libc::dlsym(handle, c"eglGetProcAddress".as_ptr());
+            if get_proc_sym.is_null() {
+                return None;
+            }
+            let gpa = std::mem::transmute::<*mut libc::c_void, EglGetProcAddressFn>(get_proc_sym);
+            macro_rules! load {
+                ($name:literal, $ty:ty) => {{
+                    let p = resolve_gl_proc(gpa, $name);
+                    if p.is_null() {
+                        return None;
+                    }
+                    std::mem::transmute::<*mut libc::c_void, $ty>(p)
+                }};
+            }
+            macro_rules! load_opt {
+                ($name:literal, $ty:ty) => {{
+                    let p = resolve_gl_proc(gpa, $name);
+                    if p.is_null() {
+                        None
+                    } else {
+                        Some(std::mem::transmute::<*mut libc::c_void, $ty>(p))
+                    }
+                }};
+            }
+            Some(BlitProcs {
+                tex_image_2d: load!(b"glTexImage2D\0", GlTexImage2DFn),
+                gen_framebuffers: load!(b"glGenFramebuffers\0", GlGenFramebuffersFn),
+                bind_framebuffer: load!(b"glBindFramebuffer\0", GlBindFramebufferFn),
+                framebuffer_texture_2d: load!(b"glFramebufferTexture2D\0", GlFramebufferTexture2DFn),
+                check_framebuffer_status: load!(b"glCheckFramebufferStatus\0", GlCheckFramebufferStatusFn),
+                create_shader: load!(b"glCreateShader\0", GlCreateShaderFn),
+                shader_source: load!(b"glShaderSource\0", GlShaderSourceFn),
+                compile_shader: load!(b"glCompileShader\0", GlCompileShaderFn),
+                get_shaderiv: load!(b"glGetShaderiv\0", GlGetShaderivFn),
+                delete_shader: load!(b"glDeleteShader\0", GlDeleteShaderFn),
+                create_program: load!(b"glCreateProgram\0", GlCreateProgramFn),
+                attach_shader: load!(b"glAttachShader\0", GlAttachShaderFn),
+                link_program: load!(b"glLinkProgram\0", GlLinkProgramFn),
+                get_programiv: load!(b"glGetProgramiv\0", GlGetProgramivFn),
+                delete_program: load!(b"glDeleteProgram\0", GlDeleteProgramFn),
+                use_program: load!(b"glUseProgram\0", GlUseProgramFn),
+                get_uniform_location: load!(b"glGetUniformLocation\0", GlGetUniformLocationFn),
+                uniform_1i: load!(b"glUniform1i\0", GlUniform1iFn),
+                active_texture: load!(b"glActiveTexture\0", GlActiveTextureFn),
+                gen_vertex_arrays: load_opt!(b"glGenVertexArrays\0", GlGenVertexArraysFn),
+                bind_vertex_array: load_opt!(b"glBindVertexArray\0", GlBindVertexArrayFn),
+                viewport: load!(b"glViewport\0", GlViewportFn),
+                draw_arrays: load!(b"glDrawArrays\0", GlDrawArraysFn),
+                disable: load!(b"glDisable\0", GlDisableFn),
+                get_integerv: load!(b"glGetIntegerv\0", GlGetIntegervFn),
+            })
+        })
+        .as_ref()
+}
+
+unsafe fn compile_shader(bp: &BlitProcs, kind: u32, src: &std::ffi::CStr) -> u32 {
+    let s = (bp.create_shader)(kind);
+    if s == 0 {
+        return 0;
+    }
+    let ptr = src.as_ptr();
+    (bp.shader_source)(s, 1, &ptr, std::ptr::null());
+    (bp.compile_shader)(s);
+    let mut ok: i32 = 0;
+    (bp.get_shaderiv)(s, GL_COMPILE_STATUS, &mut ok);
+    if ok == 0 {
+        (bp.delete_shader)(s);
+        return 0;
+    }
+    s
+}
+
+unsafe fn build_blit_program(bp: &BlitProcs) -> u32 {
+    const VARIANTS: [(&std::ffi::CStr, &std::ffi::CStr); 3] = [
+        (
+            c"#version 300 es\nout vec2 v_uv;\nvoid main() {\n  vec2 p = vec2((gl_VertexID == 1) ? 3.0 : -1.0, (gl_VertexID == 2) ? 3.0 : -1.0);\n  v_uv = p * 0.5 + 0.5;\n  gl_Position = vec4(p, 0.0, 1.0);\n}\n",
+            c"#version 300 es\n#extension GL_OES_EGL_image_external_essl3 : require\nprecision mediump float;\nuniform samplerExternalOES u_tex;\nin vec2 v_uv;\nout vec4 fragColor;\nvoid main() { fragColor = texture(u_tex, v_uv); }\n",
+        ),
+        (
+            c"#version 330 core\nout vec2 v_uv;\nvoid main() {\n  vec2 p = vec2((gl_VertexID == 1) ? 3.0 : -1.0, (gl_VertexID == 2) ? 3.0 : -1.0);\n  v_uv = p * 0.5 + 0.5;\n  gl_Position = vec4(p, 0.0, 1.0);\n}\n",
+            c"#version 330 core\n#extension GL_OES_EGL_image_external : require\nuniform samplerExternalOES u_tex;\nin vec2 v_uv;\nout vec4 fragColor;\nvoid main() { fragColor = texture2D(u_tex, v_uv); }\n",
+        ),
+        (
+            c"#version 300 es\nout vec2 v_uv;\nvoid main() {\n  vec2 p = vec2((gl_VertexID == 1) ? 3.0 : -1.0, (gl_VertexID == 2) ? 3.0 : -1.0);\n  v_uv = p * 0.5 + 0.5;\n  gl_Position = vec4(p, 0.0, 1.0);\n}\n",
+            c"#version 300 es\n#extension GL_OES_EGL_image_external : require\nprecision mediump float;\nuniform samplerExternalOES u_tex;\nin vec2 v_uv;\nout vec4 fragColor;\nvoid main() { fragColor = texture2D(u_tex, v_uv); }\n",
+        ),
+    ];
+
+    for (vs_src, fs_src) in VARIANTS {
+        let vs = compile_shader(bp, GL_VERTEX_SHADER, vs_src);
+        if vs == 0 {
+            continue;
+        }
+        let fs = compile_shader(bp, GL_FRAGMENT_SHADER, fs_src);
+        if fs == 0 {
+            (bp.delete_shader)(vs);
+            continue;
+        }
+        let prog = (bp.create_program)();
+        if prog == 0 {
+            (bp.delete_shader)(vs);
+            (bp.delete_shader)(fs);
+            continue;
+        }
+        (bp.attach_shader)(prog, vs);
+        (bp.attach_shader)(prog, fs);
+        (bp.link_program)(prog);
+        (bp.delete_shader)(vs);
+        (bp.delete_shader)(fs);
+        let mut ok: i32 = 0;
+        (bp.get_programiv)(prog, GL_LINK_STATUS, &mut ok);
+        if ok != 0 {
+            return prog;
+        }
+        (bp.delete_program)(prog);
+    }
+    0
+}
+
+/// Blits an `EGLImage` bound to `GL_TEXTURE_EXTERNAL_OES` into a `GL_TEXTURE_2D` (`dst_tex_2d`)
+/// so Skia can wrap `dst_tex_2d` even on drivers that reject `GL_TEXTURE_2D` in
+/// `glEGLImageTargetTexture2DOES` and reject `GL_TEXTURE_EXTERNAL_OES` in `SKImage.FromTexture`.
+unsafe fn blit_external_egl_image_to_2d(
+    procs: &EglProcs,
+    egl_image: *mut c_void,
+    dst_tex_2d: u32,
+    width: u32,
+    height: u32,
+    allocate_storage: bool,
+) -> bool {
+    let Some(bp) = get_blit_procs() else {
+        eprintln!("[WaylandDmabuf] Missing GL FBO/shader symbols for GL_TEXTURE_EXTERNAL_OES blit");
+        return false;
+    };
+    let ctx_ptr = (procs.get_current_context)() as usize;
+    let Ok(mut guard) = BLIT_STATE.lock() else {
+        return false;
+    };
+    if guard.as_ref().is_none_or(|s| s.ctx_ptr != ctx_ptr) {
+        let program = build_blit_program(bp);
+        if program == 0 {
+            eprintln!("[WaylandDmabuf] Failed to compile GL_TEXTURE_EXTERNAL_OES blit shader");
+            return false;
+        }
+        let mut fbo = 0u32;
+        (bp.gen_framebuffers)(1, &mut fbo);
+        let mut ext_tex = 0u32;
+        (procs.gen_textures)(1, &mut ext_tex);
+        let mut vao = 0u32;
+        if let Some(gen_vaos) = bp.gen_vertex_arrays {
+            gen_vaos(1, &mut vao);
+        }
+        let u_tex_loc = (bp.get_uniform_location)(program, c"u_tex".as_ptr());
+        if fbo == 0 || ext_tex == 0 {
+            return false;
+        }
+        *guard = Some(BlitState {
+            ctx_ptr,
+            program,
+            vao,
+            fbo,
+            ext_tex,
+            u_tex_loc,
+        });
+    }
+    let Some(state) = guard.as_ref() else {
+        return false;
+    };
+
+    let mut prev_fbo = 0i32;
+    let mut prev_prog = 0i32;
+    let mut prev_vao = 0i32;
+    let mut prev_active = GL_TEXTURE0 as i32;
+    let mut prev_vp = [0i32; 4];
+    (bp.get_integerv)(GL_DRAW_FRAMEBUFFER_BINDING, &mut prev_fbo);
+    (bp.get_integerv)(GL_CURRENT_PROGRAM, &mut prev_prog);
+    if bp.bind_vertex_array.is_some() {
+        (bp.get_integerv)(GL_VERTEX_ARRAY_BINDING, &mut prev_vao);
+    }
+    (bp.get_integerv)(GL_ACTIVE_TEXTURE, &mut prev_active);
+    (bp.get_integerv)(GL_VIEWPORT, prev_vp.as_mut_ptr());
+
+    (bp.active_texture)(GL_TEXTURE0);
+    if allocate_storage {
+        (procs.bind_texture)(GL_TEXTURE_2D, dst_tex_2d);
+        (procs.tex_parameteri)(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        (procs.tex_parameteri)(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        (procs.tex_parameteri)(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        (procs.tex_parameteri)(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        (bp.tex_image_2d)(
+            GL_TEXTURE_2D,
+            0,
+            GL_RGBA8,
+            width as i32,
+            height as i32,
+            0,
+            GL_RGBA,
+            GL_UNSIGNED_BYTE,
+            null_mut(),
+        );
+        (procs.bind_texture)(GL_TEXTURE_2D, 0);
+    }
+
+    (procs.bind_texture)(GL_TEXTURE_EXTERNAL_OES, state.ext_tex);
+    (procs.tex_parameteri)(GL_TEXTURE_EXTERNAL_OES, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    (procs.tex_parameteri)(GL_TEXTURE_EXTERNAL_OES, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    (procs.tex_parameteri)(GL_TEXTURE_EXTERNAL_OES, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    (procs.tex_parameteri)(GL_TEXTURE_EXTERNAL_OES, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    (procs.image_target_texture_2d)(GL_TEXTURE_EXTERNAL_OES, egl_image);
+    if let Some(gl_get_error) = procs.get_error {
+        let err = gl_get_error();
+        if err != 0 {
+            eprintln!(
+                "[WaylandDmabuf] glEGLImageTargetTexture2DOES(GL_TEXTURE_EXTERNAL_OES) failed with 0x{err:04X} for {width}x{height}"
+            );
+            (procs.bind_texture)(GL_TEXTURE_EXTERNAL_OES, 0);
+            (bp.active_texture)(prev_active as u32);
+            return false;
+        }
+    }
+
+    (bp.bind_framebuffer)(GL_FRAMEBUFFER, state.fbo);
+    (bp.framebuffer_texture_2d)(
+        GL_FRAMEBUFFER,
+        GL_COLOR_ATTACHMENT0,
+        GL_TEXTURE_2D,
+        dst_tex_2d,
+        0,
+    );
+    let status = (bp.check_framebuffer_status)(GL_FRAMEBUFFER);
+    if status != GL_FRAMEBUFFER_COMPLETE {
+        eprintln!("[WaylandDmabuf] FBO incomplete during external blit: 0x{status:04X}");
+        (bp.bind_framebuffer)(GL_FRAMEBUFFER, prev_fbo as u32);
+        (procs.bind_texture)(GL_TEXTURE_EXTERNAL_OES, 0);
+        (bp.active_texture)(prev_active as u32);
+        return false;
+    }
+
+    (bp.viewport)(0, 0, width as i32, height as i32);
+    (bp.disable)(GL_BLEND);
+    (bp.disable)(GL_DEPTH_TEST);
+    (bp.disable)(GL_SCISSOR_TEST);
+    (bp.disable)(GL_CULL_FACE);
+    (bp.use_program)(state.program);
+    (bp.uniform_1i)(state.u_tex_loc, 0);
+    if let Some(bind_vao) = bp.bind_vertex_array {
+        bind_vao(state.vao);
+    }
+    (bp.draw_arrays)(GL_TRIANGLES, 0, 3);
+
+    if let Some(bind_vao) = bp.bind_vertex_array {
+        bind_vao(prev_vao as u32);
+    }
+    (bp.use_program)(prev_prog as u32);
+    (bp.bind_framebuffer)(GL_FRAMEBUFFER, prev_fbo as u32);
+    (bp.viewport)(prev_vp[0], prev_vp[1], prev_vp[2], prev_vp[3]);
+    (procs.bind_texture)(GL_TEXTURE_EXTERNAL_OES, 0);
+    (bp.active_texture)(prev_active as u32);
+    true
+}
+
 
 /// Imports the latest published DMA-BUF into a fresh GL 2D texture and `EGLImage`.
 /// Intentionally does NOT ack/release the buffer: the caller MUST call `bonxie_wl_ack_frame`
@@ -271,36 +627,23 @@ pub unsafe extern "C" fn bonxie_wl_import_dmabuf_texture(
         while gl_get_error() != 0 {}
     }
 
-    let bind_target = |target: u32, t: u32| {
-        (procs.bind_texture)(target, t);
-        (procs.tex_parameteri)(target, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-        (procs.tex_parameteri)(target, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-        (procs.tex_parameteri)(target, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-        (procs.tex_parameteri)(target, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-        (procs.image_target_texture_2d)(target, img);
-    };
+    (procs.bind_texture)(GL_TEXTURE_2D, tex);
+    (procs.tex_parameteri)(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    (procs.tex_parameteri)(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    (procs.tex_parameteri)(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    (procs.tex_parameteri)(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    (procs.image_target_texture_2d)(GL_TEXTURE_2D, img);
 
-    bind_target(GL_TEXTURE_2D, tex);
     let mut rc = 1i32;
     if let Some(gl_get_error) = procs.get_error {
         let err = gl_get_error();
         if err != 0 {
             (procs.bind_texture)(GL_TEXTURE_2D, 0);
-            (procs.delete_textures)(1, &tex);
-            tex = 0;
-            (procs.gen_textures)(1, &mut tex);
-            if tex == 0 {
-                (procs.destroy_image_khr)(display, img);
-                return -1;
-            }
-            bind_target(GL_TEXTURE_EXTERNAL_OES, tex);
-            let ext_err = gl_get_error();
-            if ext_err != 0 {
+            if !blit_external_egl_image_to_2d(procs, img, tex, frame.width, frame.height, true) {
                 eprintln!(
-                    "[WaylandDmabuf] glEGLImageTargetTexture2DOES failed for GL_TEXTURE_2D (0x{err:04X}) and GL_TEXTURE_EXTERNAL_OES (0x{ext_err:04X}) for {}x{} fourcc=0x{:08X}",
+                    "[WaylandDmabuf] GL_TEXTURE_2D failed (0x{err:04X}) and GL_TEXTURE_EXTERNAL_OES blit failed for {}x{} fourcc=0x{:08X}",
                     frame.width, frame.height, frame.fourcc
                 );
-                (procs.bind_texture)(GL_TEXTURE_EXTERNAL_OES, 0);
                 (procs.delete_textures)(1, &tex);
                 (procs.destroy_image_khr)(display, img);
                 return -1;
@@ -336,6 +679,17 @@ pub unsafe extern "C" fn bonxie_wl_rebind_dmabuf_texture_target(
     egl_image: *mut c_void,
     gl_target: u32,
 ) -> i32 {
+    bonxie_wl_rebind_dmabuf_texture_sized(gl_tex, egl_image, gl_target, 0, 0)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn bonxie_wl_rebind_dmabuf_texture_sized(
+    gl_tex: u32,
+    egl_image: *mut c_void,
+    gl_target: u32,
+    width: u32,
+    height: u32,
+) -> i32 {
     if gl_tex == 0 || egl_image.is_null() {
         return 0;
     }
@@ -346,13 +700,16 @@ pub unsafe extern "C" fn bonxie_wl_rebind_dmabuf_texture_target(
         return 0;
     }
 
-    let target = if gl_target == GL_TEXTURE_EXTERNAL_OES {
-        GL_TEXTURE_EXTERNAL_OES
-    } else {
-        GL_TEXTURE_2D
-    };
-    (procs.bind_texture)(target, gl_tex);
-    (procs.image_target_texture_2d)(target, egl_image);
+    if gl_target == GL_TEXTURE_EXTERNAL_OES && width > 0 && height > 0 {
+        return if blit_external_egl_image_to_2d(procs, egl_image, gl_tex, width, height, false) {
+            1
+        } else {
+            -1
+        };
+    }
+
+    (procs.bind_texture)(GL_TEXTURE_2D, gl_tex);
+    (procs.image_target_texture_2d)(GL_TEXTURE_2D, egl_image);
     1
 }
 

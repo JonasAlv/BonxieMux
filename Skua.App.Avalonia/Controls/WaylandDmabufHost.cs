@@ -78,8 +78,8 @@ internal static unsafe partial class BonxieWaylandNative
         out IntPtr outEglDisplay,
         out IntPtr outEglImage);
 
-    [LibraryImport(Lib, EntryPoint = "bonxie_wl_rebind_dmabuf_texture_target")]
-    public static partial int RebindDmabufTextureTarget(uint glTex, IntPtr eglImage, uint glTarget);
+    [LibraryImport(Lib, EntryPoint = "bonxie_wl_rebind_dmabuf_texture_sized")]
+    public static partial int RebindDmabufTextureSized(uint glTex, IntPtr eglImage, uint glTarget, uint width, uint height);
 
     [LibraryImport(Lib, EntryPoint = "bonxie_wl_destroy_dmabuf_texture")]
     public static partial void DestroyDmabufTexture(IntPtr eglDisplay, IntPtr eglImage, uint glTex);
@@ -332,8 +332,10 @@ internal sealed class DmabufSkiaRenderer
                         && cached.Width == fw
                         && cached.Height == fh)
                     {
-                        _ = BonxieWaylandNative.RebindDmabufTextureTarget(cached.GlTex, cached.EglImage, cached.GlTarget);
-                        grContext.ResetContext(GRGlBackendState.TextureBinding);
+                        _ = BonxieWaylandNative.RebindDmabufTextureSized(cached.GlTex, cached.EglImage, cached.GlTarget, cached.Width, cached.Height);
+                        grContext.ResetContext(cached.GlTarget == GL_TEXTURE_EXTERNAL_OES
+                            ? GRGlBackendState.All
+                            : GRGlBackendState.TextureBinding);
                         _activeEntry = cached;
                         Volatile.Write(ref _lastSeq, (long)seq);
                         acquiredSeq = seq;
@@ -457,17 +459,22 @@ internal sealed class DmabufSkiaRenderer
             out IntPtr eglImage);
 
         if ((rc != 1 && rc != 2) || glTex == 0 || eglImage == IntPtr.Zero)
+        {
+            Console.Error.WriteLine($"[WaylandDmabuf] ImportDmabufTexture returned rc={rc} tex={glTex} img=0x{eglImage:x} (lastSeq={lastSeq})");
             return false;
+        }
 
+        // rc == 2 means egl_dmabuf already blitted GL_TEXTURE_EXTERNAL_OES -> GL_TEXTURE_2D.
         uint glTarget = rc == 2 ? GL_TEXTURE_EXTERNAL_OES : GL_TEXTURE_2D;
 
-        grContext.ResetContext(GRGlBackendState.TextureBinding);
+        grContext.ResetContext(rc == 2 ? GRGlBackendState.All : GRGlBackendState.TextureBinding);
 
-        GRGlTextureInfo texInfo = new(glTarget, glTex, GL_RGBA8);
+        GRGlTextureInfo texInfo = new(GL_TEXTURE_2D, glTex, GL_RGBA8);
         GRBackendTexture backendTex = new((int)fw, (int)fh, false, texInfo);
         SKImage? skImage = SKImage.FromTexture(grContext, backendTex, GRSurfaceOrigin.TopLeft, SKColorType.Rgba8888, SKAlphaType.Opaque);
         if (skImage == null)
         {
+            Console.Error.WriteLine($"[WaylandDmabuf] SKImage.FromTexture returned null (rc={rc}, tex={glTex}, size={fw}x{fh})");
             backendTex.Dispose();
             BonxieWaylandNative.DestroyDmabufTexture(eglDisplay, eglImage, glTex);
             return false;
